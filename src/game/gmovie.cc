@@ -1,3 +1,4 @@
+#include "game/coop_autotest.h"
 #include "game/gmovie.h"
 
 #include <stdio.h>
@@ -102,6 +103,12 @@ int gmovie_save(DB_FILE* stream)
 // 0x44E690
 int gmovie_play(int game_movie, int game_movie_flags)
 {
+    // Coop: a scripted self-test plays no movies -- the movie reads the keyboard itself, so a test could
+    // never skip one, and its timing made the tests unreliable.
+    if (autotest_active()) {
+        return 0;
+    }
+
     dir_entry de;
     char movieFilePath[COMPAT_MAX_PATH];
 

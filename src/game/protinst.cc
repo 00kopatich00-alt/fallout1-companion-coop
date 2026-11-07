@@ -14,6 +14,7 @@
 #include "game/intface.h"
 #include "game/item.h"
 #include "game/map.h"
+#include "game/mapcfg.h"
 #include "game/message.h"
 #include "game/object.h"
 #include "game/palette.h"
@@ -994,6 +995,12 @@ int protinst_use_item_on(Object* a1, Object* a2, Object* item)
         return 0;
     }
 
+    // Coop: a rope on a rope hole of a map of your own (mapcfg.h).
+    bool ropeUsedUp;
+    if (mapcfg_use_item_on(a1, a2, item, &ropeUsedUp)) {
+        return ropeUsedUp ? 1 : 0;
+    }
+
     int messageId = -1;
     int criticalChanceModifier = 0;
     int skill = -1;
@@ -1150,6 +1157,11 @@ int check_scenery_ap_cost(Object* obj, Object* a2)
 // 0x48B6C4
 int obj_use(Object* a1, Object* a2)
 {
+    // Coop: a rope hole of a map of your own: down, if the rope is tied there (mapcfg.h).
+    if (mapcfg_use(a1, a2)) {
+        return 0;
+    }
+
     int type = FID_TYPE(a2->fid);
     int sid = -1;
     bool scriptOverrides = false;

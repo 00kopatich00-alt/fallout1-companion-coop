@@ -1,4 +1,6 @@
+#include "game/cheats.h"
 #include "game/critter.h"
+#include "game/npcs.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -194,6 +196,12 @@ char* critter_name(Object* critter)
         return const_cast<char*>(coopFriendName);
     }
 
+    // Coop: a character of your own (map editor) is called what its file says.
+    const char* ownName = npcs_name(critter);
+    if (ownName != NULL) {
+        return const_cast<char*>(ownName);
+    }
+
     if (critter->field_80 == -1) {
         if (critter->sid != -1) {
             Script* script;
@@ -247,6 +255,11 @@ int critter_get_hits(Object* critter)
 // 0x427AA0
 int critter_adjust_hits(Object* critter, int hp)
 {
+    // Coop: god mode (cheats) -- the player loses no hit points.
+    if (hp < 0 && critter == obj_dude && cheats_god_mode()) {
+        return 0;
+    }
+
     int maximumHp = stat_level(critter, STAT_MAXIMUM_HIT_POINTS);
     int newHp = critter->data.critter.hp + hp;
 

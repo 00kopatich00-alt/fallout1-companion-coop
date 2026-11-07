@@ -1661,22 +1661,20 @@ static long coopnet_file_size(const char* path)
     return size;
 }
 
-// A short description of this PC's game data, and a hash of it. Both PCs must match.
+// A short description of this PC's game data, and a hash of it. Both PCs must match. The language is
+// not part of it (each player reads their own), the version (original / Fallout Fixt) is.
 static uint32_t coopnet_data_signature(char* text, size_t textSize)
 {
     char* masterPath = NULL;
     char* critterPath = NULL;
-    char* language = NULL;
     if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_DAT_KEY, &masterPath) || masterPath == NULL) {
         masterPath = const_cast<char*>("MASTER.DAT");
     }
     if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_CRITTER_DAT_KEY, &critterPath) || critterPath == NULL) {
         critterPath = const_cast<char*>("CRITTER.DAT");
     }
-    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) || language == NULL) {
-        language = const_cast<char*>("?");
-    }
-    snprintf(text, textSize, "master=%ld critter=%ld lang=%s", coopnet_file_size(masterPath), coopnet_file_size(critterPath), language);
+    snprintf(text, textSize, "master=%ld critter=%ld version=%s", coopnet_file_size(masterPath), coopnet_file_size(critterPath),
+        game_fixt_version ? "fixt" : "original");
 
     uint32_t hash = 2166136261u;
     for (const char* p = text; *p != '\0'; p++) {
@@ -11568,6 +11566,7 @@ void coopnet_open_menu()
     while (!done) {
         sharedFpsLimiter.mark();
 
+
         coopnet_poll();
 
         bool active = g_coopClientRetrying || g_coopRole != CoopRole::None;
@@ -12225,6 +12224,50 @@ void coopnet_main_menu_join_begin()
     // Show the connection progress straight away; it closes by itself once
     // connected.
     coopnet_open_menu();
+}
+
+// Gives a character the coop tape (holodisk item 58; the Pip-boy shows it with the host's or a
+// friend's text) unless it already has one.
+static void coopnet_give_coop_tape(Object* critter)
+{
+    const int kCoopTapePid = 58;
+    Object* tape = NULL;
+    if (critter == NULL || inven_pid_is_carried(critter, kCoopTapePid) || obj_pid_new(&tape, kCoopTapePid) == -1) {
+        return;
+    }
+    // As a script's add_obj_to_inven: a new object starts on the map, so take it off once it is carried
+    // (left there, it was drawn as a stray box on the screen).
+    if (item_add_force(critter, tape, 1) == 0) {
+        obj_disconnect(tape, NULL);
+    } else {
+        obj_erase_object(tape, NULL);
+    }
+}
+
+// Host, a new game: after the character is made and the map loaded, but before the Overseer's intro,
+// the co-op screen opens so friends can join first (H hosts; Escape alone starts a normal game). Then
+// everyone gets their tape, and the intro the host plays next is shown to every friend too.
+void coopnet_new_game_lobby()
+{
+    coopnet_status(COOP_STATUS_INFO, "New game: press H to wait for friends, then Escape to start together.");
+    coopnet_open_menu();
+
+    coopnet_give_coop_tape(obj_dude);
+    if (g_coopRole != CoopRole::Host) {
+        return;
+    }
+    int friends = 0;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopCompanion_[slot] == NULL) {
+            continue;
+        }
+        CoopSlotScope scope;
+        coopnet_select_slot_of(g_coopCompanion_[slot]);
+        coopnet_give_coop_tape(g_coopCompanion);
+        coopnet_host_broadcast_companion_inventory();
+        friends++;
+    }
+    debug_printf("\nCoop-lobby: new game starts with %d friend(s); tapes given\n", friends);
 }
 
 void coopnet_end_session()

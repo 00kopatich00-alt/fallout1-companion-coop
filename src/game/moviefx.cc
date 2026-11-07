@@ -94,6 +94,9 @@ void moviefx_exit()
     inside_fade = false;
 
     memset(source_palette, 0, sizeof(source_palette));
+
+    // Coop: so the game rebuilding itself can start it again.
+    moviefx_initialized = false;
 }
 
 // 0x479B8C

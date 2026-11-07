@@ -51,6 +51,9 @@ void GNW95_clear_time_stamps();
 void GNW95_lost_focus();
 
 void beginTextInput();
+// Coop: typed text (Windows keyboard layout) as the game's codepage, one character at a time; -1 when none.
+void text_input_add_utf8(const char* utf8);
+int text_input_take();
 void endTextInput();
 
 } // namespace fallout

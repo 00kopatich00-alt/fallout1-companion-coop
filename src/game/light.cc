@@ -38,6 +38,15 @@ int light_get_ambient()
     return ambient_light;
 }
 
+// Coop: the darkest the ambient light may be. Fallout's floor is night (LIGHT_LEVEL_MIN); a dark map of your own
+// (mapcfg.cc) goes below it while it is on.
+static int ambient_floor = LIGHT_LEVEL_MIN;
+
+void light_set_floor(int floor)
+{
+    ambient_floor = floor < 0 ? 0 : (floor > LIGHT_LEVEL_MIN ? LIGHT_LEVEL_MIN : floor);
+}
+
 // 0x46CA88
 void light_set_ambient(int new_ambient_light, bool refresh_screen)
 {
@@ -46,8 +55,8 @@ void light_set_ambient(int new_ambient_light, bool refresh_screen)
 
     normalized = new_ambient_light + perk_level(PERK_NIGHT_VISION) * LIGHT_LEVEL_NIGHT_VISION_BONUS;
 
-    if (normalized < LIGHT_LEVEL_MIN) {
-        normalized = LIGHT_LEVEL_MIN;
+    if (normalized < ambient_floor) {
+        normalized = ambient_floor;
     }
 
     if (normalized > LIGHT_LEVEL_MAX) {

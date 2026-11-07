@@ -17,6 +17,9 @@
 #include "plib/assoc/assoc.h"
 #include "plib/db/lzss.h"
 
+#include <string>
+#include <vector>
+
 namespace fallout {
 
 #define DB_DATABASE_LIST_CAPACITY 10
@@ -261,6 +264,33 @@ void db_exit()
 }
 
 // 0x4AF068
+// Coop: folders looked in before the patches folder when reading (Fallout Fixt's look and sound effects,
+// switched in the settings), each ending in a path separator.
+static std::vector<std::string> db_overlays;
+
+void db_set_overlays(const char* const* folders, int count)
+{
+    db_overlays.clear();
+    for (int index = 0; index < count; index++) {
+        db_overlays.push_back(folders[index]);
+    }
+}
+
+// The overlay copy of `name` (full path into `path`), if an overlay has one.
+static bool db_overlay_find(const char* name, char* path, size_t size)
+{
+    for (const std::string& folder : db_overlays) {
+        snprintf(path, size, "%s%s", folder.c_str(), name);
+        compat_windows_path_to_native(path);
+        FILE* stream = compat_fopen(path, "rb");
+        if (stream != NULL) {
+            fclose(stream);
+            return true;
+        }
+    }
+    return false;
+}
+
 int db_dir_entry(const char* name, dir_entry* de)
 {
     char path[COMPAT_MAX_PATH];
@@ -281,10 +311,14 @@ int db_dir_entry(const char* name, dir_entry* de)
         return -1;
     }
 
+    bool fromOverlay = false;
     v2 = true;
     if (name[0] == '@') {
         strcpy(path, name + 1);
         v2 = false;
+    } else if (db_overlay_find(name, path, sizeof(path))) {
+        v2 = false;
+        fromOverlay = true;
     }
 
     if (current_database->patches_path != NULL) {
@@ -301,7 +335,8 @@ int db_dir_entry(const char* name, dir_entry* de)
             v3 = true;
         }
 
-        if (v3) {
+        // Coop: an overlay folder's file is not in the patch folder's index (it lives elsewhere).
+        if (v3 || fromOverlay) {
             stream = compat_fopen(path, "rb");
         }
 
@@ -366,10 +401,14 @@ int db_read_to_buf(const char* filename, unsigned char* buf)
         return -1;
     }
 
+    bool fromOverlay = false;
     v1 = true;
     if (filename[0] == '@') {
         strcpy(path, filename + 1);
         v1 = false;
+    } else if (db_overlay_find(filename, path, sizeof(path))) {
+        v1 = false;
+        fromOverlay = true;
     }
 
     if (current_database->patches_path != NULL) {
@@ -386,7 +425,8 @@ int db_read_to_buf(const char* filename, unsigned char* buf)
             v3 = true;
         }
 
-        if (v3) {
+        // Coop: an overlay folder's file is not in the patch folder's index (it lives elsewhere).
+        if (v3 || fromOverlay) {
             stream = compat_fopen(path, "rb");
         }
 
@@ -577,10 +617,14 @@ DB_FILE* db_fopen(const char* filename, const char* mode)
         flags = 2;
     }
 
+    bool fromOverlay = false;
     v1 = true;
     if (filename[0] == '@') {
         strcpy(path, filename + 1);
         v1 = false;
+    } else if (mode_value != 0 && db_overlay_find(filename, path, sizeof(path))) {
+        v1 = false;
+        fromOverlay = true;
     }
 
     if (current_database->patches_path != NULL) {
@@ -601,7 +645,7 @@ DB_FILE* db_fopen(const char* filename, const char* mode)
             }
         }
 
-        if (v2) {
+        if (v2 || fromOverlay) {
             stream = compat_fopen(path, mode);
         }
 

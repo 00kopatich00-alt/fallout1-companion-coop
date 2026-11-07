@@ -1,4 +1,6 @@
 #include "game/gdialog.h"
+#include "game/clues.h"
+#include "game/npcs.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -617,7 +619,8 @@ void gdialog_enter(Object* target, int a2)
         return;
     }
 
-    if (target->sid == -1) {
+    // Coop: a character of your own (map editor, npcs.h) talks from its file, without a script.
+    if (target->sid == -1 && npcs_file_of(target) == NULL) {
         debug_printf("\nCoop-debug: gdialog_enter() refused -- target sid == -1 (pid=%d)\n", target->pid);
         return;
     }
@@ -703,7 +706,13 @@ void gdialog_enter(Object* target, int a2)
     coopnet_dialogue_sync_reset();
     coopnet_notify_dialogue_begin();
 
-    if (target->sid != -1) {
+    // Coop: a character of the game with extra lines of the map editor's (npcs.h) has them first; they may go on
+    // to its own conversation, or replace it.
+    int extraTalk = npcs_talk_extra(target);
+
+    if (extraTalk == 1) {
+        // Done: its own conversation does not follow.
+    } else if (target->sid != -1) {
         // Coop: exec_script_proc() silently does nothing when the script's program is
         // flagged exited/stopped/waiting (flags 0x124). An NPC whose script ended up
         // in such a state answers every later Talk with nothing ("npcs don't want to
@@ -745,6 +754,8 @@ void gdialog_enter(Object* target, int a2)
             obj_dude = coopTalkSavedDude;
             inven_set_dude(obj_dude, obj_dude->pid);
         }
+    } else {
+        npcs_talk(target);
     }
 
     Script* script;
@@ -1941,7 +1952,12 @@ static int gDialogProcessChoice(int a1)
 
     if (gdReenterLevel < 2) {
         if (dialogOptionEntry->proc != 0) {
-            executeProcedure(dialogBlock.program, dialogOptionEntry->proc);
+            // Coop: a conversation of a character of your own has no script: its answers go to npcs.cc.
+            if (dialogBlock.program == NULL) {
+                npcs_answer(dialogOptionEntry->proc);
+            } else {
+                executeProcedure(dialogBlock.program, dialogOptionEntry->proc);
+            }
         }
     }
 
@@ -4351,6 +4367,12 @@ static void about_loop()
             break;
         }
 
+        // Coop: the letters come from what Windows says was typed (so a Russian layout gives Russian letters).
+        int typed;
+        while ((typed = text_input_take()) != -1) {
+            about_process_input(-1000 - typed);
+        }
+
         renderPresent();
         sharedFpsLimiter.throttle();
     }
@@ -4392,6 +4414,13 @@ static int about_process_input(int input)
         }
         return -1;
     default:
+        // Coop: letters arrive as typed text (-1000 - character, from about_loop); the keys' own letters are
+        // ignored -- they follow the English key positions whatever the layout.
+        if (input <= -1000) {
+            input = -1000 - input;
+        } else if (input >= 0 && input < 256) {
+            input = -1;
+        }
         if (input >= 0 && about_input_index < 126) {
             text_font(101);
             about_input_string[about_input_index] = '_';
@@ -4550,6 +4579,49 @@ static void about_process_string()
     about_update_display(1);
 }
 
+// Coop: Tell Me About matches without minding upper or lower case, Russian letters too (Windows-1251), and
+// ё the same as е; spaces around the word don't count.
+static int about_fold(unsigned char ch)
+{
+    if (ch >= 'A' && ch <= 'Z') {
+        return ch + 32;
+    }
+    if (ch >= 0xC0 && ch <= 0xDF) {
+        ch = static_cast<unsigned char>(ch + 32);
+    }
+    if (ch == 0xA8 || ch == 0xB8) {
+        return 0xE5;
+    }
+    return ch;
+}
+
+static bool about_same_word(const char* a, const char* b)
+{
+    while (*a == ' ') {
+        a++;
+    }
+    while (*b == ' ') {
+        b++;
+    }
+    size_t lengthA = strlen(a);
+    size_t lengthB = strlen(b);
+    while (lengthA > 0 && a[lengthA - 1] == ' ') {
+        lengthA--;
+    }
+    while (lengthB > 0 && b[lengthB - 1] == ' ') {
+        lengthB--;
+    }
+    if (lengthA != lengthB) {
+        return false;
+    }
+    for (size_t index = 0; index < lengthA; index++) {
+        if (about_fold(static_cast<unsigned char>(a[index])) != about_fold(static_cast<unsigned char>(b[index]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // 0x442B54
 static int about_lookup_word(const char* search)
 {
@@ -4563,7 +4635,7 @@ static int about_lookup_word(const char* search)
         message_list_id = scr->scr_script_idx + 1;
         for (message_id = 1000; message_id < 1100; message_id++) {
             str = scr_get_msg_str(message_list_id, message_id);
-            if (str != NULL && compat_stricmp(str, search) == 0) {
+            if (str != NULL && about_same_word(str, search)) {
                 found = message_id + 100;
                 break;
             }
@@ -4574,7 +4646,7 @@ static int about_lookup_word(const char* search)
         message_list_id = 1;
         for (message_id = 600 * map_data.field_34 + 1000; message_id < 600 * map_data.field_34 + 1100; message_id++) {
             str = scr_get_msg_str(message_list_id, message_id);
-            if (str != NULL && compat_stricmp(str, search) == 0) {
+            if (str != NULL && about_same_word(str, search)) {
                 found = message_id + 100;
                 break;
             }
@@ -4587,6 +4659,18 @@ static int about_lookup_word(const char* search)
 
     strncpy(dialogBlock.replyText, scr_get_msg_str_speech(message_list_id, found, 1), sizeof(dialogBlock.replyText) - 1);
     *(dialogBlock.replyText + sizeof(dialogBlock.replyText) - 1) = '\0';
+
+    // Coop: what you were told is kept in the Pip-Boy's CLUES, under who told you ("Keyword: answer").
+    if (PID_TYPE(dialog_target->pid) == OBJ_TYPE_CRITTER) {
+        const char* speaker = critter_name(dialog_target);
+        const char* keyword = scr_get_msg_str(message_list_id, found - 100);
+        if (speaker != NULL && keyword != NULL) {
+            char note[1200];
+            snprintf(note, sizeof(note), "%s: %s", keyword, dialogBlock.replyText);
+            clues_add(speaker, note);
+        }
+    }
+
     gdialog_unhide_reply();
     gDialogProcessReply();
     return 1;
@@ -4613,7 +4697,7 @@ static int about_lookup_name(const char* search)
 
     // NOTE: Implementation looks broken - why it checks against it's own name?
     // This defeats the purpose of looking up known names.
-    if (compat_stricmp(search, name) != 0) {
+    if (!about_same_word(search, name)) {
         return 0;
     }
 

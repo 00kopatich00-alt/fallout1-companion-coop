@@ -67,6 +67,7 @@ Object* obj_top_environment(Object* obj);
 void obj_remove_all();
 Object* obj_find_first();
 Object* obj_find_next();
+bool obj_is_alive(void* pointer);
 Object* obj_find_first_at(int elevation);
 Object* obj_find_next_at();
 void obj_bound(Object* obj, Rect* rect);

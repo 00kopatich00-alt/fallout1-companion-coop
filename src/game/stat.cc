@@ -1,3 +1,4 @@
+#include "game/improve.h"
 #include "game/stat.h"
 
 #include <limits.h>
@@ -604,6 +605,8 @@ int stat_pc_add_experience(int xp)
 
     while (stat_pc_get(PC_STAT_LEVEL) < PC_LEVEL_MAX && xp >= stat_pc_min_exp()) {
         if (stat_pc_set(PC_STAT_LEVEL, stat_pc_get(PC_STAT_LEVEL) + 1) == 0) {
+            // Coop: companions may go up a level with the player (improve.cc).
+            improve_level_up();
             MessageListItem messageListItem;
             int hp;
 

@@ -415,6 +415,15 @@ void mouse_hide()
     }
 }
 
+// An injected (autotest) button press is held until the injected release, like a real held button: without
+// this the real, idle mouse polled the next frame released it at once (a drag arrived as two clicks).
+static bool mouse_injected_hold = false;
+
+void mouse_set_injected_hold(bool hold)
+{
+    mouse_injected_hold = hold;
+}
+
 // 0x4B4DD8
 void mouse_info()
 {
@@ -438,7 +447,7 @@ void mouse_info()
     // frame -- a dragged item was picked up and dropped over and over, and a
     // held scroll arrow scrolled every frame (found in play: "the item jumped
     // and had to be dragged several times", "barter scrolling too fast").
-    if (coopnet_remote_host_owns_mouse()) {
+    if (coopnet_remote_host_owns_mouse() || mouse_injected_hold) {
         mouse_simulate_input(0, 0, last_buttons);
         return;
     }
@@ -708,16 +717,20 @@ void mouse_set_position(int x, int y)
 // 0x4B52C0
 static void mouse_clip()
 {
-    if (mouse_hotx + mouse_x < scr_size.ulx) {
-        mouse_x = scr_size.ulx - mouse_hotx;
-    } else if (mouse_hotx + mouse_x > scr_size.lrx) {
-        mouse_x = scr_size.lrx - mouse_hotx;
+    // Coop: a 640x480 screen shown enlarged (win_full_screen_focus) keeps the cursor on it.
+    Rect area = scr_size;
+    win_full_screen_focus(&area);
+
+    if (mouse_hotx + mouse_x < area.ulx) {
+        mouse_x = area.ulx - mouse_hotx;
+    } else if (mouse_hotx + mouse_x > area.lrx) {
+        mouse_x = area.lrx - mouse_hotx;
     }
 
-    if (mouse_hoty + mouse_y < scr_size.uly) {
-        mouse_y = scr_size.uly - mouse_hoty;
-    } else if (mouse_hoty + mouse_y > scr_size.lry) {
-        mouse_y = scr_size.lry - mouse_hoty;
+    if (mouse_hoty + mouse_y < area.uly) {
+        mouse_y = area.uly - mouse_hoty;
+    } else if (mouse_hoty + mouse_y > area.lry) {
+        mouse_y = area.lry - mouse_hoty;
     }
 }
 

@@ -1,0 +1,339 @@
+#include "game/improve.h"
+#include "game/clues.h"
+#include "game/npcs.h"
+
+#include <stdio.h>
+
+#include <vector>
+
+#include "game/coopnet.h"
+#include "game/critter.h"
+#include "game/display.h"
+#include "game/game.h"
+#include "game/gconfig.h"
+#include "game/item.h"
+#include "game/map.h"
+#include "game/mapedit.h"
+#include "game/object.h"
+#include "game/proto.h"
+#include "game/scripts.h"
+#include "game/stat.h"
+#include "game/worldmap.h"
+#include "game/tile.h"
+#include "platform_compat.h"
+#include "plib/gnw/kb.h"
+#include "plib/gnw/debug.h"
+
+namespace fallout {
+
+// The Master dead / the Vats destroyed: the two global variables the Vault 13 cave's ending looks at.
+#define IMPROVE_GVAR_MASTER_DEAD 17
+#define IMPROVE_GVAR_VATS_DESTROYED 18
+
+// Merchants restock after this many days away.
+#define IMPROVE_RESTOCK_DAYS 7
+
+// Companions gain a level every this many player levels.
+#define IMPROVE_COMPANION_LEVEL_STEP 3
+
+#define IMPROVE_CAPS_PID 41
+
+struct RestockItem {
+    int pid;
+    int quantity;
+};
+
+// A merchant's stock as first seen, and the day it was last made whole again.
+struct RestockMerchant {
+    int map;
+    int id;
+    int day;
+    std::vector<RestockItem> items;
+};
+
+static bool improve_story_over = false;
+static std::vector<RestockMerchant> improve_merchants;
+
+static void improve_say(const char* text)
+{
+    // display_print edits the text it is given (word wrap): a writable copy.
+    char copy[200];
+    snprintf(copy, sizeof(copy), "%s", text);
+    display_print(copy);
+}
+
+static int improve_today()
+{
+    return game_time() / GAME_TIME_TICKS_PER_DAY;
+}
+
+void improve_reset()
+{
+    improve_story_over = false;
+    improve_merchants.clear();
+    npcs_reset();
+    clues_reset();
+}
+
+// MOD.DAT: plain text in the save slot -- "story_over 1", "merchant <map> <id> <day> <count> <pid> <qty>...".
+static bool improve_full_path(const char* path, char* full, size_t size)
+{
+    char* patches;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches)) {
+        return false;
+    }
+    snprintf(full, size, "%s\\%s", patches, path);
+    return true;
+}
+
+void improve_save(const char* path)
+{
+    char full[COMPAT_MAX_PATH];
+    if (!improve_full_path(path, full, sizeof(full))) {
+        return;
+    }
+    FILE* file = compat_fopen(full, "wt");
+    if (file == NULL) {
+        return;
+    }
+    fprintf(file, "story_over %d\n", improve_story_over ? 1 : 0);
+    for (const RestockMerchant& merchant : improve_merchants) {
+        fprintf(file, "merchant %d %d %d %d", merchant.map, merchant.id, merchant.day, static_cast<int>(merchant.items.size()));
+        for (const RestockItem& item : merchant.items) {
+            fprintf(file, " %d %d", item.pid, item.quantity);
+        }
+        fprintf(file, "\n");
+    }
+    // Flags and quests of your own characters (npcs.cc).
+    npcs_save(file);
+    // The Pip-Boy's CLUES (clues.cc).
+    clues_save(file);
+    fclose(file);
+}
+
+void improve_load(const char* path)
+{
+    improve_reset();
+    char full[COMPAT_MAX_PATH];
+    if (!improve_full_path(path, full, sizeof(full))) {
+        return;
+    }
+    FILE* file = compat_fopen(full, "rt");
+    if (file == NULL) {
+        return; // a save from before: nothing to remember
+    }
+    char word[32];
+    while (fscanf(file, "%31s", word) == 1) {
+        if (strcmp(word, "story_over") == 0) {
+            int value = 0;
+            if (fscanf(file, "%d", &value) == 1) {
+                improve_story_over = value != 0;
+            }
+        } else if (strcmp(word, "merchant") == 0) {
+            RestockMerchant merchant;
+            int count = 0;
+            if (fscanf(file, "%d %d %d %d", &merchant.map, &merchant.id, &merchant.day, &count) != 4) {
+                break;
+            }
+            for (int index = 0; index < count; index++) {
+                RestockItem item;
+                if (fscanf(file, "%d %d", &item.pid, &item.quantity) != 2) {
+                    break;
+                }
+                merchant.items.push_back(item);
+            }
+            improve_merchants.push_back(merchant);
+        } else if (!npcs_load_word(word, file) && !clues_load_word(word, file)) {
+            break;
+        }
+    }
+    fclose(file);
+}
+
+static int improve_count_pid(Object* owner, int pid)
+{
+    int count = 0;
+    Inventory* inventory = &(owner->data.inventory);
+    for (int index = 0; index < inventory->length; index++) {
+        if (inventory->items[index].item->pid == pid) {
+            count += inventory->items[index].quantity;
+        }
+    }
+    return count;
+}
+
+static bool improve_is_merchant(Object* critter)
+{
+    Proto* proto;
+    return proto_ptr(critter->pid, &proto) != -1 && proto != NULL && (proto->critter.data.flags & CRITTER_BARTER) != 0;
+}
+
+// Merchants: their stock as first seen is remembered; a week later what was sold is back on the shelf.
+static void improve_restock()
+{
+    int map = map_get_index_number();
+    int today = improve_today();
+    for (Object* critter = obj_find_first(); critter != NULL; critter = obj_find_next()) {
+        if (PID_TYPE(critter->pid) != OBJ_TYPE_CRITTER || critter == obj_dude || critter_is_dead(critter)
+            || coopnet_is_friend_character(critter) || !improve_is_merchant(critter)) {
+            continue;
+        }
+
+        RestockMerchant* record = NULL;
+        for (RestockMerchant& merchant : improve_merchants) {
+            if (merchant.map == map && merchant.id == critter->id) {
+                record = &merchant;
+                break;
+            }
+        }
+
+        if (record == NULL) {
+            RestockMerchant merchant;
+            merchant.map = map;
+            merchant.id = critter->id;
+            merchant.day = today;
+            Inventory* inventory = &(critter->data.inventory);
+            for (int index = 0; index < inventory->length; index++) {
+                int pid = inventory->items[index].item->pid;
+                bool known = false;
+                for (RestockItem& item : merchant.items) {
+                    if (item.pid == pid) {
+                        item.quantity += inventory->items[index].quantity;
+                        known = true;
+                    }
+                }
+                if (!known) {
+                    merchant.items.push_back({ pid, inventory->items[index].quantity });
+                }
+            }
+            improve_merchants.push_back(merchant);
+            continue;
+        }
+
+        if (today - record->day < IMPROVE_RESTOCK_DAYS) {
+            continue;
+        }
+        record->day = today;
+        for (const RestockItem& item : record->items) {
+            int missing = item.quantity - improve_count_pid(critter, item.pid);
+            if (missing <= 0) {
+                continue;
+            }
+            if (item.pid == IMPROVE_CAPS_PID) {
+                item_caps_adjust(critter, missing);
+                continue;
+            }
+            Object* stock;
+            if (obj_pid_new(&stock, item.pid) == -1) {
+                continue;
+            }
+            // A new object starts on the map: off it once it is carried.
+            if (item_add_force(critter, stock, missing) == 0) {
+                obj_disconnect(stock, NULL);
+            } else {
+                obj_erase_object(stock, NULL);
+            }
+        }
+        debug_printf("\nCoop-improve: merchant %d restocked\n", critter->id);
+    }
+}
+
+// Companions (the player's team): one level for every three of the player's -- more hit points and armour,
+// harder blows. Set as bonuses from the player's level, so it is the same after any load.
+static void improve_companion_levels(bool levelUp)
+{
+    int steps = stat_pc_get(PC_STAT_LEVEL) / IMPROVE_COMPANION_LEVEL_STEP;
+    for (Object* critter = obj_find_first(); critter != NULL; critter = obj_find_next()) {
+        if (PID_TYPE(critter->pid) != OBJ_TYPE_CRITTER || critter == obj_dude || critter_is_dead(critter)
+            || coopnet_is_friend_character(critter)
+            || critter->data.critter.combat.team != obj_dude->data.critter.combat.team) {
+            continue;
+        }
+        int oldMaxHp = stat_level(critter, STAT_MAXIMUM_HIT_POINTS);
+        stat_set_bonus(critter, STAT_MAXIMUM_HIT_POINTS, steps * 8);
+        stat_set_bonus(critter, STAT_ARMOR_CLASS, steps * 2);
+        stat_set_bonus(critter, STAT_MELEE_DAMAGE, steps);
+        int gained = stat_level(critter, STAT_MAXIMUM_HIT_POINTS) - oldMaxHp;
+        if (levelUp && gained > 0) {
+            critter_adjust_hits(critter, gained);
+            char text[120];
+            snprintf(text, sizeof(text), "%s is more experienced now.", critter_name(critter));
+            improve_say(text);
+        }
+    }
+}
+
+void improve_item_highlight()
+{
+    static bool shown = false;
+    bool held = (keys[SDL_SCANCODE_LSHIFT] != KEY_STATE_UP || keys[SDL_SCANCODE_RSHIFT] != KEY_STATE_UP)
+        && game_improvement("item_highlight") && !mapedit_is_on();
+    if (held == shown) {
+        return;
+    }
+    shown = held;
+    for (Object* item = obj_find_first_at(map_elevation); item != NULL; item = obj_find_next_at()) {
+        if (PID_TYPE(item->pid) != OBJ_TYPE_ITEM || item->owner != NULL || (item->flags & OBJECT_HIDDEN) != 0) {
+            continue;
+        }
+        Rect rect;
+        if (held) {
+            obj_outline_object(item, OUTLINE_TYPE_ITEM, &rect);
+        } else {
+            obj_remove_outline(item, &rect);
+        }
+        tile_refresh_rect(&rect, map_elevation);
+    }
+}
+
+void improve_map_entered()
+{
+    if (mapedit_in_session() || coopnet_get_role() == CoopRole::Client) {
+        return;
+    }
+    if (game_improvement("restock")) {
+        improve_restock();
+    }
+    if (game_improvement("companion_levels")) {
+        improve_companion_levels(false);
+    }
+}
+
+void improve_level_up()
+{
+    if (coopnet_get_role() == CoopRole::Client || !game_improvement("companion_levels")) {
+        return;
+    }
+    if (stat_pc_get(PC_STAT_LEVEL) % IMPROVE_COMPANION_LEVEL_STEP == 0) {
+        improve_companion_levels(true);
+    }
+}
+
+bool improve_end_game_signal()
+{
+    if (!game_improvement("after_ending")) {
+        return false;
+    }
+    improve_story_over = true;
+    game_ui_enable();
+    improve_say("The story is over, but the wasteland is still yours. The Vault stays shut.");
+    debug_printf("\nCoop-improve: the ending played, the game goes on\n");
+    return true;
+}
+
+bool improve_blocks_map(int map)
+{
+    if (improve_story_over && map == MAP_VAULT13) {
+        improve_say("The vault door stays shut. There is no way back in.");
+        return true;
+    }
+    return false;
+}
+
+bool improve_hides_global(int var)
+{
+    return improve_story_over && map_get_index_number() == MAP_V13ENT
+        && (var == IMPROVE_GVAR_MASTER_DEAD || var == IMPROVE_GVAR_VATS_DESTROYED);
+}
+
+} // namespace fallout

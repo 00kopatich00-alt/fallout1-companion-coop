@@ -12,6 +12,7 @@
 #include "game/display.h"
 #include "game/endgame.h"
 #include "game/game.h"
+#include "game/improve.h"
 #include "game/gconfig.h"
 #include "game/gdialog.h"
 #include "game/gmovie.h"
@@ -975,6 +976,10 @@ static void op_global_var(Program* program)
     int value = -1;
     if (num_game_global_vars != 0) {
         value = game_get_global_var(data);
+        // Coop: after the ending the Vault 13 cave must not start the exile again (improve.cc).
+        if (improve_hides_global(data)) {
+            value = 0;
+        }
     } else {
         int_debug("\nScript Error: %s: op_global_var: no global vars found!", program->name);
     }
@@ -985,7 +990,17 @@ static void op_global_var(Program* program)
 // 0x44CBD8
 static void op_set_global_var(Program* program)
 {
-    int value = programStackPopInteger(program);
+    // Coop: an object goes in as a handle number (a 64-bit pointer doesn't fit; see interpretPointerHandle).
+    ProgramValue programValue = programStackPopValue(program);
+    int value;
+    if (programValue.opcode == VALUE_TYPE_PTR) {
+        value = programValue.pointerValue != NULL ? interpretPointerHandle(programValue.pointerValue) : 0;
+    } else {
+        if (programValue.opcode != VALUE_TYPE_INT) {
+            interpretError("integer expected, got %x", programValue.opcode);
+        }
+        value = programValue.integerValue;
+    }
     int variable = programStackPopInteger(program);
 
     if (num_game_global_vars != 0) {
@@ -2793,7 +2808,10 @@ static void op_metarule(Program* program)
 
     switch (rule) {
     case METARULE_SIGNAL_END_GAME:
-        game_user_wants_to_quit = 2;
+        // Coop: with Improvements > AFTER ENDING the game goes on instead (improve.cc).
+        if (!improve_end_game_signal()) {
+            game_user_wants_to_quit = 2;
+        }
         programStackPushInteger(program, 0);
         break;
     case METARULE_FIRST_RUN:
@@ -4210,6 +4228,10 @@ void intExtraClose()
 // 0x452740
 void initIntExtra()
 {
+    // Coop: objects kept in global variables come back only while they still exist.
+    interpretSetPointerValidator(obj_is_alive);
+    interpretClearPointerHandles();
+
     interpretAddFunc(0x80A1, op_give_exp_points);
     interpretAddFunc(0x80A2, op_scr_return);
     interpretAddFunc(0x80A3, op_play_sfx);

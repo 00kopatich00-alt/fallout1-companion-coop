@@ -25,6 +25,26 @@ extern MessageList misc_message_file;
 extern DB_DATABASE* master_db_handle;
 extern DB_DATABASE* critter_db_handle;
 
+// Coop: started with -fixt -- the game reads DATA_FIXT (the original's data with Fallout Fixt on top)
+// instead of the configured patches folder. Never written to fallout.cfg.
+extern bool game_fixt_version;
+
+// Coop: the game runs the 1997 Fallout demo (mod menu: PLAY THE DEMO) instead of the full game.
+extern bool game_demo_version;
+
+// Coop: this game used cheats (cheats.cc) -- saved and loaded in SAVECHEAT (the CHEAT SAVES list) instead of
+// SAVEGAME. Set by the first cheat, by loading from that list, cleared by a new game.
+extern bool game_cheated;
+
+// Coop: an Improvement (Fallout Et Tu style change, settings > IMPROVEMENTS) is on -- fallout.cfg
+// [improvements] <key>=1, or not set at all (then `fallback`: on unless said otherwise).
+bool game_improvement(const char* key, bool fallback = true);
+
+// Coop: reloads all the game's text in the language fallout.cfg now names (no restart).
+void game_apply_language();
+bool game_language_art_folder(char* path, size_t size);
+bool game_language_art_installed();
+
 int game_init(const char* windowTitle, bool isMapper, int font, int flags, int argc, char** argv);
 void game_reset();
 void game_exit();

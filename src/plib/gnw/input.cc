@@ -3,6 +3,8 @@
 #include <limits.h>
 #include <stdio.h>
 
+#include <deque>
+
 #include "audio_engine.h"
 #include "game/coop_autotest.h"
 #include "plib/gnw/crash_handler.h"
@@ -1116,6 +1118,9 @@ void GNW95_process_message()
         case SDL_FINGERUP:
             touch_handle_end(&(e.tfinger));
             break;
+        case SDL_TEXTINPUT:
+            text_input_add_utf8(e.text.text);
+            break;
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             if (!kb_is_disabled()) {
@@ -1257,8 +1262,61 @@ static void idleImpl()
     SDL_Delay(125);
 }
 
+// Coop: what was typed, as the Windows keyboard layout says (Russian letters with a Russian layout), in the
+// game's codepage: ASCII as it is, Cyrillic as Windows-1251 (the Russian fonts' codepage). Other characters
+// are left out. Text boxes that want it (Tell Me About) take it with text_input_take().
+static std::deque<int> typed_text;
+
+void text_input_add_utf8(const char* utf8)
+{
+    const unsigned char* at = reinterpret_cast<const unsigned char*>(utf8);
+    while (*at != '\0') {
+        unsigned int code;
+        int length;
+        if (at[0] < 0x80) {
+            code = at[0];
+            length = 1;
+        } else if ((at[0] & 0xE0) == 0xC0 && at[1] != '\0') {
+            code = ((at[0] & 0x1F) << 6) | (at[1] & 0x3F);
+            length = 2;
+        } else if ((at[0] & 0xF0) == 0xE0 && at[1] != '\0' && at[2] != '\0') {
+            code = ((at[0] & 0x0F) << 12) | ((at[1] & 0x3F) << 6) | (at[2] & 0x3F);
+            length = 3;
+        } else {
+            at++;
+            continue;
+        }
+        at += length;
+
+        int game = -1;
+        if (code >= 32 && code < 127) {
+            game = static_cast<int>(code);
+        } else if (code >= 0x0410 && code <= 0x044F) {
+            game = static_cast<int>(code - 0x0410 + 0xC0); // А..я
+        } else if (code == 0x0401) {
+            game = 0xA8; // Ё
+        } else if (code == 0x0451) {
+            game = 0xB8; // ё
+        }
+        if (game != -1 && typed_text.size() < 64) {
+            typed_text.push_back(game);
+        }
+    }
+}
+
+int text_input_take()
+{
+    if (typed_text.empty()) {
+        return -1;
+    }
+    int ch = typed_text.front();
+    typed_text.pop_front();
+    return ch;
+}
+
 void beginTextInput()
 {
+    typed_text.clear();
     SDL_StartTextInput();
 }
 

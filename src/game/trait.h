@@ -31,6 +31,7 @@ typedef enum Trait {
 } Trait;
 
 int trait_init();
+void trait_refresh_names();
 void trait_reset();
 void trait_exit();
 int trait_load(DB_FILE* stream);

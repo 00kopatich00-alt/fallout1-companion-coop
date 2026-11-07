@@ -55,6 +55,11 @@ typedef struct Font {
     unsigned char* data;
 } Font;
 
+// Coop: the game sets this to put the mod's own English text into the game's language (see game/modtext.h);
+// every font's drawing and measuring go through it, so text is measured as it is drawn.
+typedef const char* text_translate_func(const char* str);
+extern text_translate_func* text_translate;
+
 extern text_to_buf_func* text_to_buf;
 extern text_height_func* text_height;
 extern text_width_func* text_width;

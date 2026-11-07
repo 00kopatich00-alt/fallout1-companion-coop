@@ -57,12 +57,27 @@ static MessageList trait_message_file;
 // 0x668E60
 static int pc_trait[PC_TRAIT_MAX];
 
+// Coop: the traits' names and descriptions from trait.msg (again after a language change).
+void trait_refresh_names()
+{
+    MessageListItem messageListItem;
+    for (int trait = 0; trait < TRAIT_COUNT; trait++) {
+        messageListItem.num = 100 + trait;
+        if (message_search(&trait_message_file, &messageListItem)) {
+            trait_data[trait].name = messageListItem.text;
+        }
+
+        messageListItem.num = 200 + trait;
+        if (message_search(&trait_message_file, &messageListItem)) {
+            trait_data[trait].description = messageListItem.text;
+        }
+    }
+}
+
 // 0x4A0490
 int trait_init()
 {
     char path[COMPAT_MAX_PATH];
-    int trait;
-    MessageListItem messageListItem;
 
     if (!message_init(&trait_message_file)) {
         return -1;
@@ -74,17 +89,7 @@ int trait_init()
         return -1;
     }
 
-    for (trait = 0; trait < TRAIT_COUNT; trait++) {
-        messageListItem.num = 100 + trait;
-        if (message_search(&trait_message_file, &messageListItem)) {
-            trait_data[trait].name = messageListItem.text;
-        }
-
-        messageListItem.num = 200 + trait;
-        if (message_search(&trait_message_file, &messageListItem)) {
-            trait_data[trait].description = messageListItem.text;
-        }
-    }
+    trait_refresh_names();
 
     // NOTE: Uninline.
     trait_reset();

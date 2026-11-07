@@ -1,9 +1,14 @@
 #include "game/pipboy.h"
+#include "game/clues.h"
+#include "game/npcs.h"
 #include "game/coopnet.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <string>
+#include <vector>
 
 #include "game/automap.h"
 #include "game/bmpdlog.h"
@@ -17,6 +22,7 @@
 #include "game/gmovie.h"
 #include "game/gsound.h"
 #include "game/intface.h"
+#include "game/inventry.h"
 #include "game/map.h"
 #include "game/object.h"
 #include "game/queue.h"
@@ -185,6 +191,9 @@ static void pip_print(const char* text, int a2, int a3);
 static void pip_back(int a1);
 static void PipStatus(int a1);
 static void ListStatLines(int a1);
+static void PipClues(int a1);
+static void pip_clues_label(int buttonY);
+static void pip_own_quests(const char* place);
 static void ShowHoloDisk();
 static int ListHoloDiskTitles(int a1);
 static int qscmp(const void* a1, const void* a2);
@@ -250,6 +259,14 @@ static const short holodisks[HOLODISK_COUNT] = {
     GVAR_MASTER_FILLER_10,
     GVAR_DESTROY_MASTER_7,
 };
+
+// Coop: one more tape after the game's own, the holodisk every player starts with (item 58). Its text
+// is in game\cooptape.msg -- title 1 and lines from 1000 for the host (or a single player), title 2
+// and lines from 2000 for a friend -- so each player reads a different recording.
+#define COOP_TAPE_HOLODISK HOLODISK_COUNT
+#define COOP_TAPE_PID 58
+static MessageList coop_tape_message_file;
+static bool coop_tape_loaded = false;
 
 // 0x507224
 static bool bk_enable = false;
@@ -418,12 +435,14 @@ static HolidayDescription SpclDate[HOLIDAY_COUNT] = {
 };
 
 // 0x507330
-static PipboyRenderProc* PipFnctn[5] = {
+static PipboyRenderProc* PipFnctn[6] = {
     PipStatus,
     PipAutomaps,
     PipArchives,
     PipAlarm,
     PipAlarm,
+    // Coop: CLUES (the button Fallout cut). Its event is 529: 504 is the alarm clock (rest).
+    PipClues,
 };
 
 // 0x662A70
@@ -483,6 +502,48 @@ static CacheEntry* grphkey[PIPBOY_FRM_COUNT];
 
 // 0x662C8C
 static int holodisk;
+
+// Coop tape: the character whose Pip-boy this is (on a friend's PC, the friend's own character).
+static Object* coop_tape_owner()
+{
+    if (coopnet_get_role() == CoopRole::Client && coopnet_get_view_companion() != NULL) {
+        return coopnet_get_view_companion();
+    }
+    return obj_dude;
+}
+
+static bool holodisk_known(int index)
+{
+    if (index == COOP_TAPE_HOLODISK) {
+        Object* owner = coop_tape_owner();
+        return coop_tape_loaded && owner != NULL && inven_pid_is_carried(owner, COOP_TAPE_PID);
+    }
+    return game_global_vars[holodisks[index]] != 0;
+}
+
+static bool coop_tape_for_friend()
+{
+    return coopnet_get_role() == CoopRole::Client;
+}
+
+// A holodisk's title; the coop tape's from its own file.
+static const char* holodisk_title(int index)
+{
+    if (index == COOP_TAPE_HOLODISK) {
+        return getmsg(&coop_tape_message_file, &pipmesg, coop_tape_for_friend() ? 2 : 1);
+    }
+    return getmsg(&pipboy_message_file, &pipmesg, 400 + index);
+}
+
+// A holodisk text line (id 1000 * holodisk + 1000 + n); for the coop tape, line n of this player's text.
+static const char* holodisk_line(int id)
+{
+    if (holodisk == COOP_TAPE_HOLODISK) {
+        int line = id - (1000 * holodisk + 1000);
+        return getmsg(&coop_tape_message_file, &pipmesg, (coop_tape_for_friend() ? 2000 : 1000) + line);
+    }
+    return getmsg(&pipboy_message_file, &pipmesg, id);
+}
 
 // 0x662C00
 static int hot_line_count;
@@ -579,6 +640,9 @@ int pipboy(int intent)
         } else if (keyCode >= 500 && keyCode <= 504) {
             crnt_func = keyCode - 500;
             PipFnctn[crnt_func](1024);
+        } else if (keyCode == 529) {
+            crnt_func = 5;
+            PipFnctn[crnt_func](1024);
         } else if (keyCode >= 505 && keyCode <= 527) {
             PipFnctn[crnt_func](keyCode - 506);
         } else if (keyCode == 528) {
@@ -632,6 +696,10 @@ static int StartPipboy(int intent)
     if (!(message_load(&pipboy_message_file, path))) {
         return -1;
     }
+
+    // Coop tape text (game\cooptape.msg): optional, the tape is only listed when it loaded.
+    coop_tape_loaded = message_init(&coop_tape_message_file)
+        && message_load(&coop_tape_message_file, (std::string(msg_path) + "cooptape.msg").c_str());
 
     int index;
     for (index = 0; index < PIPBOY_FRM_COUNT; index++) {
@@ -709,6 +777,25 @@ static int StartPipboy(int intent)
             }
 
             eventCode += 1;
+        } else if (game_fixt_version) {
+            // Coop: Fixt brings back the cut CLUES button.
+            int btn = win_register_button(pip_win,
+                53,
+                y,
+                ginfo[PIPBOY_FRM_LITTLE_RED_BUTTON_UP].width,
+                ginfo[PIPBOY_FRM_LITTLE_RED_BUTTON_UP].height,
+                -1,
+                -1,
+                -1,
+                529,
+                pipbmp[PIPBOY_FRM_LITTLE_RED_BUTTON_UP],
+                pipbmp[PIPBOY_FRM_LITTLE_RED_BUTTON_DOWN],
+                NULL,
+                BUTTON_FLAG_TRANSPARENT);
+            if (btn != -1) {
+                win_register_button_sound_func(btn, gsound_red_butt_press, gsound_red_butt_release);
+            }
+            pip_clues_label(y);
         }
 
         y += 27;
@@ -820,6 +907,10 @@ static void EndPipboy()
     win_delete(pip_win);
 
     message_exit(&pipboy_message_file);
+    if (coop_tape_loaded) {
+        message_exit(&coop_tape_message_file);
+        coop_tape_loaded = false;
+    }
 
     for (int index = 0; index < PIPBOY_FRM_COUNT; index++) {
         art_ptr_unlock(grphkey[index]);
@@ -978,8 +1069,8 @@ static void PipStatus(int a1)
         view_page = 0;
         stat_flag = 0;
 
-        for (int index = 0; index < HOLODISK_COUNT; index += 1) {
-            if (game_global_vars[holodisks[index]] != 0) {
+        for (int index = 0; index <= COOP_TAPE_HOLODISK; index += 1) {
+            if (holodisk_known(index)) {
                 holocount += 1;
                 break;
             }
@@ -1020,8 +1111,8 @@ static void PipStatus(int a1)
                 holodisk = 0;
 
                 int index = 0;
-                for (; index < HOLODISK_COUNT; index += 1) {
-                    if (game_global_vars[holodisks[index]] > 0) {
+                for (; index <= COOP_TAPE_HOLODISK; index += 1) {
+                    if (holodisk_known(index)) {
                         if (a1 - 1 == holodisk) {
                             break;
                         }
@@ -1212,6 +1303,15 @@ static void PipStatus(int a1)
             }
         }
 
+        // Coop: past the game's own places come yours (ListStatLines).
+        if (v13 != -1) {
+            int own = a1 - 1 - v13;
+            if (own >= 0 && own < npcs_quest_place_count()) {
+                pip_own_quests(npcs_quest_place(own));
+            }
+            return;
+        }
+
         NewFuncDsply();
 
         location -= 1;
@@ -1291,6 +1391,202 @@ static void PipStatus(int a1)
 
 // [a1] is likely selected location, or -1 if nothing is selected
 //
+// Coop: the CLUES page's words in the language of the game (Windows-1251 for Russian).
+static bool pip_clues_russian()
+{
+    char* language;
+    return config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+        && compat_stricmp(language, "russian") == 0;
+}
+
+// The label beside the CLUES button (the art has a scratched-out one there). It is a piece of Pip-Boy art in
+// the style of the others: ART\INTRFACE\CLUESENG.RAW is the label from the Fallout demo's Pip-Boy (which had
+// the button), CLUESRUS.RAW the same in Russian. A file is x, y, width, height (16-bit each) and the pixels.
+static bool pip_clues_label_art()
+{
+    char path[COMPAT_MAX_PATH];
+    snprintf(path, sizeof(path), "art\\intrface\\%s", pip_clues_russian() ? "CLUESRUS.RAW" : "CLUESENG.RAW");
+    DB_FILE* stream = db_fopen(path, "rb");
+    if (stream == NULL) {
+        return false;
+    }
+    unsigned char header[8];
+    bool ok = db_fread(header, 1, sizeof(header), stream) == sizeof(header);
+    int x = header[0] | (header[1] << 8);
+    int y = header[2] | (header[3] << 8);
+    int width = header[4] | (header[5] << 8);
+    int height = header[6] | (header[7] << 8);
+    ok = ok && width > 0 && height > 0 && x + width <= PIPBOY_WINDOW_WIDTH && y + height <= PIPBOY_WINDOW_HEIGHT;
+    if (ok) {
+        std::vector<unsigned char> pixels(width * height);
+        ok = db_fread(pixels.data(), 1, pixels.size(), stream) == pixels.size();
+        if (ok) {
+            for (int row = 0; row < height; row++) {
+                memcpy(scrn_buf + PIPBOY_WINDOW_WIDTH * (y + row) + x, pixels.data() + width * row, width);
+            }
+        }
+    }
+    db_fclose(stream);
+    return ok;
+}
+
+static void pip_clues_label(int buttonY)
+{
+    if (pip_clues_label_art()) {
+        return;
+    }
+
+    // No label art: the word in the game's font.
+    const char* label = pip_clues_russian() ? "\xC7\xC0\xD6\xC5\xCF\xCA\xC8" : "CLUES";
+    int oldFont = text_curr();
+    text_font(103);
+    int height = text_height();
+    int x = 53 + ginfo[PIPBOY_FRM_LITTLE_RED_BUTTON_UP].width + 4;
+    int y = buttonY + (ginfo[PIPBOY_FRM_LITTLE_RED_BUTTON_UP].height - height) / 2;
+    // Cover the scratches: the strip copied from the label above (STATUS's background, without its text).
+    buf_fill(scrn_buf + PIPBOY_WINDOW_WIDTH * (y - 1) + x - 1, 90, height + 2, PIPBOY_WINDOW_WIDTH, colorTable[0] | 0);
+    text_to_buf(scrn_buf + PIPBOY_WINDOW_WIDTH * y + x, label, 90, PIPBOY_WINDOW_WIDTH, colorTable[30368]);
+    text_font(oldFont);
+}
+
+int pipboy_quest_gvar(int location, int quest)
+{
+    if (location < 0 || location >= QUEST_LOCATION_COUNT || quest < 0 || quest >= QUEST_PER_LOCATION_COUNT) {
+        return 0;
+    }
+    return sthreads[location][quest];
+}
+
+bool pipboy_holodisk_known(int index)
+{
+    return index >= 0 && index <= COOP_TAPE_HOLODISK && holodisk_known(index);
+}
+
+// The CLUES page: the topics (what you know about each quest, holodisk and person), a click shows one; PgUp/PgDn
+// turn long pages.
+static int pip_clues_topic = -1;
+static int pip_clues_first = 0;
+
+static void pip_clues_clear()
+{
+    NixHotLines();
+    buf_to_buf(pipbmp[PIPBOY_FRM_BACKGROUND] + PIPBOY_WINDOW_WIDTH * PIPBOY_WINDOW_CONTENT_VIEW_Y + PIPBOY_WINDOW_CONTENT_VIEW_X,
+        PIPBOY_WINDOW_CONTENT_VIEW_WIDTH,
+        PIPBOY_WINDOW_CONTENT_VIEW_HEIGHT,
+        PIPBOY_WINDOW_WIDTH,
+        scrn_buf + PIPBOY_WINDOW_WIDTH * PIPBOY_WINDOW_CONTENT_VIEW_Y + PIPBOY_WINDOW_CONTENT_VIEW_X,
+        PIPBOY_WINDOW_WIDTH);
+    if (bottom_line >= 0) {
+        cursor_line = 0;
+    }
+}
+
+static void pip_clues_list()
+{
+    pip_clues_clear();
+    const char* title = pip_clues_russian() ? "\xC7\xC0\xD6\xC5\xCF\xCA\xC8" : "CLUES";
+    pip_print(title, PIPBOY_TEXT_ALIGNMENT_CENTER | PIPBOY_TEXT_STYLE_UNDERLINE, colorTable[992]);
+    if (bottom_line >= 2) {
+        cursor_line = 2;
+    }
+    int count = clues_topic_count();
+    if (count == 0) {
+        pip_print(pip_clues_russian() ? "\xCD\xE5\xF2 \xE7\xE0\xF6\xE5\xEF\xEE\xEA." : "Nothing yet.", 0, colorTable[992]);
+    }
+    int shown = 0;
+    for (int topic = pip_clues_first; topic < count && cursor_line < bottom_line - 1; topic++) {
+        pip_print(clues_topic(topic), 0, colorTable[992]);
+        shown++;
+    }
+    win_draw_rect(pip_win, &pip_rect);
+    AddHotLines(2, shown, false);
+    win_draw(pip_win);
+}
+
+static void pip_clues_page()
+{
+    pip_clues_clear();
+    pip_print(clues_topic(pip_clues_topic), PIPBOY_TEXT_STYLE_UNDERLINE, colorTable[992]);
+    if (bottom_line >= 2) {
+        cursor_line = 2;
+    }
+    // Every line word-wrapped; pip_clues_first lines are skipped (PgDn).
+    int skip = pip_clues_first;
+    for (int index = 0; index < clues_line_count(pip_clues_topic); index++) {
+        char text[1024];
+        snprintf(text, sizeof(text), "- %s", clues_line(pip_clues_topic, index));
+        short beginnings[WORD_WRAP_MAX_COUNT];
+        short count;
+        if (word_wrap(text, 350, beginnings, &count) != 0) {
+            continue;
+        }
+        for (int line = 0; line < count - 1; line++) {
+            if (skip > 0) {
+                skip--;
+                continue;
+            }
+            if (cursor_line >= bottom_line - 2) {
+                break;
+            }
+            char* beginning = text + beginnings[line];
+            char* ending = text + beginnings[line + 1];
+            char c = *ending;
+            *ending = '\0';
+            pip_print(beginning, 0, colorTable[992]);
+            *ending = c;
+        }
+        if (cursor_line < bottom_line - 2) {
+            cursor_line += 0;
+        }
+    }
+    pip_back(colorTable[992]);
+    win_draw_rect(pip_win, &pip_rect);
+    AddHotLines(0, 0, true);
+    win_draw(pip_win);
+}
+
+static void PipClues(int a1)
+{
+    if (a1 == 1024) {
+        gsound_play_sfx_file("ib1p1xx1");
+        clues_update();
+        pip_clues_topic = -1;
+        pip_clues_first = 0;
+        pip_clues_list();
+        return;
+    }
+    if (a1 == 1025) {
+        gsound_play_sfx_file("ib1p1xx1");
+        pip_clues_topic = -1;
+        pip_clues_first = 0;
+        pip_clues_list();
+        return;
+    }
+    if (a1 == 1026 || a1 == 1027) {
+        // PgDn / PgUp: a page further or back.
+        int step = bottom_line - 6 > 1 ? bottom_line - 6 : 1;
+        pip_clues_first += a1 == 1026 ? step : -step;
+        if (pip_clues_first < 0) {
+            pip_clues_first = 0;
+        }
+        if (pip_clues_topic == -1) {
+            if (pip_clues_first >= clues_topic_count()) {
+                pip_clues_first = clues_topic_count() > 0 ? clues_topic_count() - 1 : 0;
+            }
+            pip_clues_list();
+        } else {
+            pip_clues_page();
+        }
+        return;
+    }
+    if (pip_clues_topic == -1 && a1 >= 1 && pip_clues_first + a1 - 1 < clues_topic_count()) {
+        gsound_play_sfx_file("ib1p1xx1");
+        pip_clues_topic = pip_clues_first + a1 - 1;
+        pip_clues_first = 0;
+        pip_clues_page();
+    }
+}
+
 // 0x4880FC
 static void ListStatLines(int a1)
 {
@@ -1332,6 +1628,58 @@ static void ListStatLines(int a1)
             }
         }
     }
+
+    // Coop: quests of your own characters (npcs.h), under the place they were given at.
+    for (int place = 0; place < npcs_quest_place_count(); place++) {
+        int color = (cursor_line - 1) / 2 == (a1 - 1) ? colorTable[32747] : colorTable[992];
+        pip_print(npcs_quest_place(place), 0, color);
+        cursor_line += 1;
+        statcount += 1;
+    }
+}
+
+// Coop: the quest page of one of your own places (as the game's own pages look: done ones crossed out).
+static void pip_own_quests(const char* place)
+{
+    NewFuncDsply();
+    if (bottom_line >= 1) {
+        cursor_line = 1;
+    }
+    AddHotLines(0, 0, true);
+
+    const char* suffix = getmsg(&pipboy_message_file, &pipmesg, 210);
+    char title[1024];
+    snprintf(title, sizeof(title), "%s %s", place, suffix);
+    pip_print(title, PIPBOY_TEXT_STYLE_UNDERLINE, colorTable[992]);
+
+    if (bottom_line >= 3) {
+        cursor_line = 3;
+    }
+
+    for (int quest = 0; quest < npcs_quest_count(place); quest++) {
+        bool done;
+        const char* text = npcs_quest_text(place, quest, &done);
+        char formattedText[1024];
+        snprintf(formattedText, sizeof(formattedText), "%d. %s", quest + 1, text);
+
+        short beginnings[WORD_WRAP_MAX_COUNT];
+        short count;
+        if (word_wrap(formattedText, 350, beginnings, &count) == 0) {
+            for (int line = 0; line < count - 1; line += 1) {
+                char* beginning = formattedText + beginnings[line];
+                char* ending = formattedText + beginnings[line + 1];
+                char c = *ending;
+                *ending = '\0';
+                pip_print(beginning, done ? PIPBOY_TEXT_STYLE_STRIKE_THROUGH : 0, done ? colorTable[8804] : colorTable[992]);
+                *ending = c;
+                cursor_line += 1;
+            }
+        }
+    }
+
+    pip_back(colorTable[992]);
+    win_draw_rect(pip_win, &pip_rect);
+    stat_flag = 1;
 }
 
 // 0x488254
@@ -1354,7 +1702,7 @@ static void ShowHoloDisk()
     holopages = 0;
 
     for (holodiskTextId = 1000 * holodisk + 1000; holodiskTextId < 1000 * holodisk + 1500; holodiskTextId += 1) {
-        const char* text = getmsg(&pipboy_message_file, &pipmesg, holodiskTextId);
+        const char* text = holodisk_line(holodiskTextId);
         if (strcmp(text, "**END-DISK**") == 0) {
             break;
         }
@@ -1376,7 +1724,7 @@ static void ShowHoloDisk()
         int page = 0;
         int numberOfLines = 0;
         for (; holodiskTextId < 1000 * holodisk + 1500; holodiskTextId += 1) {
-            const char* line = getmsg(&pipboy_message_file, &pipmesg, holodiskTextId);
+            const char* line = holodisk_line(holodiskTextId);
             if (strcmp(line, "**END-DISK**") == 0) {
                 debug_printf("\nPIPBOY: Premature page end in holodisk page search!\n");
                 break;
@@ -1399,7 +1747,7 @@ static void ShowHoloDisk()
             debug_printf("\nPIPBOY: #2 Holodisk text end not found!\n");
         }
     } else {
-        const char* name = getmsg(&pipboy_message_file, &pipmesg, holodisk + 400);
+        const char* name = holodisk_title(holodisk);
         pip_print(name, PIPBOY_TEXT_ALIGNMENT_CENTER | PIPBOY_TEXT_STYLE_UNDERLINE, colorTable[992]);
     }
 
@@ -1418,7 +1766,7 @@ static void ShowHoloDisk()
     }
 
     for (int line = 0; line < PIPBOY_HOLODISK_LINES_MAX; line += 1) {
-        const char* text = getmsg(&pipboy_message_file, &pipmesg, holodiskTextId);
+        const char* text = holodisk_line(holodiskTextId);
         if (strcmp(text, "**END-DISK**") == 0) {
             break;
         }
@@ -1474,8 +1822,8 @@ static int ListHoloDiskTitles(int a1)
     }
 
     int knownHolodisksCount = 0;
-    for (int index = 0; index < HOLODISK_COUNT; index++) {
-        if (game_global_vars[holodisks[index]] != 0) {
+    for (int index = 0; index <= COOP_TAPE_HOLODISK; index++) {
+        if (holodisk_known(index)) {
             int color;
             if ((cursor_line - 2) / 2 == a1) {
                 color = colorTable[32747];
@@ -1483,7 +1831,7 @@ static int ListHoloDiskTitles(int a1)
                 color = colorTable[992];
             }
 
-            const char* text = getmsg(&pipboy_message_file, &pipmesg, 400 + index);
+            const char* text = holodisk_title(index);
             pip_print(text, PIPBOY_TEXT_ALIGNMENT_RIGHT_COLUMN, color);
 
             cursor_line++;

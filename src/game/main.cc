@@ -12,8 +12,11 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #include "game/amutex.h"
+#include "game/coop_autotest.h"
+#include "platform_compat.h"
 #include "plib/gnw/crash_handler.h"
 #include "game/art.h"
 #include "game/coopnet.h"
@@ -28,6 +31,9 @@
 #include "game/loadsave.h"
 #include "game/mainmenu.h"
 #include "game/map.h"
+#include "game/cheats.h"
+#include "game/improve.h"
+#include "game/mapedit.h"
 #include "game/object.h"
 #include "game/options.h"
 #include "game/palette.h"
@@ -39,6 +45,7 @@
 #include "game/skill.h"
 #include "game/stat.h"
 #include "game/wordwrap.h"
+#include "game/tile.h"
 #include "game/worldmap.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -94,9 +101,74 @@ void main_request_death_scene()
 // 0x614838
 static bool main_death_voiceover_done;
 
+// Coop: whether any CHEAT SAVES slot holds a save (then Load asks which list).
+static bool main_cheat_saves_exist()
+{
+    char* patches;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches)) {
+        return false;
+    }
+    for (int slot = 1; slot <= 10; slot++) {
+        char path[COMPAT_MAX_PATH];
+        // A test run keeps its saves apart (loadsave.cc).
+        snprintf(path, sizeof(path), "%s\\%s\\SLOT%.2d\\SAVE.DAT", patches, autotest_active() ? "SAVETESTC" : "SAVECHEAT", slot);
+        FILE* file = compat_fopen(path, "rb");
+        if (file != NULL) {
+            fclose(file);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Coop: the command line, for main_rebuild.
+static int main_argc = 0;
+static char** main_argv = NULL;
+
+// Coop: the game shuts itself down and starts again inside the same window -- in the other version
+// (Original / Fallout Fixt, New Game) or at a new window size (settings) -- the same shut-down and
+// start-up as quitting and launching, minus closing the window. Only at the main menu (destroyed first).
+// False when the start-up failed: the game cannot go on.
+static bool main_rebuild(bool fixt, bool demo = false)
+{
+    debug_printf("\nCoop-rebuild: %s -> %s\n", game_demo_version ? "demo" : (game_fixt_version ? "fixt" : "original"),
+        demo ? "demo" : (fixt ? "fixt" : "original"));
+    gsound_background_stop();
+    main_selfrun_exit();
+    // Co-op keeps pointers to characters; every object is about to go, so the co-op ones go first (a new
+    // object at an old address must never pass for a friend's character).
+    coopnet_on_game_reset();
+    if (coopnet_get_role() != CoopRole::None) {
+        coopnet_end_session();
+    }
+    svga_keep_window(true);
+    game_exit();
+    game_fixt_version = fixt;
+    game_demo_version = demo;
+    bool started = game_init("FALLOUT", false, 0, 0, main_argc, main_argv) != -1;
+    svga_keep_window(false);
+    if (started) {
+        main_selfrun_init();
+    }
+    debug_printf("\nCoop-rebuild: %s\n", started ? "done" : "FAILED");
+    return started;
+}
+
 // 0x4725E8
 int gnw_main(int argc, char** argv)
 {
+    main_argc = argc;
+    main_argv = argv;
+    bool autoNewGame = false;
+    for (int arg = 1; arg < argc; arg++) {
+        if (compat_stricmp(argv[arg], "-fixt") == 0) {
+            game_fixt_version = true;
+        } else if (compat_stricmp(argv[arg], "-rebuildtest") == 0 || compat_stricmp(argv[arg], "-aliencheck") == 0) {
+            // No intro movies before the check (it quits before the main menu's New Game).
+            autoNewGame = true;
+        }
+    }
+
     if (!autorun_mutex_create()) {
         startup_fail("Fallout seems to be running already (or its launcher is open).\n\n"
                      "Close it first: press Ctrl+Shift+Esc, find fallout-ce.exe (or falloutw.exe) in the list, "
@@ -112,8 +184,11 @@ int gnw_main(int argc, char** argv)
     }
     startup_log("stage: game initialised, playing the intro movies");
 
-    gmovie_play(MOVIE_IPLOGO, GAME_MOVIE_FADE_IN);
-    gmovie_play(MOVIE_INTRO, 0);
+    // Coop: not again when the game restarts itself into the other version.
+    if (!autoNewGame) {
+        gmovie_play(MOVIE_IPLOGO, GAME_MOVIE_FADE_IN);
+        gmovie_play(MOVIE_INTRO, 0);
+    }
     startup_log("stage: reached the main menu");
     debug_printf("\nCoop-stage: main menu reached\n");
 
@@ -148,6 +223,84 @@ int gnw_main(int argc, char** argv)
         }
     }
 
+    // Coop developer check (-rebuildtest): rebuilds into the other version and back, loading the first map
+    // in each, logs "Coop-rebuildtest:" lines, then quits.
+    bool rebuildTest = false;
+    for (int arg = 1; arg < argc; arg++) {
+        if (compat_stricmp(argv[arg], "-rebuildtest") == 0) {
+            rebuildTest = true;
+        }
+    }
+    // Coop developer check (-aliencheck): the aliens imported from Fallout 2 (Fixt protos 397-399) load with
+    // their names and art; logs "Coop-aliencheck:" lines, then quits.
+    for (int arg = 1; arg < argc; arg++) {
+        if (compat_stricmp(argv[arg], "-aliencheck") == 0) {
+            for (int number = 397; number <= 399; number++) {
+                int pid = 0x01000000 | number;
+                Proto* proto;
+                bool loaded = proto_ptr(pid, &proto) != -1 && proto != NULL;
+                const char* name = loaded ? proto_name(pid) : "?";
+                bool art = loaded && art_exists(proto->fid);
+                debug_printf("\nCoop-aliencheck: proto %d %s, name \"%s\", art %s\n", number, loaded ? "ok" : "MISSING",
+                    name != NULL ? name : "?", art ? "ok" : "MISSING");
+            }
+            main_exit_system();
+            autorun_mutex_destroy();
+            return 0;
+        }
+    }
+
+    if (rebuildTest) {
+        bool startFixt = game_fixt_version;
+        for (int step = 0; step < 2; step++) {
+            bool fixt = step == 0 ? !startFixt : startFixt;
+            bool rebuilt = main_rebuild(fixt);
+            int mapLoaded = rebuilt ? main_load_new(mainMap) : -1;
+            debug_printf("\nCoop-rebuildtest: step %d -> %s: rebuild %s, map load %d\n", step + 1, fixt ? "fixt" : "original",
+                rebuilt ? "ok" : "FAILED", mapLoaded);
+            if (!rebuilt) {
+                break;
+            }
+            // The player on the new map: placed, visible, in the map's object list; and no co-op friend
+            // characters left over from before the rebuild.
+            bool listed = false;
+            for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+                if (o == obj_dude) {
+                    listed = true;
+                }
+            }
+            Object* friends[8];
+            int friendCount = coopnet_friend_characters(friends, 8);
+            debug_printf("\nCoop-rebuildtest: dude %p tile %d elevation %d hidden %d listed %d, friends %d\n", (void*)obj_dude,
+                obj_dude->tile, obj_dude->elevation, (obj_dude->flags & OBJECT_HIDDEN) != 0 ? 1 : 0, listed ? 1 : 0, friendCount);
+
+            // Then a map editor session (a new empty map) and a new game after it, as a player would.
+            if (step == 0) {
+                mapedit_begin_session(0);
+                mapedit_end_session();
+                main_unload_new();
+                main_reset_system();
+                mapLoaded = main_load_new(mainMap);
+                listed = false;
+                for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+                    if (o == obj_dude) {
+                        listed = true;
+                    }
+                }
+                friendCount = coopnet_friend_characters(friends, 8);
+                debug_printf("\nCoop-rebuildtest: after the editor: map load %d, dude tile %d hidden %d listed %d, friends %d, scripts %d\n",
+                    mapLoaded, obj_dude->tile, (obj_dude->flags & OBJECT_HIDDEN) != 0 ? 1 : 0, listed ? 1 : 0, friendCount,
+                    mapedit_is_on() ? 0 : 1);
+            }
+            main_unload_new();
+            main_reset_system();
+        }
+        debug_printf("\nCoop-rebuildtest: finished\n");
+        main_exit_system();
+        autorun_mutex_destroy();
+        return 0;
+    }
+
     if (main_menu_create() == 0) {
         int language_filter = 1;
         bool done = false;
@@ -160,8 +313,55 @@ int gnw_main(int argc, char** argv)
             main_menu_show(1);
 
             mouse_show();
-            int mainMenuRc = main_menu_loop();
+            // Coop: rebuilt into the other version from New Game -- go on with the new game.
+            int mainMenuRc = autoNewGame ? MAIN_MENU_NEW_GAME : main_menu_loop();
             mouse_hide();
+
+            // Coop: New Game asks which Fallout first (not again right after the rebuild into it). The other
+            // version: the game rebuilds itself on its data in this window, then goes on to New Game.
+            if (mainMenuRc == MAIN_MENU_NEW_GAME && !autoNewGame) {
+                mouse_show();
+                int version = main_menu_pick_version(game_fixt_version);
+                mouse_hide();
+                if (version == -1) {
+                    continue;
+                }
+                if ((version == 1) != game_fixt_version) {
+                    main_menu_hide(true);
+                    main_menu_destroy();
+                    if (!main_rebuild(version == 1) || main_menu_create() != 0) {
+                        done = true;
+                        continue;
+                    }
+                    autoNewGame = true;
+                    continue;
+                }
+            }
+            autoNewGame = false;
+
+            // Coop: the settings window, no restart: after a language change the menu is drawn again with its
+            // labels in the new language; after a new window or interface size the game rebuilds at it.
+            if (mainMenuRc == MAIN_MENU_OPTIONS) {
+                mouse_show();
+                int settings = main_menu_settings();
+                mouse_hide();
+                // A language with its own pictures (DATA_LANG) rebuilds in place too, so they change with the text.
+                if (settings == 1 && game_language_art_installed()) {
+                    settings = 3;
+                }
+                if (settings == 1 || settings == 3) {
+                    main_menu_hide(false);
+                    main_menu_destroy();
+                    if ((settings == 3 && !main_rebuild(game_fixt_version)) || main_menu_create() != 0) {
+                        done = true;
+                    }
+                    continue;
+                }
+                if (settings != 2) {
+                    continue;
+                }
+                mainMenuRc = MAIN_MENU_INTRO;
+            }
 
             switch (mainMenuRc) {
             case MAIN_MENU_INTRO:
@@ -172,9 +372,22 @@ int gnw_main(int argc, char** argv)
                 main_menu_hide(true);
                 main_menu_destroy();
                 if (select_character() == 2) {
-                    gmovie_play(MOVIE_OVRINTRO, GAME_MOVIE_STOP_MUSIC);
+                    // Coop: a new game is a regular one (cheats ask again).
+                    game_cheated = false;
+                    cheats_reset();
+                    improve_reset();
+                    // Coop: the map first, so friends can join the new game (the co-op screen opens),
+                    // then the Overseer's intro -- which every friend who joined sees too.
                     roll_set_seed(-1);
                     main_load_new(mainMap);
+                    coopnet_new_game_lobby();
+                    // Played over the loaded map: fade out of it, and back to the game's palette afterwards
+                    // (without FADE_OUT the screen stays black once the movie ends or is skipped).
+                    gmovie_play(MOVIE_OVRINTRO, GAME_MOVIE_FADE_IN | GAME_MOVIE_FADE_OUT | GAME_MOVIE_STOP_MUSIC);
+                    // The map was loaded (and its music started) before the movie: redraw it all and start
+                    // the music the movie stopped.
+                    tile_refresh_display();
+                    PlayCityMapMusic();
                     main_game_loop();
                     palette_fade_to(white_palette);
                     coopnet_end_session();
@@ -194,6 +407,69 @@ int gnw_main(int argc, char** argv)
                 main_menu_create();
 
                 break;
+            case MAIN_MENU_EDITOR: {
+                // The map editor: first what to edit (a new empty map, one of yours, a game map), then a
+                // stand-in player on it with editing on; its maps live in DATA\EDITOR, apart from the game's
+                // maps and saves.
+                mouse_show();
+                int editorStart = main_menu_editor_start();
+                mouse_hide();
+                if (editorStart == -1) {
+                    break;
+                }
+                main_menu_hide(true);
+                main_menu_destroy();
+                // The editor builds for the Fallout Fixt version (the world's new places, the aliens): it
+                // runs on Fixt's data, the game rebuilding itself into it when needed.
+                if (!game_fixt_version && !main_rebuild(true)) {
+                    done = true;
+                    break;
+                }
+                roll_set_seed(-1);
+                main_load_new(mainMap);
+                mapedit_begin_session(editorStart);
+                main_game_loop();
+                mapedit_end_session();
+                palette_fade_to(white_palette);
+
+                // NOTE: Uninline.
+                main_unload_new();
+
+                // NOTE: Uninline.
+                main_reset_system();
+
+                main_menu_create();
+
+                break;
+            }
+            case MAIN_MENU_DEMO: {
+                // The 1997 demo: the game rebuilds onto the demo's data (DEMO\), starts its own character on its
+                // own map (Junktown, "Scrapheap"), and rebuilds back to the version the player came from.
+                bool cameFromFixt = game_fixt_version;
+                main_menu_hide(true);
+                main_menu_destroy();
+                if (!main_rebuild(false, true)) {
+                    done = true;
+                    break;
+                }
+                char demoMap[] = "JUNKDEMO.MAP";
+                roll_set_seed(-1);
+                proto_dude_init("premade\\demo.gcd");
+                main_load_new(demoMap);
+                main_game_loop();
+                palette_fade_to(white_palette);
+
+                // NOTE: Uninline.
+                main_unload_new();
+
+                // NOTE: Uninline.
+                main_reset_system();
+
+                if (!main_rebuild(cameFromFixt) || main_menu_create() != 0) {
+                    done = true;
+                }
+                break;
+            }
             case MAIN_MENU_COOP:
                 // Coop: join a friend's game with a saved/new character,
                 // straight from the main menu. The world that gets loaded is
@@ -224,6 +500,18 @@ int gnw_main(int argc, char** argv)
 
                 break;
             case MAIN_MENU_LOAD_GAME:
+                // Coop: with cheat saves around, which list first (regular or CHEAT SAVES).
+                game_cheated = false;
+                cheats_reset();
+                if (main_cheat_saves_exist()) {
+                    mouse_show();
+                    int list = main_menu_pick_save_list();
+                    mouse_hide();
+                    if (list == -1) {
+                        break;
+                    }
+                    game_cheated = list == 1;
+                }
                 if (1) {
                     int win = win_add(0, 0, screenGetWidth(), screenGetHeight(), colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
                     main_menu_hide(true);
@@ -400,7 +688,10 @@ static void main_game_loop()
 
     main_game_paused = 0;
 
-    scr_enable();
+    // The map editor starts with the world frozen (scripts off); Ctrl+E there turns them on.
+    if (!mapedit_is_on()) {
+        scr_enable();
+    }
 
     while (game_user_wants_to_quit == 0) {
         sharedFpsLimiter.mark();
@@ -409,6 +700,9 @@ static void main_game_loop()
         game_handle_input(keyCode, false);
 
         coopnet_poll();
+
+        // Coop (Improvements: highlight): Shift held outlines the items lying about.
+        improve_item_highlight();
 
         scripts_check_state();
 

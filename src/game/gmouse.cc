@@ -9,6 +9,7 @@
 #include "game/combat.h"
 #include "game/coopnet.h"
 #include "game/critter.h"
+#include "game/display.h"
 #include "game/game.h"
 #include "game/gconfig.h"
 #include "game/gsound.h"
@@ -237,6 +238,7 @@ static short gmouse_3d_action_nums[GAME_MOUSE_ACTION_MENU_ITEM_COUNT] = {
     265, // Use/Get
     302, // Unload
     304, // Skill
+    261, // Push (Coop: Fallout 1 has no push icon; Rotate's is never shown on other people)
 };
 
 // 0x505390
@@ -856,6 +858,35 @@ void gmouse_bk_process()
     }
 }
 
+
+// Fallout 2's Push (Et Tu style, action menu): someone next to the player (out of combat) steps away --
+// straight on, or to either side when that hex is taken.
+void gmouse_push_critter(Object* target)
+{
+    char text[120];
+    if (critter_is_dead(target) || obj_dist(obj_dude, target) > 2) {
+        snprintf(text, sizeof(text), "%s", "Too far away to push.");
+        display_print(text);
+        return;
+    }
+    int rotation = tile_dir(obj_dude->tile, target->tile);
+    const int tries[] = { 0, 1, 5 };
+    for (int index = 0; index < 3; index++) {
+        int tile = tile_num_in_direction(target->tile, (rotation + tries[index]) % ROTATION_COUNT, 1);
+        if (tile != -1 && obj_blocking_at(target, tile, target->elevation) == NULL) {
+            register_clear(target);
+            register_begin(ANIMATION_REQUEST_RESERVED);
+            register_object_move_to_tile(target, tile, target->elevation, -1, 0);
+            register_end();
+            snprintf(text, sizeof(text), "You push %s aside.", object_name(target));
+            display_print(text);
+            return;
+        }
+    }
+    snprintf(text, sizeof(text), "%s has nowhere to go.", object_name(target));
+    display_print(text);
+}
+
 // 0x443AA0
 void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
 {
@@ -1187,6 +1218,11 @@ void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                     } else {
                         actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_USE;
                     }
+                    // Coop: Fallout 2's Push (Et Tu style; Improvements setting), for the living, out of combat.
+                    if (!isInCombat() && !critter_is_dead(target) && coopnet_get_role() != CoopRole::Client
+                        && game_improvement("push")) {
+                        actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_PUSH;
+                    }
                 }
 
                 actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_LOOK;
@@ -1279,6 +1315,9 @@ void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                         if (obj_inc_rotation(target, &v43) == 0) {
                             tile_refresh_rect(&v43, target->elevation);
                         }
+                        break;
+                    case GAME_MOUSE_ACTION_MENU_ITEM_PUSH:
+                        gmouse_push_critter(target);
                         break;
                     case GAME_MOUSE_ACTION_MENU_ITEM_TALK:
                         // Coop: dialogue is host-only by design -- same

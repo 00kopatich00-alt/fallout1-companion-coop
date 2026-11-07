@@ -1,4 +1,8 @@
 #include "game/game.h"
+
+#include <ctype.h>
+#include <filesystem>
+#include <string>
 #include "plib/gnw/crash_handler.h"
 
 #include <stdio.h>
@@ -28,6 +32,9 @@
 #include "game/item.h"
 #include "game/loadsave.h"
 #include "game/map.h"
+#include "game/cheats.h"
+#include "game/mapedit.h"
+#include "game/modtext.h"
 #include "game/moviefx.h"
 #include "game/object.h"
 #include "game/options.h"
@@ -115,6 +122,12 @@ const char* msg_path = "game\\";
 // 0x504FD4
 int game_user_wants_to_quit = 0;
 
+bool game_fixt_version = false;
+
+bool game_demo_version = false;
+
+bool game_cheated = false;
+
 // misc.msg
 //
 // 0x58CC10
@@ -137,6 +150,12 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
 
     gconfig_init(isMapper, argc, argv);
     startup_log("stage: fallout.cfg read");
+
+    // Coop: the mod's own English text is drawn in the game's language (MODTEXT_RU.TXT).
+    text_translate = mod_text;
+
+    // Coop: the text loaded from here on is what a language change reloads (game_apply_language).
+    message_record(true);
 
     game_in_mapper = isMapper;
 
@@ -180,6 +199,12 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
             int scaleValue;
             if (config_get_value(&resolutionConfig, "MAIN", "SCALE_2X", &scaleValue)) {
                 video_options.scale = scaleValue + 1;
+                // Coop: the game itself needs at least 640x480; a window too small to scale stays 1x
+                // (640x480 at 2x was 320x240 and crashed at start).
+                if (video_options.scale > 1
+                    && (video_options.width / video_options.scale < 640 || video_options.height / video_options.scale < 480)) {
+                    video_options.scale = 1;
+                }
                 video_options.width /= video_options.scale;
                 video_options.height /= video_options.scale;
             }
@@ -365,7 +390,50 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
 
     debug_printf(">init_options_menu\n");
 
+    message_record(false);
+
     return 0;
+}
+
+bool game_improvement(const char* key, bool fallback)
+{
+    int value = fallback ? 1 : 0;
+    config_get_value(&game_config, "improvements", key, &value);
+    return value != 0;
+}
+
+// Coop: the language changed (settings, main menu): all the game's text in the new language, at once.
+// The chosen language's own art folder (DATA_LANG\<language>\), if this install has one.
+bool game_language_art_folder(char* path, size_t size)
+{
+    char* language;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)) {
+        return false;
+    }
+    snprintf(path, size, "DATA_LANG\\%s\\", language);
+    for (char* ch = path; *ch != '\0'; ch++) {
+        *ch = static_cast<char>(toupper(static_cast<unsigned char>(*ch)));
+    }
+    std::error_code error;
+    return std::filesystem::is_directory(std::string(path, strlen(path) - 1), error);
+}
+
+// Whether this install has per-language art at all (DATA_LANG).
+bool game_language_art_installed()
+{
+    std::error_code error;
+    return std::filesystem::is_directory("DATA_LANG", error);
+}
+
+void game_apply_language()
+{
+    int reloaded = message_reload_recorded();
+    // Scripts' dialogue loads again on use; names kept by skills, perks and traits are looked up again.
+    scr_message_free();
+    skill_refresh_names();
+    perk_refresh_names();
+    trait_refresh_names();
+    debug_printf("\nCoop-language: %d message files reloaded\n", reloaded);
 }
 
 // 0x43B5A8
@@ -459,6 +527,17 @@ int game_handle_input(int eventCode, bool isInCombatMode)
     // its input belongs to that screen -- forwarded by the frame hook -- and
     // must not also act on the client's own game.
     if (coopnet_client_remote_active()) {
+        return 0;
+    }
+
+    // Coop: ~ opens the cheats (cheats.cc).
+    if (eventCode == KEY_GRAVE || eventCode == KEY_TILDE) {
+        cheats_open();
+        return 0;
+    }
+
+    // The map editor (Ctrl+E) takes its own keys while it is on.
+    if (!isInCombatMode && mapedit_handle_key(eventCode)) {
         return 0;
     }
 
@@ -1348,6 +1427,50 @@ static int game_init_databases()
     if (*main_file_name == '\0') {
         main_file_name = NULL;
     }
+
+    if (game_demo_version) {
+        gconfig_use_demo();
+    } else if (game_fixt_version) {
+        gconfig_use_fixt();
+    }
+
+    // Coop: Fallout Fixt's look and sound effects live in their own folders, read first when switched on
+    // (settings > IMPROVEMENTS: FIXT LOOK / FIXT SOUNDS); off, Fixt looks and sounds like the original.
+    const char* overlays[6];
+    int overlayCount = 0;
+
+    // Coop: pictures and movies with words in them for the chosen language (DATA_LANG\ENGLISH or RUSSIAN), read
+    // first -- a Russian install has Russian ones even in its loose DATA folder, so English needs its own.
+    static char languageFolder[COMPAT_MAX_PATH];
+    if (game_language_art_folder(languageFolder, sizeof(languageFolder))) {
+        overlays[overlayCount++] = languageFolder;
+    }
+
+    // Coop: the hero's looks (settings > HERO LOOK; Fallout Et Tu's Hero Appearance packs in DATA_LOOKS): the
+    // player's animations from the chosen pack, read before anything else. 0 is the game's own look.
+    static const char* const maleLooks[] = { NULL, "DATA_LOOKS\\HMR00S01\\", "DATA_LOOKS\\HMR00S02\\", "DATA_LOOKS\\HMR01S00\\" };
+    static const char* const femaleLooks[] = { NULL, "DATA_LOOKS\\HFR00S01\\" };
+    int maleLook = 0;
+    int femaleLook = 0;
+    config_get_value(&game_config, "improvements", "hero_male", &maleLook);
+    config_get_value(&game_config, "improvements", "hero_female", &femaleLook);
+    if (maleLook > 0 && maleLook < 4) {
+        overlays[overlayCount++] = maleLooks[maleLook];
+    }
+    if (femaleLook > 0 && femaleLook < 2) {
+        overlays[overlayCount++] = femaleLooks[femaleLook];
+    }
+    if (game_fixt_version && game_improvement("fixt_ui")) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";
+    }
+    if (game_fixt_version && game_improvement("fixt_sfx")) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SFX\\";
+    }
+    // Fixt's optional idle animation: the male player and Ian smoking (off unless switched on).
+    if (game_fixt_version && game_improvement("fixt_smoking", false)) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SMOKE\\";
+    }
+    db_set_overlays(overlays, overlayCount);
 
     config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patch_file_name);
     if (*patch_file_name == '\0') {

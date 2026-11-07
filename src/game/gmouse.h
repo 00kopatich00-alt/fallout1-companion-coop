@@ -32,6 +32,8 @@ typedef enum GameMouseActionMenuItem {
     GAME_MOUSE_ACTION_MENU_ITEM_USE = 6,
     GAME_MOUSE_ACTION_MENU_ITEM_UNLOAD = 7,
     GAME_MOUSE_ACTION_MENU_ITEM_USE_SKILL = 8,
+    // Coop: Fallout 2's Push (Et Tu style), on other people (drawn with the Rotate icon for now).
+    GAME_MOUSE_ACTION_MENU_ITEM_PUSH = 9,
     GAME_MOUSE_ACTION_MENU_ITEM_COUNT,
 } GameMouseActionMenuItem;
 
@@ -114,6 +116,9 @@ void gmouse_3d_synch_item_highlight();
 void gmouse_remove_item_outline(Object* object);
 
 void gameMouseRefreshImmediately();
+
+// Coop: Fallout 2's Push (action menu): someone next to the player steps a hex away.
+void gmouse_push_critter(Object* target);
 
 } // namespace fallout
 

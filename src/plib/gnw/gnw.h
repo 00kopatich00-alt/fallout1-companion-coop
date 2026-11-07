@@ -62,6 +62,9 @@ void win_get_mouse_buf(unsigned char* a1);
 Window* GNW_find(int win);
 unsigned char* win_get_buf(int win);
 int win_get_top_win(int x, int y);
+
+// Coop: the topmost full 640x480 game screen on a bigger resolution (shown enlarged), or false.
+bool win_full_screen_focus(Rect* rect);
 int win_width(int win);
 int win_height(int win);
 int win_get_rect(int win, Rect* rect);

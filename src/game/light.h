@@ -16,6 +16,8 @@ void light_reset();
 void light_exit();
 int light_get_ambient();
 void light_set_ambient(int new_ambient_light, bool refresh_screen);
+// Coop: how dark the ambient light may get (normally LIGHT_LEVEL_MIN, night).
+void light_set_floor(int floor);
 void light_increase_ambient(int value, bool refresh_screen);
 void light_decrease_ambient(int value, bool refresh_screen);
 int light_get_tile(int elevation, int tile);

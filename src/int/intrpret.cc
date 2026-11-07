@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <unordered_set>
+
 #include "int/export.h"
 #include "int/intlib.h"
 #include "int/memdbg.h"
@@ -389,8 +391,27 @@ static void purgeProgram(Program* program)
 }
 
 // 0x45B924
+// Coop: every program that exists right now. Two crashes (Nov 4) ran script code on a program that had been
+// freed (its memory reused): every way into running one checks it is still here, and logs the call instead.
+static std::unordered_set<Program*>& interpretLivePrograms()
+{
+    static std::unordered_set<Program*> live;
+    return live;
+}
+
+bool interpretProgramIsLive(Program* program, const char* where)
+{
+    if (program != NULL && interpretLivePrograms().count(program) != 0) {
+        return true;
+    }
+    debug_printf("\nCoop-crashguard: %s called on a program that no longer exists (%p) - skipped\n", where, (void*)program);
+    return false;
+}
+
 void interpretFreeProgram(Program* program)
 {
+    interpretLivePrograms().erase(program);
+
     // NOTE: Uninline.
     detachProgram(program);
 
@@ -464,6 +485,8 @@ Program* allocateProgram(const char* path)
 
     program->stackValues = new ProgramStack();
     program->returnStackValues = new ProgramStack();
+
+    interpretLivePrograms().insert(program);
 
     return program;
 }
@@ -2549,6 +2572,10 @@ void interpret(Program* program, int a2)
         return;
     }
 
+    if (!interpretProgramIsLive(program, "interpret")) {
+        return;
+    }
+
     if (busy) {
         return;
     }
@@ -2713,6 +2740,16 @@ void executeProc(Program* program, int procedureIndex)
     int procedureFlags;
     char err[256];
 
+    // Coop: a crash (Nov 4) read the procedure table of a program whose memory had been freed and reused
+    // (table pointer NULL): a script or dialogue answer called into a program that was already gone. Such a
+    // call is dropped and logged instead.
+    if (!interpretProgramIsLive(program, "procedure call") || program->procedures == NULL || program->data == NULL || procedureIndex < 0
+        || procedureIndex >= fetchLong(program->procedures, 0)) {
+        debug_printf("\nCoop-crashguard: procedure call on a dead program or a bad procedure (%p, procedure %d) - skipped\n",
+            (void*)program, procedureIndex);
+        return;
+    }
+
     procedurePtr = program->procedures + 4 + sizeof(Procedure) * procedureIndex;
     procedureFlags = fetchLong(procedurePtr, 4);
     if ((procedureFlags & PROCEDURE_FLAG_IMPORTED) != 0) {
@@ -2787,6 +2824,16 @@ void executeProcedure(Program* program, int procedureIndex)
     int procedureFlags;
     char err[256];
     jmp_buf env;
+
+    // Coop: a crash (Nov 4) read the procedure table of a program whose memory had been freed and reused
+    // (table pointer NULL): a script or dialogue answer called into a program that was already gone. Such a
+    // call is dropped and logged instead.
+    if (!interpretProgramIsLive(program, "procedure call") || program->procedures == NULL || program->data == NULL || procedureIndex < 0
+        || procedureIndex >= fetchLong(program->procedures, 0)) {
+        debug_printf("\nCoop-crashguard: procedure call on a dead program or a bad procedure (%p, procedure %d) - skipped\n",
+            (void*)program, procedureIndex);
+        return;
+    }
 
     procedurePtr = program->procedures + 4 + sizeof(Procedure) * procedureIndex;
     procedureFlags = fetchLong(procedurePtr, 4);
@@ -2923,6 +2970,10 @@ static void insertProgram(Program* program)
 // 0x461E90
 void runProgram(Program* program)
 {
+    if (!interpretProgramIsLive(program, "runProgram")) {
+        return;
+    }
+
     program->flags |= PROGRAM_FLAG_0x02;
     insertProgram(program);
 }
@@ -3206,6 +3257,38 @@ char* programStackPopString(Program* program)
     return interpretGetString(program, programValue.opcode, programValue.integerValue);
 }
 
+// Coop: a game global variable is a 32-bit number, but the original 32-bit game let scripts keep an object in
+// one (Fallout Fixt's GENDISK.SSL does); on this 64-bit engine the object goes in as a handle number instead
+// (interpretPointerHandle) and comes back out here. A handle whose object is gone reads as no object.
+#define INTERPRET_POINTER_HANDLE_BASE 0x7E000000
+#define INTERPRET_POINTER_HANDLE_MAX 4096
+static std::vector<void*> interpretPointerHandles;
+static InterpretPointerValidator* interpretPointerValidator = NULL;
+
+int interpretPointerHandle(void* pointer)
+{
+    for (size_t index = 0; index < interpretPointerHandles.size(); index++) {
+        if (interpretPointerHandles[index] == pointer) {
+            return INTERPRET_POINTER_HANDLE_BASE + static_cast<int>(index);
+        }
+    }
+    if (interpretPointerHandles.size() >= INTERPRET_POINTER_HANDLE_MAX) {
+        interpretPointerHandles.clear();
+    }
+    interpretPointerHandles.push_back(pointer);
+    return INTERPRET_POINTER_HANDLE_BASE + static_cast<int>(interpretPointerHandles.size() - 1);
+}
+
+void interpretSetPointerValidator(InterpretPointerValidator* validator)
+{
+    interpretPointerValidator = validator;
+}
+
+void interpretClearPointerHandles()
+{
+    interpretPointerHandles.clear();
+}
+
 void* programStackPopPointer(Program* program)
 {
     ProgramValue programValue = programStackPopValue(program);
@@ -3215,6 +3298,16 @@ void* programStackPopPointer(Program* program)
     // If this is one theses places simply return NULL.
     if (programValue.opcode == VALUE_TYPE_INT && programValue.integerValue == 0) {
         return NULL;
+    }
+
+    if (programValue.opcode == VALUE_TYPE_INT
+        && programValue.integerValue >= INTERPRET_POINTER_HANDLE_BASE
+        && programValue.integerValue < INTERPRET_POINTER_HANDLE_BASE + static_cast<int>(interpretPointerHandles.size())) {
+        void* pointer = interpretPointerHandles[programValue.integerValue - INTERPRET_POINTER_HANDLE_BASE];
+        if (interpretPointerValidator != NULL && !interpretPointerValidator(pointer)) {
+            return NULL;
+        }
+        return pointer;
     }
 
     if (programValue.opcode != VALUE_TYPE_PTR) {

@@ -96,24 +96,11 @@ static int tag_skill[NUM_TAGGED_SKILLS];
 // 0x665000
 static MessageList skill_message_file;
 
-// 0x498174
-int skill_init()
+// Coop: the skills' names, descriptions and attributes from skill.msg (again after a language change).
+void skill_refresh_names()
 {
-    char path[COMPAT_MAX_PATH];
-    int index;
     MessageListItem mesg;
-
-    if (!message_init(&skill_message_file)) {
-        return -1;
-    }
-
-    snprintf(path, sizeof(path), "%s%s", msg_path, "skill.msg");
-
-    if (!message_load(&skill_message_file, path)) {
-        return -1;
-    }
-
-    for (index = 0; index < SKILL_COUNT; index++) {
+    for (int index = 0; index < SKILL_COUNT; index++) {
         mesg.num = 100 + index;
         if (message_search(&skill_message_file, &mesg)) {
             skill_data[index].name = mesg.text;
@@ -129,6 +116,25 @@ int skill_init()
             skill_data[index].attributes = mesg.text;
         }
     }
+}
+
+// 0x498174
+int skill_init()
+{
+    char path[COMPAT_MAX_PATH];
+    int index;
+
+    if (!message_init(&skill_message_file)) {
+        return -1;
+    }
+
+    snprintf(path, sizeof(path), "%s%s", msg_path, "skill.msg");
+
+    if (!message_load(&skill_message_file, path)) {
+        return -1;
+    }
+
+    skill_refresh_names();
 
     for (index = 0; index < NUM_TAGGED_SKILLS; index++) {
         tag_skill[index] = -1;

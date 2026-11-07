@@ -25,6 +25,10 @@ void GNW95_ShowRect(unsigned char* src, unsigned int src_pitch, unsigned int a3,
 
 bool svga_init(VideoOptions* video_options);
 void svga_exit();
+
+// Coop: while on, svga_exit leaves the window open and the next svga_init reuses it (resized) -- the game
+// rebuilding itself for another version or resolution without closing.
+void svga_keep_window(bool keep);
 int screenGetWidth();
 int screenGetHeight();
 void handleWindowSizeChanged();

@@ -25,6 +25,11 @@ bool message_init(MessageList* msg);
 bool message_exit(MessageList* msg);
 bool message_load(MessageList* msg, const char* path);
 bool message_search(MessageList* msg, MessageListItem* entry);
+
+// Coop: language switch without a restart. While recording (the game's start), every loaded list is
+// remembered; message_reload_recorded loads them all again in the current language and returns how many.
+void message_record(bool on);
+int message_reload_recorded();
 bool message_make_path(char* dest, size_t size, const char* path);
 char* getmsg(MessageList* msg, MessageListItem* entry, int num);
 bool message_filter(MessageList* messageList);

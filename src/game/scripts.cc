@@ -1198,6 +1198,13 @@ int exec_script_proc(int sid, int action)
         return -1;
     }
 
+    // Coop: a script still pointing at its freed program (crashes on Nov 4) is not run; the log names it.
+    if (!interpretProgramIsLive(program, "exec_script_proc")) {
+        debug_printf("Coop-crashguard: ... script index %d, action %d\n", script->scr_script_idx, action);
+        script->program = NULL;
+        return -1;
+    }
+
     if ((program->flags & 0x0124) != 0) {
         return 0;
     }
@@ -2290,7 +2297,15 @@ int scr_remove_all()
                         scriptListExtent = scriptListExtent->next;
                         scr_remove(script->scr_id);
                     } else {
-                        scr_remove(script->scr_id);
+                        // Coop: a script scr_remove cannot take out (it finds another with the same id, or none)
+                        // stayed here and this loop never ended: the game froze leaving the map. Step past it.
+                        int id = script->scr_id;
+                        int length = scriptListExtent->length;
+                        if (scr_remove(id) == -1 || (scriptListExtent->length == length && index < length
+                                && scriptListExtent->scripts[index].scr_id == id)) {
+                            debug_printf("\nCoop: script 0x%x could not be removed on leaving the map (a duplicate id?) - skipped\n", id);
+                            index++;
+                        }
                     }
                 }
             }

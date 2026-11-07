@@ -55,6 +55,9 @@ ScreenBlitFunc* scr_blit = GNW95_ShowRect;
 SDL_Window* gSdlWindow = NULL;
 SDL_Surface* gSdlSurface = NULL;
 SDL_Renderer* gSdlRenderer = NULL;
+
+// Coop: see svga_keep_window.
+static bool svga_window_kept = false;
 SDL_Texture* gSdlTexture = NULL;
 SDL_Surface* gSdlTextureSurface = NULL;
 
@@ -234,15 +237,25 @@ bool svga_init(VideoOptions* video_options)
     // Native fullscreen needs the monitor's REAL pixels. Without this Windows
     // pretends the screen is smaller on a scaled display (a 2560x1600 laptop at
     // 150% shows up as 1707x1067) and stretches the game's window up afterwards,
-    // which is the blurry "not native" picture.
-    if (video_options->fullscreen && video_options->nativeScale > 0) {
-        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    }
+    // which is the blurry "not native" picture. Coop: always, not only for
+    // fullscreen -- Windows takes this once per run, so the same window can switch
+    // between window and fullscreen later; a window is made bigger by the display's
+    // scaling instead (dpiScale below).
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 
     if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
         startup_log("FAILED: SDL video start-up: %s", SDL_GetError());
         return false;
     }
+
+    // Coop: the display's scaling (1.5 at 150%), so a window has the size Windows would give it.
+    float dpiScale = 1.0f;
+    float displayDpi = 0.0f;
+    if (SDL_GetDisplayDPI(0, &displayDpi, NULL, NULL) == 0 && displayDpi > 96.0f) {
+        dpiScale = displayDpi / 96.0f;
+    }
+    int windowWidth = static_cast<int>(video_options->width * video_options->scale * dpiScale);
+    int windowHeight = static_cast<int>(video_options->height * video_options->scale * dpiScale);
 
     Uint32 windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
 
@@ -260,10 +273,18 @@ bool svga_init(VideoOptions* video_options)
     int windowX = SDL_WINDOWPOS_UNDEFINED;
     int windowY = SDL_WINDOWPOS_UNDEFINED;
     autotest_window_position(&windowX, &windowY);
-    gSdlWindow = SDL_CreateWindow(GNW95_title, windowX, windowY,
-        video_options->width * video_options->scale,
-        video_options->height * video_options->scale,
-        windowFlags);
+    if (gSdlWindow != NULL) {
+        // Coop: the window kept through a rebuild -- its new mode and size, in place.
+        SDL_SetWindowFullscreen(gSdlWindow, video_options->fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+        if (!video_options->fullscreen) {
+            SDL_SetWindowSize(gSdlWindow, windowWidth, windowHeight);
+            SDL_SetWindowPosition(gSdlWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
+        // The new size has to be in place before the picture is sized from it below.
+        SDL_PumpEvents();
+    } else {
+        gSdlWindow = SDL_CreateWindow(GNW95_title, windowX, windowY, windowWidth, windowHeight, windowFlags);
+    }
     if (gSdlWindow == NULL) {
         startup_log("FAILED: could not create the window: %s", SDL_GetError());
         return false;
@@ -356,9 +377,24 @@ bool svga_init(VideoOptions* video_options)
     return true;
 }
 
+void svga_keep_window(bool keep)
+{
+    svga_window_kept = keep;
+}
+
 void svga_exit()
 {
     destroyRenderer();
+
+    // Coop: the game rebuilding itself (another version or resolution) keeps its window open;
+    // svga_init picks it up again.
+    if (svga_window_kept) {
+        if (gSdlSurface != NULL) {
+            SDL_FreeSurface(gSdlSurface);
+            gSdlSurface = NULL;
+        }
+        return;
+    }
 
     if (gSdlWindow != NULL) {
         SDL_DestroyWindow(gSdlWindow);
@@ -740,6 +776,35 @@ int svga_frames_presented_and_reset(unsigned int elapsedMs)
     return elapsedMs > 0 ? static_cast<int>((static_cast<unsigned long long>(frames) * 1000ull) / elapsedMs) : 0;
 }
 
+// Coop: with a full 640x480 game screen open on a bigger resolution (win_full_screen_focus), only that part
+// of `texture` is drawn, enlarged to fill the window with its shape kept. Otherwise the whole picture.
+static void svga_copy_picture(SDL_Texture* texture)
+{
+    Rect focus;
+    if (!win_full_screen_focus(&focus)) {
+        SDL_RenderCopy(gSdlRenderer, texture, NULL, NULL);
+        return;
+    }
+    int textureWidth = 0;
+    int textureHeight = 0;
+    SDL_QueryTexture(texture, NULL, NULL, &textureWidth, &textureHeight);
+    // The texture can be bigger than the game's picture (the pixel-art upscaler's doubled one).
+    double factor = static_cast<double>(textureWidth) / screenGetWidth();
+    int focusWidth = rectGetWidth(&focus);
+    int focusHeight = rectGetHeight(&focus);
+    SDL_Rect source = {
+        static_cast<int>(focus.ulx * factor),
+        static_cast<int>(focus.uly * factor),
+        static_cast<int>(focusWidth * factor),
+        static_cast<int>(focusHeight * factor),
+    };
+    double scale = std::min(static_cast<double>(screenGetWidth()) / focusWidth, static_cast<double>(screenGetHeight()) / focusHeight);
+    int width = static_cast<int>(focusWidth * scale);
+    int height = static_cast<int>(focusHeight * scale);
+    SDL_Rect destination = { (screenGetWidth() - width) / 2, (screenGetHeight() - height) / 2, width, height };
+    SDL_RenderCopy(gSdlRenderer, texture, &source, &destination);
+}
+
 void renderPresent()
 {
     gFramesPresented++;
@@ -849,7 +914,7 @@ void renderPresent()
         }
 
         SDL_RenderClear(gSdlRenderer);
-        SDL_RenderCopy(gSdlRenderer, gSdlUpscaledTexture, NULL, NULL);
+        svga_copy_picture(gSdlUpscaledTexture);
     } else if (gScalingMode == 1 && gSdlScaledTarget != NULL) {
         // Pass 1: whole-number enlargement with hard edges into the big target.
         // The logical size is switched off for it so the target is filled
@@ -863,10 +928,10 @@ void renderPresent()
 
         // Pass 2: smooth shrink of that to the window.
         SDL_RenderClear(gSdlRenderer);
-        SDL_RenderCopy(gSdlRenderer, gSdlScaledTarget, NULL, NULL);
+        svga_copy_picture(gSdlScaledTarget);
     } else {
         SDL_RenderClear(gSdlRenderer);
-        SDL_RenderCopy(gSdlRenderer, gSdlTexture, NULL, NULL);
+        svga_copy_picture(gSdlTexture);
     }
 
     drawFpsOverlaySdl();

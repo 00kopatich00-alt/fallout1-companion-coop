@@ -16,6 +16,7 @@
 #include "plib/gnw/memory.h"
 #include "plib/gnw/rect.h"
 #include "plib/gnw/text.h"
+#include "game/modtext.h"
 
 namespace fallout {
 
@@ -201,6 +202,15 @@ void display_print(char* str)
 
     if (!disp_init) {
         return;
+    }
+
+    // Coop: the mod's own messages in the game's language -- here, before the line is word-wrapped into
+    // pieces no translation would recognize.
+    char translated[512];
+    const char* inLanguage = mod_text(str);
+    if (inLanguage != str) {
+        snprintf(translated, sizeof(translated), "%s", inLanguage);
+        str = translated;
     }
 
     int oldFont = text_curr();

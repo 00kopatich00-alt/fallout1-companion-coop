@@ -145,13 +145,72 @@ bool gconfig_init(bool isMapper, int argc, char** argv)
 // Saves game config into `fallout.cfg`.
 //
 // 0x43DD08
+// Coop: another set of game data for this run (Fallout Fixt: DATA_FIXT; the 1997 demo: its own archive, data
+// folder and English text) -- the settings fallout.cfg names are kept, so that saving the config writes them
+// back, never the other set's.
+#define GCONFIG_DATA_KEYS 5
+static const char* const gconfig_data_keys[GCONFIG_DATA_KEYS] = {
+    GAME_CONFIG_MASTER_PATCHES_KEY,
+    GAME_CONFIG_CRITTER_PATCHES_KEY,
+    GAME_CONFIG_MASTER_DAT_KEY,
+    GAME_CONFIG_CRITTER_DAT_KEY,
+    GAME_CONFIG_LANGUAGE_KEY,
+};
+static bool gconfig_data_override[GCONFIG_DATA_KEYS];
+static char gconfig_data_saved[GCONFIG_DATA_KEYS][COMPAT_MAX_PATH];
+static char gconfig_data_used[GCONFIG_DATA_KEYS][COMPAT_MAX_PATH];
+
+// `values` in the order of gconfig_data_keys; NULL keeps that setting.
+static void gconfig_use_data(const char* const* values)
+{
+    for (int index = 0; index < GCONFIG_DATA_KEYS; index++) {
+        if (values[index] == NULL) {
+            continue;
+        }
+        char* value;
+        config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, gconfig_data_keys[index], &value);
+        snprintf(gconfig_data_saved[index], sizeof(gconfig_data_saved[index]), "%s", value);
+        snprintf(gconfig_data_used[index], sizeof(gconfig_data_used[index]), "%s", values[index]);
+        config_set_string(&game_config, GAME_CONFIG_SYSTEM_KEY, gconfig_data_keys[index], values[index]);
+        gconfig_data_override[index] = true;
+    }
+}
+
+void gconfig_use_fixt()
+{
+    const char* const values[GCONFIG_DATA_KEYS] = { "DATA_FIXT", "DATA_FIXT", NULL, NULL, NULL };
+    gconfig_use_data(values);
+}
+
+void gconfig_use_demo()
+{
+    const char* const values[GCONFIG_DATA_KEYS] = { "DEMO\\DATA", "DEMO\\DATA", "DEMO\\FALLDEMO.DAT", "DEMO\\FALLDEMO.DAT", "english" };
+    gconfig_use_data(values);
+}
+
+static bool gconfig_write()
+{
+    for (int index = 0; index < GCONFIG_DATA_KEYS; index++) {
+        if (gconfig_data_override[index]) {
+            config_set_string(&game_config, GAME_CONFIG_SYSTEM_KEY, gconfig_data_keys[index], gconfig_data_saved[index]);
+        }
+    }
+    bool saved = config_save(&game_config, gconfig_file_name, false);
+    for (int index = 0; index < GCONFIG_DATA_KEYS; index++) {
+        if (gconfig_data_override[index]) {
+            config_set_string(&game_config, GAME_CONFIG_SYSTEM_KEY, gconfig_data_keys[index], gconfig_data_used[index]);
+        }
+    }
+    return saved;
+}
+
 bool gconfig_save()
 {
     if (!gconfig_initialized) {
         return false;
     }
 
-    if (!config_save(&game_config, gconfig_file_name, false)) {
+    if (!gconfig_write()) {
         return false;
     }
 
@@ -170,7 +229,7 @@ bool gconfig_exit(bool shouldSave)
     bool result = true;
 
     if (shouldSave) {
-        if (!config_save(&game_config, gconfig_file_name, false)) {
+        if (!gconfig_write()) {
             result = false;
         }
     }
@@ -178,6 +237,10 @@ bool gconfig_exit(bool shouldSave)
     config_exit(&game_config);
 
     gconfig_initialized = false;
+    // Coop: a rebuild into another data set must not put this one's settings back.
+    for (int index = 0; index < GCONFIG_DATA_KEYS; index++) {
+        gconfig_data_override[index] = false;
+    }
 
     return result;
 }

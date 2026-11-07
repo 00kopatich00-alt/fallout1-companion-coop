@@ -1804,7 +1804,14 @@ static bool anim_can_use_door(Object* critter, Object* door)
     // scr_chk_spatials_in()) stays alongside this, unrelated -- that one
     // refuses the companion the door/trigger entirely, everywhere else this
     // just requires the same explicit click obj_dude itself needs.
-    if (critter == obj_dude || coopnet_is_companion(critter)) {
+    if (coopnet_is_companion(critter)) {
+        return false;
+    }
+
+    // Fallout Et Tu style (Improvements: auto doors): the player walks through unlocked doors too, opening
+    // them on the way (and closing them behind, anim_auto_door_step). Locked doors still need a key or a
+    // lockpick.
+    if (critter == obj_dude && !game_improvement("auto_doors")) {
         return false;
     }
 
@@ -1834,6 +1841,47 @@ static bool anim_can_use_door(Object* critter, Object* door)
     }
 
     return true;
+}
+
+// Fallout Et Tu style: the door the player opened on the way (its tile; -1 none), closed again once the
+// player is two steps past it and nobody stands in it.
+static int anim_auto_door_tile = -1;
+static int anim_auto_door_elevation = 0;
+static int anim_auto_door_map = -1;
+
+static void anim_auto_door_step()
+{
+    if (anim_auto_door_tile == -1 || coopnet_get_role() == CoopRole::Client) {
+        return;
+    }
+    if (obj_dude->elevation != anim_auto_door_elevation || map_get_index_number() != anim_auto_door_map) {
+        anim_auto_door_tile = -1;
+        return;
+    }
+    if (tile_dist(obj_dude->tile, anim_auto_door_tile) < 2) {
+        return;
+    }
+    Object* door = NULL;
+    for (Object* o = obj_find_first_at(anim_auto_door_elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->tile != anim_auto_door_tile) {
+            continue;
+        }
+        if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER) {
+            return; // someone is in the doorway: leave it open for now
+        }
+        if (FID_TYPE(o->fid) == OBJ_TYPE_SCENERY) {
+            door = o;
+        }
+    }
+    // A door still swinging open can't be told to close yet (and the player may already have stopped): keep it
+    // and try again on the next tick (object_animate).
+    if (door != NULL && anim_busy(door)) {
+        return;
+    }
+    if (door != NULL && obj_is_open(door)) {
+        obj_close(door);
+    }
+    anim_auto_door_tile = -1;
 }
 
 // 0x4159D4
@@ -2764,12 +2812,20 @@ static void object_move(int index)
                 v10 = -1;
             } else {
                 obj_use_door(object, v12, 0);
+                if (object == obj_dude) {
+                    anim_auto_door_tile = v12->tile;
+                    anim_auto_door_elevation = v12->elevation;
+                    anim_auto_door_map = map_get_index_number();
+                }
             }
         }
 
         if (v10 != -1) {
             obj_move_to_tile(object, v10, object->elevation, &temp);
             rect_min_bound(&dirty, &temp, &dirty);
+            if (object == obj_dude) {
+                anim_auto_door_step();
+            }
 
             int v17 = 0;
             if (isInCombat() && FID_TYPE(object->fid) == OBJ_TYPE_CRITTER) {
@@ -2907,6 +2963,11 @@ static int anim_animate(Object* obj, int anim, int animationSequenceIndex, int f
 // 0x417498
 void object_animate()
 {
+    // Coop: a door the player walked through closes once they are clear of it, even after they stopped.
+    if (anim_auto_door_tile != -1 && !anim_in_bk) {
+        anim_auto_door_step();
+    }
+
     if (curr_sad == 0) {
         return;
     }

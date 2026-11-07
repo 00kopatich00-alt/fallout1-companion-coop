@@ -21,6 +21,8 @@ void autotest_parse_command_line(int argc, char** argv);
 
 // True when a script was given and is still running.
 bool autotest_active();
+// A test script's "godmode on".
+bool autotest_god_mode();
 
 // True when --autotest-hidden was given: the game window is created hidden, so the test runs
 // in the background (screenshots come from the game's own picture, not from the screen).

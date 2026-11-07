@@ -1,6 +1,7 @@
 #include "game/tile.h"
 
 #include <assert.h>
+#include <algorithm>
 #include <limits.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@
 #include "game/gmouse.h"
 #include "game/light.h"
 #include "game/map.h"
+#include "game/mapedit.h"
 #include "game/object.h"
 #include "platform_compat.h"
 #include "plib/color/color.h"
@@ -451,6 +453,21 @@ void tile_set_border(int windowWidth, int windowHeight, int hexGridWidth, int he
     }
 
     borderInitialized = true;
+    debug_printf("\nCoop-tile: view border columns %d..%d, rows %d..%d\n", tile_border.ulx, tile_border.lrx, tile_border.uly, tile_border.lry);
+}
+
+// Coop: the nearest tile the view can centre on (inside the border, which grows with the window): a map's start
+// near the grid's edge made its loading fail ("Error setting tile center").
+int tile_clamp_to_border(int tile)
+{
+    if (!borderInitialized || !TILE_IS_VALID(tile)) {
+        return tile;
+    }
+    int column = grid_width - 1 - tile % grid_width;
+    int row = tile / grid_width;
+    column = std::max(tile_border.ulx + 1, std::min(tile_border.lrx - 1, column));
+    row = std::max(tile_border.uly + 1, std::min(tile_border.lry - 1, row));
+    return row * grid_width + (grid_width - 1 - column);
 }
 
 // 0x49DE80
@@ -623,6 +640,8 @@ static void refresh_game(Rect* rect, int elevation)
     square_render_roof(&rectToUpdate, elevation);
     bounds_render(&rectToUpdate, elevation);
     obj_render_post_roof(&rectToUpdate, elevation);
+    // Coop: the map editor's markers (exits, blockers, ropes, finds...), while editing.
+    mapedit_draw_markers(buf, buf_full, &rectToUpdate);
     blit(&rectToUpdate);
 }
 
@@ -2025,6 +2044,23 @@ void tile_update_bounds_base()
             if (y > max_y) {
                 max_y = y;
             }
+        }
+    }
+
+    // Coop: a map without scroll blockers (one built in the map editor, or rebuilt after clearing everything)
+    // had no bounds at all and was drawn completely black: the whole grid is its bounds then.
+    if (min_x == INT_MAX) {
+        const int corners[4] = { 0, grid_width - 1, grid_size - grid_width, grid_size - 1 };
+        for (int corner : corners) {
+            int x;
+            int y;
+            tile_coord(corner, &x, &y, map_elevation);
+            x += 16;
+            y += 8;
+            min_x = std::min(min_x, x);
+            min_y = std::min(min_y, y);
+            max_x = std::max(max_x, x);
+            max_y = std::max(max_y, y);
         }
     }
 

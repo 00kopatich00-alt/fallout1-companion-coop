@@ -41,6 +41,7 @@ void mouse_show();
 void mouse_hide();
 void mouse_info();
 void mouse_simulate_input(int delta_x, int delta_y, int buttons);
+void mouse_set_injected_hold(bool hold);
 bool mouse_in(int left, int top, int right, int bottom);
 bool mouse_click_in(int left, int top, int right, int bottom);
 void mouse_get_rect(Rect* rect);

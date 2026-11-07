@@ -112,12 +112,27 @@ static int perk_coop_lev[PERK_COUNT];
 // 0x662A64
 static MessageList perk_message_file;
 
+// Coop: the perks' names and descriptions from perk.msg (again after a language change).
+void perk_refresh_names()
+{
+    MessageListItem messageListItem;
+    for (int perk = 0; perk < PERK_COUNT; perk++) {
+        messageListItem.num = 101 + perk;
+        if (message_search(&perk_message_file, &messageListItem)) {
+            perk_data[perk].name = messageListItem.text;
+        }
+
+        messageListItem.num = 201 + perk;
+        if (message_search(&perk_message_file, &messageListItem)) {
+            perk_data[perk].description = messageListItem.text;
+        }
+    }
+}
+
 // 0x486550
 int perk_init()
 {
     char path[COMPAT_MAX_PATH];
-    int perk;
-    MessageListItem messageListItem;
 
     perk_defaults();
 
@@ -131,17 +146,7 @@ int perk_init()
         return -1;
     }
 
-    for (perk = 0; perk < PERK_COUNT; perk++) {
-        messageListItem.num = 101 + perk;
-        if (message_search(&perk_message_file, &messageListItem)) {
-            perk_data[perk].name = messageListItem.text;
-        }
-
-        messageListItem.num = 201 + perk;
-        if (message_search(&perk_message_file, &messageListItem)) {
-            perk_data[perk].description = messageListItem.text;
-        }
-    }
+    perk_refresh_names();
 
     return 0;
 }

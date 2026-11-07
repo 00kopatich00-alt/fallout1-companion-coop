@@ -158,6 +158,8 @@ int world_map(WorldMapContext ctx);
 // Coop autotest: true while the world map screen is on.
 bool world_map_screen_open();
 bool town_map_screen_open();
+// Coop autotest: where on the screen place `index` (places.h) is while the world map is open.
+bool worldmap_place_screen_pos(int index, int* screenX, int* screenY);
 WorldMapContext town_map(WorldMapContext ctx);
 void KillWorldWin();
 int worldmap_script_jump(int city, int a2);

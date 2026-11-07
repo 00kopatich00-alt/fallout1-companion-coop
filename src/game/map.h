@@ -109,6 +109,21 @@ char* map_get_description_idx(int map_index);
 int map_get_index_number();
 int map_scroll(int dx, int dy);
 char* map_file_path(char* name);
+// Coop: maps of your own (MYMAPnn, map editor); an exit grid leads to one with map number MAP_OWN_BASE + nn.
+#define MAP_OWN_BASE 200
+bool map_is_own_name(const char* name);
+bool map_is_own();
+// True while a map of your own is being loaded (it runs no map script).
+extern bool map_loading_own;
+struct MapLoadingOwnScope {
+    bool previous;
+    explicit MapLoadingOwnScope(bool own)
+        : previous(map_loading_own)
+    {
+        map_loading_own = own;
+    }
+    ~MapLoadingOwnScope() { map_loading_own = previous; }
+};
 void map_new_map();
 int map_load(char* fileName);
 int map_load_idx(int map_index);

@@ -6,6 +6,7 @@
 
 namespace fallout {
 
+void partyMemberForgetAll();
 int partyMemberAdd(Object* object);
 int partyMemberRemove(Object* object);
 int partyMemberPrepSave();

@@ -63,6 +63,7 @@ bool coopnet_main_menu_join();
 // Call right after the game world has been set up for that join (the same
 // point New Game would start playing): starts connecting and shows progress.
 void coopnet_main_menu_join_begin();
+void coopnet_new_game_lobby();
 
 // Ends whatever session/retry the player started (back at the main menu).
 void coopnet_end_session();

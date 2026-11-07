@@ -389,6 +389,11 @@ void obj_exit()
         obj_order_table_exit();
 
         obj_offset_table_exit();
+
+        // Coop: stopped, for the game rebuilding itself -- and the party (the player among it) forgotten
+        // with the objects it pointed to.
+        partyMemberForgetAll();
+        objInitialized = false;
     }
 }
 
@@ -1640,14 +1645,14 @@ int obj_move_to_tile(Object* obj, int tile, int elevation, Rect* rect)
                     rect_min_bound(rect, &scr_size, rect);
                 }
 
-                // Coop: the client's companion is moved by network-driven
-                // animations whose dirty rect doesn't always get fully
-                // repainted -- confirmed via testing, a chunk of the roof
-                // stayed drawn until the mouse passed over it. Repaint the
-                // whole view outright when the roof state flips.
-                if (coopIsClient) {
-                    tile_refresh_display();
-                }
+                // Coop: a roof shown or hidden changes a big part of the view,
+                // but the caller's dirty rect doesn't always cover it -- the
+                // client's network-driven moves, and in single player a move
+                // with no rect at all (loading a save, a script or test
+                // teleport): chunks of the old roof state stayed drawn until
+                // the mouse passed over them. Repaint the whole view outright
+                // when the roof state flips.
+                tile_refresh_display();
             }
 
             obj_last_roof_x = roofX;
@@ -2324,6 +2329,48 @@ void obj_remove_all()
     obj_last_elev = -1;
     obj_last_is_empty = true;
     obj_last_roof_x = -1;
+}
+
+// Coop: whether `pointer` is an object of this map right now (on a tile, off the map, or carried by one) --
+// a script's object kept in a global variable (interpretPointerHandle) may have been destroyed since.
+static bool obj_inventory_has(Inventory* inventory, void* pointer, int depth)
+{
+    if (depth > 8) {
+        return false;
+    }
+    for (int index = 0; index < inventory->length; index++) {
+        Object* item = inventory->items[index].item;
+        if (item == pointer || obj_inventory_has(&(item->data.inventory), pointer, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool obj_list_has(ObjectListNode* node, void* pointer)
+{
+    for (; node != NULL; node = node->next) {
+        if (node->obj == pointer || obj_inventory_has(&(node->obj->data.inventory), pointer, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool obj_is_alive(void* pointer)
+{
+    if (pointer == NULL) {
+        return false;
+    }
+    if (obj_list_has(floatingObjects, pointer)) {
+        return true;
+    }
+    for (int tile = 0; tile < HEX_GRID_SIZE; tile++) {
+        if (obj_list_has(objectTable[tile], pointer)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // 0x47CF08
@@ -4932,11 +4979,13 @@ static void obj_render_object(Object* object, Rect* rect, int light)
 
     if (type == 2 || type == 3) {
         if ((obj_dude->flags & OBJECT_HIDDEN) == 0 && (object->flags & OBJECT_FLAG_0xFC000) == 0) {
-            Proto* proto;
+            // Coop: an object whose proto cannot be loaded (a map editor object, for one) is drawn
+            // without the see-through effect instead of crashing.
+            Proto* proto = NULL;
             proto_ptr(object->pid, &proto);
 
             bool v17;
-            int extendedFlags = proto->critter.extendedFlags;
+            int extendedFlags = proto != NULL ? proto->critter.extendedFlags : 0;
             if ((extendedFlags & 0x8000000) != 0 || (extendedFlags & 0x80000000) != 0) {
                 // TODO: Probably wrong.
                 v17 = tile_in_front_of(object->tile, obj_dude->tile);

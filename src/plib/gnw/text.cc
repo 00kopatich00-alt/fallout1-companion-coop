@@ -37,6 +37,39 @@ static int total_managers = 0;
 // 0x53A20C
 text_to_buf_func* text_to_buf = NULL;
 
+text_translate_func* text_translate = NULL;
+
+// The current font's own functions; text_to_buf and the rest are these behind the translation.
+static text_to_buf_func* real_text_to_buf = NULL;
+static text_width_func* real_text_width = NULL;
+static text_mono_width_func* real_text_mono_width = NULL;
+static text_size_func* real_text_size = NULL;
+
+static const char* text_translated(const char* str)
+{
+    return text_translate != NULL && str != NULL ? text_translate(str) : str;
+}
+
+static void translated_text_to_buf(unsigned char* buf, const char* str, int swidth, int fullw, int color)
+{
+    real_text_to_buf(buf, text_translated(str), swidth, fullw, color);
+}
+
+static int translated_text_width(const char* str)
+{
+    return real_text_width(text_translated(str));
+}
+
+static int translated_text_mono_width(const char* str)
+{
+    return real_text_mono_width(text_translated(str));
+}
+
+static int translated_text_size(const char* str)
+{
+    return real_text_size(text_translated(str));
+}
+
 // 0x53A210
 text_height_func* text_height = NULL;
 
@@ -122,8 +155,13 @@ void GNW_text_exit()
         if (font[i].num != 0) {
             mem_free(font[i].info);
             mem_free(font[i].data);
+            font[i].num = 0;
         }
     }
+
+    // Coop: the font managers go too, so a second start (the game rebuilding itself) can add them again;
+    // left in place, the fonts counted as taken and the start failed with "Couldn't find/load text fonts".
+    total_managers = 0;
 }
 
 // 0x4C16BC
@@ -275,13 +313,17 @@ void text_font(int font_num)
     FontMgrPtr mgr;
 
     if (text_font_exists(font_num, &mgr)) {
-        text_to_buf = mgr->text_to_buf;
+        real_text_to_buf = mgr->text_to_buf;
+        real_text_width = mgr->text_width;
+        real_text_mono_width = mgr->text_mono_width;
+        real_text_size = mgr->text_size;
+        text_to_buf = translated_text_to_buf;
         text_height = mgr->text_height;
-        text_width = mgr->text_width;
+        text_width = translated_text_width;
         text_char_width = mgr->text_char_width;
-        text_mono_width = mgr->text_mono_width;
+        text_mono_width = translated_text_mono_width;
         text_spacing = mgr->text_spacing;
-        text_size = mgr->text_size;
+        text_size = translated_text_size;
         text_max = mgr->text_max;
 
         curr_font_num = font_num;

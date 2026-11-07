@@ -13,6 +13,7 @@ extern int gStealCount;
 extern int gStealSize;
 
 int skill_init();
+void skill_refresh_names();
 void skill_reset();
 void skill_exit();
 int skill_load(DB_FILE* stream);

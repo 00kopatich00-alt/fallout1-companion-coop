@@ -1117,6 +1117,30 @@ unsigned char* win_get_buf(int win)
     return w->buffer;
 }
 
+// Coop: the topmost visible full 640x480 screen of the game (main menu, character, Pip-boy...) when the game
+// runs bigger than that -- the part renderPresent enlarges to fill the window, like the hi-res patches'
+// stretched menus. False when there is none above a window as big as the screen (the map: shown as it is).
+bool win_full_screen_focus(Rect* rect)
+{
+    if (!GNW_win_init_flag || (screenGetWidth() <= 640 && screenGetHeight() <= 480)) {
+        return false;
+    }
+    for (int index = num_windows - 1; index >= 0; index--) {
+        Window* w = window[index];
+        if (w == NULL || (w->flags & WINDOW_HIDDEN) != 0) {
+            continue;
+        }
+        if (w->width == 640 && w->height == 480) {
+            *rect = w->rect;
+            return true;
+        }
+        if (w->width >= screenGetWidth() && w->height >= screenGetHeight() - 100) {
+            return false;
+        }
+    }
+    return false;
+}
+
 // 0x4C3984
 int win_get_top_win(int x, int y)
 {

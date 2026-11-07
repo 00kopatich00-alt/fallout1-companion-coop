@@ -68,6 +68,15 @@ static int partyMemberItemCount = 20000;
 // 0x506318
 static int partyStatePrepped = 0;
 
+// Coop: the party is emptied when all the objects go (obj_exit). The game rebuilding itself (another version
+// or window size) makes a new player, and the old, freed one must not stay in the party: the next map load
+// wrote into its freed memory (the player became a wall, invisible, stuck). (partyMemberClear keeps the player.)
+void partyMemberForgetAll()
+{
+    partyMemberCount = 0;
+    partyStatePrepped = 0;
+}
+
 // 0x485250
 int partyMemberAdd(Object* object)
 {

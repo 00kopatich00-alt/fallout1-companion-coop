@@ -1,3 +1,4 @@
+#include "game/cheats.h"
 #include "game/combat.h"
 #include "game/coop_autotest.h"
 
@@ -18,7 +19,9 @@
 #include "game/gmouse.h"
 #include "game/gsound.h"
 #include "game/intface.h"
+#include "game/inventry.h"
 #include "game/item.h"
+#include "game/light.h"
 #include "game/loadsave.h"
 #include "game/map.h"
 #include "game/object.h"
@@ -90,6 +93,15 @@ static char _a_1[] = ".";
 
 // 0x4FEC80
 static int combat_turn_running = 0;
+
+// Coop (party control): the player's own character while the player plays a companion's turn (obj_dude is the
+// companion then); NULL otherwise.
+static Object* combat_party_player = NULL;
+
+bool combat_party_controlling()
+{
+    return combat_party_player != NULL;
+}
 
 // 0x4FEC84
 unsigned int combat_state = COMBAT_STATE_0x02;
@@ -2313,6 +2325,7 @@ static int combat_turn(Object* a1, bool a2)
             }
 
             if (a1 == obj_dude) {
+                debug_printf("\nCoop-combat: player turn (%d AP)\n", a1->data.critter.combat.ap);
                 game_ui_enable();
                 gmouse_3d_refresh();
 
@@ -2359,6 +2372,36 @@ static int combat_turn(Object* a1, bool a2)
                 // unsafe to run on the client).
                 if (coopnet_get_role() == CoopRole::Host && coopnet_companion_is_played(a1)) {
                     coopnet_combat_input(a1);
+                } else if (coopnet_get_role() == CoopRole::None && game_improvement("party_control", false)
+                    && a1->data.critter.combat.team == obj_dude->data.critter.combat.team && !coopnet_is_friend_character(a1)) {
+                    // Fallout Et Tu style (Improvements: party control): the player plays a companion's turn --
+                    // it stands in for the player's character (moves, attacks, its inventory) until the turn ends.
+                    debug_printf("\nCoop-party: the player controls %s this turn\n", critter_name(a1));
+                    combat_party_player = obj_dude;
+                    obj_dude = a1;
+                    // The bar's hands, the attack and the inventory screen all follow the companion: its own
+                    // weapon (not the player's hand slots, which read "unarmed" for it), its own items.
+                    inven_set_dude(a1, a1->pid);
+                    intface_party_turn(true);
+                    tile_set_center(a1->tile, TILE_SET_CENTER_REFRESH_WINDOW);
+                    game_ui_enable();
+                    gmouse_3d_refresh();
+                    intface_update_hit_points(false);
+                    intface_update_ac(false);
+                    intface_update_move_points(a1->data.critter.combat.ap, 0);
+                    intface_end_buttons_enable();
+                    combat_input();
+                    intface_end_buttons_disable();
+                    obj_dude = combat_party_player;
+                    combat_party_player = NULL;
+                    inven_reset_dude();
+                    intface_party_turn(false);
+                    debug_printf("Coop-party: back to the player\n");
+                    game_ui_disable(1);
+                    gmouse_set_cursor(MOUSE_CURSOR_WAIT_WATCH);
+                    intface_update_hit_points(false);
+                    intface_update_ac(false);
+                    intface_update_move_points(-1, -1);
                 } else {
                     combat_ai(a1, gcsd != NULL ? gcsd->defender : NULL);
                 }
@@ -3446,7 +3489,10 @@ static int determine_to_hit_func(Object* attacker, Object* defender, int hitLoca
     if (attacker == obj_dude) {
         int lightIntensity = obj_get_visible_light(defender);
 
-        if (lightIntensity <= 26214)
+        // Coop: darker than any night (a dark map of your own, mapcfg.h): hardly visible -- light a flare.
+        if (lightIntensity < LIGHT_LEVEL_MIN)
+            accuracy -= 60;
+        else if (lightIntensity <= 26214)
             accuracy -= 40;
         else if (lightIntensity <= 39321)
             accuracy -= 25;
@@ -3746,6 +3792,11 @@ static void damage_object(Object* obj, int damage, bool animated, bool a4)
     }
 
     if (damage <= 0) {
+        return;
+    }
+
+    // Coop: god mode (cheats) -- no damage to the player at all.
+    if (obj == obj_dude && cheats_god_mode()) {
         return;
     }
 
@@ -4697,6 +4748,11 @@ void combat_attack_this(Object* a1)
     const char* sfx;
 
     int rc = combat_check_bad_shot(obj_dude, a1, hitMode, aiming);
+    {
+        Object* weapon = item_hit_with(obj_dude, hitMode);
+        debug_printf("\nCoop-attack: %s attacks with %s (hit mode %d, check %d)\n", critter_name(obj_dude),
+            weapon != NULL ? item_name(weapon) : "bare hands", hitMode, rc);
+    }
     switch (rc) {
     case COMBAT_BAD_SHOT_NO_AMMO:
         item = item_hit_with(obj_dude, hitMode);

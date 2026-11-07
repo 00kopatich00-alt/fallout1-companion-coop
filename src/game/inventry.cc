@@ -22,6 +22,7 @@
 #include "game/gsound.h"
 #include "game/intface.h"
 #include "game/item.h"
+#include "game/modtext.h"
 #include "game/light.h"
 #include "game/map.h"
 #include "game/message.h"
@@ -929,6 +930,32 @@ bool setup_inventory(int inventoryWindowType)
                 buttonDownData,
                 NULL,
                 BUTTON_FLAG_TRANSPARENT);
+            // Coop: a Take All button, as in Fallout 2 (the same as the A key), above Done.
+            if (!gIsSteal) {
+                int takeAll = win_register_button(i_wid,
+                    288,
+                    306,
+                    15,
+                    16,
+                    -1,
+                    -1,
+                    -1,
+                    KEY_UPPERCASE_A,
+                    buttonUpData,
+                    buttonDownData,
+                    NULL,
+                    BUTTON_FLAG_TRANSPARENT);
+                if (takeAll != -1) {
+                    win_register_button_sound_func(takeAll, gsound_red_butt_press, gsound_red_butt_release);
+                }
+                unsigned char* windowBuffer = win_get_buf(i_wid);
+                int pitch = win_width(i_wid);
+                int oldFont = text_curr();
+                text_font(103);
+                const char* label = mod_text("TAKE ALL");
+                text_to_buf(windowBuffer + pitch * 309 + 307, label, 80, pitch, colorTable[21091]);
+                text_font(oldFont);
+            }
             break;
         }
 
@@ -2927,6 +2954,9 @@ int inven_wield(Object* critter, Object* item, int a3)
         int fid = art_id(OBJ_TYPE_CRITTER, critter->fid & 0xFFF, hitModeAnimationCode, weaponAnimationCode, critter->rotation + 1);
         if (!art_exists(fid)) {
             debug_printf("\ninven_wield failed!  ERROR ERROR ERROR!");
+            // Coop: the animation sequence begun above is closed -- left open (as Fallout did), every later
+            // animation in the game is refused: nobody walks, talks or attacks any more.
+            register_end();
             return -1;
         }
 
@@ -2952,6 +2982,7 @@ int inven_wield(Object* critter, Object* item, int a3)
                 } else {
                     Proto* proto;
                     if (proto_ptr(critter->pid, &proto) == -1) {
+                        register_end();
                         return -1;
                     }
 
@@ -3865,6 +3896,16 @@ int loot_container(Object* a1, Object* a2)
     bool isCaughtStealing = false;
     int stealingXp = 0;
     int stealingXpBonus = 10;
+
+    // Coop (Improvements: take all / loot weight, Fallout 2 style): what the container weighs, what the player
+    // carries, and the Take All key -- in the message box under the loot screen.
+    if (!gIsSteal && game_improvement("take_all")) {
+        char text[160];
+        snprintf(text, sizeof(text), "%d lbs here. You carry %d of %d lbs. A - take all.", item_total_weight(a2),
+            item_total_weight(a1), stat_level(a1, STAT_CARRY_WEIGHT));
+        display_print(text);
+    }
+
     for (;;) {
         sharedFpsLimiter.mark();
 
@@ -3886,7 +3927,8 @@ int loot_container(Object* a1, Object* a2)
             break;
         }
 
-        if (keyCode == KEY_UPPERCASE_A) {
+        // Take All: Shift+A as always; plain A too with Improvements: take all.
+        if (keyCode == KEY_UPPERCASE_A || (keyCode == KEY_LOWERCASE_A && game_improvement("take_all"))) {
             if (!gIsSteal) {
                 int maxCarryWeight = stat_level(a1, STAT_CARRY_WEIGHT);
                 int currentWeight = item_total_weight(a1);

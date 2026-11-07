@@ -19,6 +19,10 @@ int pipboy(int intent);
 void pip_init();
 int save_pipboy(DB_FILE* stream);
 int load_pipboy(DB_FILE* stream);
+// Coop (clues.cc): the global variable of quest line `quest` of location `location` in STATUS (0 if none), and
+// whether holodisk number `index` (ARCHIVES) is known.
+int pipboy_quest_gvar(int location, int quest);
+bool pipboy_holodisk_known(int index);
 
 } // namespace fallout
 

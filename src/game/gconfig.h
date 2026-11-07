@@ -119,6 +119,13 @@ bool gconfig_init(bool isMapper, int argc, char** argv);
 bool gconfig_save();
 bool gconfig_exit(bool shouldSave);
 
+// Coop: the Fallout Fixt version -- both patches folders become DATA_FIXT while the game runs, and saving
+// the config still writes the folders fallout.cfg had.
+void gconfig_use_fixt();
+
+// Coop: the 1997 demo -- its archive (DEMO\FALLDEMO.DAT), data folder (DEMO\DATA) and English text.
+void gconfig_use_demo();
+
 } // namespace fallout
 
 #endif /* FALLOUT_GAME_GCONFIG_H_ */

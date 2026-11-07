@@ -17,6 +17,10 @@ typedef enum MainMenuOption {
     // Coop: join a friend's game straight from the main menu with a saved or
     // freshly created character -- no single-player world involved.
     MAIN_MENU_COOP,
+    // The map editor: its own session with its own map folder (DATA\EDITOR).
+    MAIN_MENU_EDITOR,
+    // The 1997 demo (mod menu): the game rebuilds onto its data, and back after.
+    MAIN_MENU_DEMO,
 } MainMenuOption;
 
 extern bool in_main_menu;
@@ -30,6 +34,21 @@ int main_menu_is_enabled();
 void main_menu_set_timeout(unsigned int timeout);
 unsigned int main_menu_get_timeout();
 int main_menu_loop();
+
+// Coop: New Game asks which Fallout to play: 0 the original, 1 Fallout Fixt (DATA_FIXT), -1 Back.
+// `fixtNow` marks the one running now.
+int main_menu_pick_version(bool fixtNow);
+
+// Coop: the settings window (language, window size, interface size, fullscreen, the intro).
+// Returns 1 after a language change, 3 after a window or interface size change (rebuild), 2 to play the
+// intro, 0 for Back.
+int main_menu_settings();
+
+// Coop: the map editor's start: 0 a new empty map, 1 your own maps, 2 the game's maps, -1 Back.
+int main_menu_editor_start();
+
+// Coop: Load with cheat saves around: 0 the regular saves, 1 CHEAT SAVES, -1 Back.
+int main_menu_pick_save_list();
 
 } // namespace fallout
 

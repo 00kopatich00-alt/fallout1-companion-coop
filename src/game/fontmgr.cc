@@ -87,8 +87,11 @@ void FMExit()
     for (int font = 0; font < INTERFACE_FONT_MAX; font++) {
         if (gFontCache[font].data != NULL) {
             myfree(gFontCache[font].data, __FILE__, __LINE__); // FONTMGR.C, 124
+            // Coop: not left pointing at freed memory when the game rebuilds itself.
+            gFontCache[font].data = NULL;
         }
     }
+    gFMInit = false;
 }
 
 // 0x43A820

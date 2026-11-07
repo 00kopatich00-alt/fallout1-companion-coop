@@ -1,4 +1,5 @@
 #include "game/worldmap.h"
+#include "game/places.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -22,7 +23,9 @@
 #include "game/gsound.h"
 #include "game/intface.h"
 #include "game/item.h"
+#include "game/map.h"
 #include "game/map_defs.h"
+#include "game/mapcfg.h"
 #include "game/message.h"
 #include "game/object.h"
 #include "game/object_types.h"
@@ -113,6 +116,11 @@ static void UnregTMAPsels(int count);
 static void DrawTMAPsels(int win, int city);
 static void CalcTimeAdder();
 static void BlackOut();
+static int places_known_at(int x, int y);
+// Coop: the party marker was clicked (not a timed event stopping the travel): a place of your own may open.
+static bool places_clicked = false;
+static char* places_hover_text(MessageListItem* mesg);
+static void places_draw(int viewX, int viewY, unsigned char* dst);
 
 // 0x4A9330
 static const unsigned char mouse_table1[3][3][2] = {
@@ -940,6 +948,9 @@ int load_world_map(DB_FILE* stream)
 // 0x4AA360
 static int world_map_impl(WorldMapContext ctx)
 {
+    // Coop: places of your own (places.h), as listed now.
+    places_load();
+
     const char* title;
     const char* text;
     const char* body[1];
@@ -1027,6 +1038,7 @@ static int world_map_impl(WorldMapContext ctx)
     is_entering_city = 0;
     is_entering_random_encounter = 0;
     is_entering_random_terrain = 0;
+    places_clicked = false;
     entering_city = 0;
     special_enc_num = 0;
     is_moving_to_town = 0;
@@ -1104,6 +1116,7 @@ static int world_map_impl(WorldMapContext ctx)
             WM_WINDOW_WIDTH);
         UpdVisualArea();
         block_map(viewport_x, viewport_y, world_buf);
+        places_draw(viewport_x, viewport_y, world_buf);
         trans_buf_to_buf(wmapbmp[WORLDMAP_FRM_BOX],
             WM_WINDOW_WIDTH,
             WM_WINDOW_HEIGHT,
@@ -1230,6 +1243,8 @@ static int world_map_impl(WorldMapContext ctx)
                         reselect = 0;
                         is_entering_random_encounter = 0;
                         is_entering_random_terrain = 1;
+                        // Coop: the player clicked the party marker (a place of your own opens only then).
+                        places_clicked = true;
                         temp_town = InCity(world_xpos, world_ypos);
                         if (temp_town != -1) {
                             entering_city = temp_town;
@@ -1702,6 +1717,7 @@ static int world_map_impl(WorldMapContext ctx)
                     world_buf + 640 * 21 + 22,
                     640);
                 block_map(viewport_x, viewport_y, world_buf);
+        places_draw(viewport_x, viewport_y, world_buf);
 
                 if (dropbtn) {
                     temp_x = world_xpos - viewport_x + 10;
@@ -1724,7 +1740,7 @@ static int world_map_impl(WorldMapContext ctx)
                                 text = getmsg(&wrldmap_mesg_file, &mesg, 1004);
                             }
                         } else {
-                            text = getmsg(&wrldmap_mesg_file, &mesg, WorldTerraTable[world_ypos / 50][world_xpos / 50] + 1000);
+                            text = places_hover_text(&mesg);
                         }
 
                         location_name_width = text_width(text);
@@ -1868,6 +1884,7 @@ static int world_map_impl(WorldMapContext ctx)
                 world_buf + 21 * WM_WINDOW_WIDTH + 22,
                 WM_WINDOW_WIDTH);
             block_map(viewport_x, viewport_y, world_buf);
+        places_draw(viewport_x, viewport_y, world_buf);
 
             trans_buf_to_buf(wmapbmp[WORLDMAP_FRM_BOX],
                 35,
@@ -1986,7 +2003,7 @@ static int world_map_impl(WorldMapContext ctx)
                         text = getmsg(&wrldmap_mesg_file, &mesg, 1004);
                     }
                 } else {
-                    text = getmsg(&wrldmap_mesg_file, &mesg, WorldTerraTable[world_ypos / 50][world_xpos / 50] + 1000);
+                    text = places_hover_text(&mesg);
                 }
 
                 location_name_width = text_width(text);
@@ -2060,7 +2077,7 @@ static int world_map_impl(WorldMapContext ctx)
                         text = getmsg(&wrldmap_mesg_file, &mesg, 1004);
                     }
                 } else {
-                    text = getmsg(&wrldmap_mesg_file, &mesg, WorldTerraTable[world_ypos / 50][world_xpos / 50] + 1000);
+                    text = places_hover_text(&mesg);
                 }
 
                 location_name_width = text_width(text);
@@ -2114,7 +2131,22 @@ static int world_map_impl(WorldMapContext ctx)
         UnInitWorldMapData();
         art_flush();
 
-        if (is_entering_random_terrain) {
+        if (is_entering_random_terrain && places_pick_take(world_xpos, world_ypos)) {
+            // The map editor's W: the spot is taken; back to the editor (it opens its map again).
+            is_entering_random_terrain = 0;
+        } else if (is_entering_random_terrain && places_clicked && places_known_at(world_xpos, world_ypos) != -1) {
+            // (Only when the party marker was clicked there: a timed event that stops the travel also "drops out"
+            // to the terrain, and it put the player into the place.)
+            int place = places_known_at(world_xpos, world_ypos);
+            debug_printf("\nWORLD MAP: Entering your place %s (%s).\n", places_name(place), places_map(place));
+            for (index = 0; index < TOWN_COUNT; index++) {
+                win_disable_button(TownBttns[index]);
+            }
+            win_disable_button(WrldToggle);
+            if (LoadTownMap(places_map(place), 0) == -1) {
+                return -1;
+            }
+        } else if (is_entering_random_terrain) {
             debug_printf("\nWORLD MAP: Droping out to random terrain area map.\n");
             game_global_vars[GVAR_WORLD_TERRAIN] = WorldEcounTable[world_ypos / 50][world_xpos / 50];
 
@@ -3059,6 +3091,63 @@ static void block_map(unsigned int x, unsigned int y, unsigned char* dst)
     }
 }
 
+// Coop: places of your own (places.h) -- a marker on each one whose square has been explored, its name when
+// hovered, and the map it leads to when the party marker is clicked on it.
+static int places_known_at(int x, int y)
+{
+    int place = places_at(x, y);
+    if (place != -1 && WorldGrid[y / 50][x / 50] == 0) {
+        return -1;
+    }
+    return place;
+}
+
+static char* places_hover_text(MessageListItem* mesg)
+{
+    int place = places_known_at(world_xpos, world_ypos);
+    if (place != -1) {
+        return const_cast<char*>(places_name(place));
+    }
+    return getmsg(&wrldmap_mesg_file, mesg, WorldTerraTable[world_ypos / 50][world_xpos / 50] + 1000);
+}
+
+// Where the world view was last drawn from (for worldmap_place_screen_pos).
+static int places_view_x = 0;
+static int places_view_y = 0;
+
+bool worldmap_place_screen_pos(int index, int* screenX, int* screenY)
+{
+    if (!world_map_screen_open() || index < 0 || index >= places_count()) {
+        return false;
+    }
+    *screenX = (screenGetWidth() - WM_WINDOW_WIDTH) / 2 + places_x(index) - places_view_x + 22;
+    *screenY = (screenGetHeight() - WM_WINDOW_HEIGHT) / 2 + places_y(index) - places_view_y + 21;
+    return true;
+}
+
+static void places_draw(int viewX, int viewY, unsigned char* dst)
+{
+    places_view_x = viewX;
+    places_view_y = viewY;
+    for (int index = 0; index < places_count(); index++) {
+        int x = places_x(index);
+        int y = places_y(index);
+        if (places_known_at(x, y) == -1) {
+            continue;
+        }
+        // The world view starts at (22, 21) on screen and is 450 x 442.
+        int left = x - viewX + 22 - 7;
+        int top = y - viewY + 21 - 7;
+        if (left < 22 || top < 21 || left + 14 > 22 + 450 || top + 14 > 21 + 442) {
+            continue;
+        }
+        int color = colorTable[992];
+        draw_box(dst, 640, left, top, left + 13, top + 13, color);
+        draw_box(dst, 640, left + 1, top + 1, left + 12, top + 12, color);
+        buf_fill(dst + 640 * (top + 5) + left + 5, 4, 4, 640, color);
+    }
+}
+
 // 0x4AD7D4
 static void DrawTownLabels(unsigned char* src, unsigned char* dst)
 {
@@ -3810,8 +3899,14 @@ int PlayCityMapMusic()
 {
     int map_idx;
 
+    // Coop: a map of your own has no map number: its own music (mapcfg.h), or the desert's.
+    if (map_is_own()) {
+        const char* music = mapcfg_music();
+        return gsound_background_play_level_music(music != NULL ? music : "07DESERT", 12);
+    }
+
     map_idx = map_get_index_number();
-    if (map_idx != -1) {
+    if (map_idx >= 0 && map_idx < MAP_COUNT) {
         return gsound_background_play_level_music(CityMusic[map_idx], 12);
     }
 

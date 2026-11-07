@@ -561,6 +561,11 @@ int automap_pip_save()
     int map = map_get_index_number();
     int elevation = map_elevation;
 
+    // Coop: a map the game has no auto-map slot for (a map of your own) has nothing to save here.
+    if (map < 0 || map >= AUTOMAP_MAP_COUNT || elevation < 0 || elevation >= ELEVATION_COUNT) {
+        return 0;
+    }
+
     int entryOffset = amdbhead.offsets[map][elevation];
     if (entryOffset < 0) {
         return 0;

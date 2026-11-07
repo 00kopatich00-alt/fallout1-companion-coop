@@ -8,6 +8,7 @@
 namespace fallout {
 
 int perk_init();
+void perk_refresh_names();
 int perk_reset();
 int perk_exit();
 int perk_load(DB_FILE* stream);

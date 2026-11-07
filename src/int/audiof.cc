@@ -26,6 +26,8 @@ typedef struct AudioFile {
     int sampleRate;
     int channels;
     int position;
+    // Coop: where the samples start in an uncompressed (WAV) file; 0 for others.
+    int dataOffset;
 } AudioFile;
 
 static bool defaultCompressionFunc(char* filePath);
@@ -116,11 +118,37 @@ int audiofOpen(const char* fname, int flags)
     audioFile->flags = AUDIO_FILE_IN_USE;
     audioFile->stream = stream;
 
+    audioFile->dataOffset = 0;
+
+    // Coop: music of your own can be a plain WAV (16-bit, 22050 Hz, stereo, as Fallout's music) under the music's
+    // .ACM name: its samples are handed out as they are, without the ACM decoder.
+    if (compression == 2) {
+        unsigned char riff[12];
+        if (fread(riff, 1, 12, stream) == 12 && memcmp(riff, "RIFF", 4) == 0 && memcmp(riff + 8, "WAVE", 4) == 0) {
+            unsigned char chunk[8];
+            while (fread(chunk, 1, 8, stream) == 8) {
+                int chunkSize = chunk[4] | (chunk[5] << 8) | (chunk[6] << 16) | (chunk[7] << 24);
+                if (memcmp(chunk, "data", 4) == 0) {
+                    audioFile->dataOffset = (int)ftell(stream);
+                    audioFile->fileSize = chunkSize;
+                    audioFile->channels = 2;
+                    audioFile->sampleRate = 22050;
+                    compression = 0;
+                    break;
+                }
+                fseek(stream, chunkSize + (chunkSize & 1), SEEK_CUR);
+            }
+        }
+        if (compression == 2) {
+            fseek(stream, 0, SEEK_SET);
+        }
+    }
+
     if (compression == 2) {
         audioFile->flags |= AUDIO_FILE_COMPRESSED;
         audioFile->audioDecoder = Create_AudioDecoder(decodeRead, audioFile->stream, &(audioFile->channels), &(audioFile->sampleRate), &(audioFile->fileSize));
         audioFile->fileSize *= 2;
-    } else {
+    } else if (audioFile->dataOffset == 0) {
         audioFile->fileSize = getFileSize(stream);
     }
 
@@ -155,6 +183,10 @@ int audiofRead(int fileHandle, void* buffer, unsigned int size)
     if ((ptr->flags & AUDIO_FILE_COMPRESSED) != 0) {
         bytesRead = AudioDecoder_Read(ptr->audioDecoder, buffer, size);
     } else {
+        // A WAV: only its samples (not the chunks after them).
+        if (ptr->dataOffset != 0 && size > (unsigned int)(ptr->fileSize - ptr->position)) {
+            size = ptr->fileSize > ptr->position ? ptr->fileSize - ptr->position : 0;
+        }
         bytesRead = fread(buffer, 1, size, ptr->stream);
     }
 
@@ -217,6 +249,13 @@ long audiofSeek(int fileHandle, long offset, int origin)
             }
             // TODO: Obiously leaks memory.
         }
+        return audioFile->position;
+    }
+
+    if (audioFile->dataOffset != 0) {
+        // A WAV: positions count from its first sample.
+        audioFile->position = a4;
+        fseek(audioFile->stream, audioFile->dataOffset + a4, SEEK_SET);
         return audioFile->position;
     }
 

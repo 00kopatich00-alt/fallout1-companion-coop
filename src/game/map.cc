@@ -1,4 +1,7 @@
 #include "game/map.h"
+#include "game/npcs.h"
+#include "game/mapcfg.h"
+#include "game/mapedit.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +24,7 @@
 #include "game/item.h"
 #include "game/light.h"
 #include "game/loadsave.h"
+#include "game/improve.h"
 #include "game/object.h"
 #include "game/palette.h"
 #include "game/pipboy.h"
@@ -311,14 +315,14 @@ int iso_init()
 
     debug_printf(">art_init\t\t");
 
-    if (tile_init(square, SQUARE_GRID_WIDTH, SQUARE_GRID_HEIGHT, HEX_GRID_WIDTH, HEX_GRID_HEIGHT, display_buf, scr_size.lrx - scr_size.ulx + 1, scr_size.lry - scr_size.uly - 99, scr_size.lrx - scr_size.ulx + 1, map_display_draw) != 0) {
+    if (tile_init(square, SQUARE_GRID_WIDTH, SQUARE_GRID_HEIGHT, HEX_GRID_WIDTH, HEX_GRID_HEIGHT, display_buf, scr_size.lrx - scr_size.ulx + 1, displayHeight, scr_size.lrx - scr_size.ulx + 1, map_display_draw) != 0) {
         debug_printf("tile_init failed in iso_init\n");
         return -1;
     }
 
     debug_printf(">tile_init\t\t");
 
-    if (obj_init(display_buf, scr_size.lrx - scr_size.ulx + 1, scr_size.lry - scr_size.uly - 99, scr_size.lrx - scr_size.ulx + 1) != 0) {
+    if (obj_init(display_buf, scr_size.lrx - scr_size.ulx + 1, displayHeight, scr_size.lrx - scr_size.ulx + 1) != 0) {
         debug_printf("obj_init failed in iso_init\n");
         return -1;
     }
@@ -428,6 +432,7 @@ void map_enable_bk_processes()
         text_object_enable();
         gmouse_enable();
         add_bk_process(object_animate);
+        add_bk_process(npcs_tick);
         add_bk_process(dude_fidget);
         scr_enable_critters();
         map_bk_enabled = true;
@@ -444,6 +449,7 @@ bool map_disable_bk_processes()
     scr_disable_critters();
     remove_bk_process(dude_fidget);
     remove_bk_process(object_animate);
+    remove_bk_process(npcs_tick);
     gmouse_disable(0);
     text_object_disable();
 
@@ -750,69 +756,11 @@ int map_scroll(int dx, int dy)
         return -1;
     }
 
-    Rect r1;
-    rectCopy(&r1, &map_display_rect);
-
-    Rect r2;
-    rectCopy(&r2, &r1);
-
-    int width = scr_size.lrx - scr_size.ulx + 1;
-    int pitch = width;
-    int height = scr_size.lry - scr_size.uly - 99;
-
-    if (screenDx != 0) {
-        width -= 32;
-    }
-
-    if (screenDy != 0) {
-        height -= 24;
-    }
-
-    if (screenDx < 0) {
-        r2.lrx = r2.ulx - screenDx;
-    } else {
-        r2.ulx = r2.lrx - screenDx;
-    }
-
-    unsigned char* src;
-    unsigned char* dest;
-    int step;
-    if (screenDy < 0) {
-        r1.lry = r1.uly - screenDy;
-        src = display_buf + pitch * (height - 1);
-        dest = display_buf + pitch * (scr_size.lry - scr_size.uly - 100);
-        if (screenDx < 0) {
-            dest -= screenDx;
-        } else {
-            src += screenDx;
-        }
-        step = -pitch;
-    } else {
-        r1.uly = r1.lry - screenDy;
-        dest = display_buf;
-        src = display_buf + pitch * screenDy;
-
-        if (screenDx < 0) {
-            dest -= screenDx;
-        } else {
-            src += screenDx;
-        }
-        step = pitch;
-    }
-
-    for (int y = 0; y < height; y++) {
-        memmove(dest, src, width);
-        dest += step;
-        src += step;
-    }
-
-    if (screenDx != 0) {
-        map_scroll_refresh(&r2);
-    }
-
-    if (screenDy != 0) {
-        map_scroll_refresh(&r1);
-    }
+    // Coop: the whole view is drawn again on every scroll step. The original shifted the old picture over
+    // and drew only the strip that came into view, so anything already wrong in the old picture -- light
+    // from where the player stood before, a roof since hidden, rows never drawn -- moved along with it and
+    // stayed until the mouse passed over it (dark/bright patches, black spots).
+    tile_refresh_display();
 
     win_draw(display_win);
 
@@ -826,12 +774,33 @@ char* map_file_path(char* name)
     static char map_path[COMPAT_MAX_PATH];
 
     if (*name != '\\') {
+        // Coop: a map of your own (MYMAPnn.MAP, made in the map editor) starts from the editor's copy; once
+        // visited it is kept in MAPS\ like any other map (its .SAV).
+        size_t length = strlen(name);
+        if (map_is_own_name(name) && length > 4 && compat_stricmp(name + length - 4, ".MAP") == 0) {
+            snprintf(map_path, sizeof(map_path), "EDITOR\\%s", name);
+            return map_path;
+        }
         // NOTE: Uppercased from "maps".
         snprintf(map_path, sizeof(map_path), "MAPS\\%s", name);
         return map_path;
     }
     return name;
 }
+
+// Coop: maps of your own. An exit grid leads to MYMAPnn with map number MAP_OWN_BASE + nn; on the map itself the
+// game's map number stays -1 (no town, no auto-map), as for any map it does not know.
+bool map_is_own_name(const char* name)
+{
+    return compat_strnicmp(name, "MYMAP", 5) == 0;
+}
+
+bool map_is_own()
+{
+    return map_is_own_name(map_data.name);
+}
+
+bool map_loading_own = false;
 
 // 0x4744E4
 void map_new_map()
@@ -845,6 +814,8 @@ void map_new_map()
     map_data.version = 19;
     map_data.name[0] = '\0';
     map_data.enteringTile = 20100;
+    // Coop: a new map has no map script (it used to keep the one of the map open before).
+    map_data.scriptIndex = 0;
     obj_remove_all();
     anim_stop();
 
@@ -862,6 +833,7 @@ void map_new_map()
 // 0x474614
 int map_load(char* file_name)
 {
+    MapLoadingOwnScope ownScope(map_is_own_name(file_name));
     CoopMapLoadScope coopScope;
     coopnet_note_map_load_begin();
     int rc;
@@ -903,6 +875,15 @@ int map_load(char* file_name)
         }
     }
 
+    // Coop: merchants restock, companions get their levels (improve.cc).
+    if (rc == 0) {
+        improve_map_entered();
+        // Coop: maps of your own -- the name is the file's by now: characters lying sick or dead (npcs.h),
+        // the light of dark caves and rope holes (mapcfg.h).
+        npcs_map_entered();
+        mapcfg_map_entered();
+    }
+
     return rc;
 }
 
@@ -914,7 +895,9 @@ int map_load_idx(int map)
 
     scr_set_ext_param(map_script_id, map);
 
-    if (map_get_name_idx(name, map) == -1) {
+    if (map > MAP_OWN_BASE && map < MAP_OWN_BASE + 100) {
+        snprintf(name, sizeof(name), "MYMAP%02d.MAP", map - MAP_OWN_BASE);
+    } else if (map_get_name_idx(name, map) == -1) {
         return -1;
     }
 
@@ -952,6 +935,8 @@ int map_load_file(DB_FILE* stream)
         if (map_read_MapData(&map_data, stream) != 0) break;
 
         error = "Invalid map version";
+        // The 1997 demo's maps are version 16, laid out differently (reading one as 19 corrupts memory): not
+        // loaded until that format is understood.
         if (map_data.version != 19) break;
 
         obj_remove_all();
@@ -995,7 +980,8 @@ int map_load_file(DB_FILE* stream)
         if (map_set_elevation(map_data.enteringElevation) != 0) break;
 
         error = "Error setting tile center";
-        if (tile_set_center(map_data.enteringTile, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) != 0) break;
+        if (tile_set_center(map_data.enteringTile, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) != 0
+            && tile_set_center(tile_clamp_to_border(map_data.enteringTile), TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) != 0) break;
 
         light_set_ambient(LIGHT_LEVEL_MAX, false);
         obj_move_to_tile(obj_dude, tile_center_tile, map_elevation, NULL);
@@ -1022,7 +1008,9 @@ int map_load_file(DB_FILE* stream)
 
         scr_enable();
 
-        if (map_data.scriptIndex > 0) {
+        // Coop: a map of your own runs no map script -- one saved into it by mistake (a new map used to keep
+        // the script of the map open before) moved the player off it and changed its light.
+        if (map_data.scriptIndex > 0 && !map_loading_own) {
             error = "Error creating new map script";
             if (scr_new(&map_script_id, SCRIPT_TYPE_SYSTEM) == -1) break;
 
@@ -1251,6 +1239,12 @@ int map_leave_map(MapTransition* transition)
         map_state.map = -2;
     }
 
+    // Coop: leaving a map of your own to the world map goes straight there. -1 first opens the town map of the
+    // last town (at the start Vault 13's), and the player ended up in Vault 13.
+    if (map_state.map == -1 && map_is_own()) {
+        map_state.map = -2;
+    }
+
     if (isInCombat()) {
         game_user_wants_to_quit = 1;
     }
@@ -1301,7 +1295,11 @@ int map_check_state()
             memset(&map_state, 0, sizeof(map_state));
         }
     } else {
-        if (!isInCombat()) {
+        bool entered = false;
+        if (!isInCombat() && improve_blocks_map(map_state.map)) {
+            // Coop: after the ending, the inside of Vault 13 stays shut (improve.cc).
+            memset(&map_state, 0, sizeof(map_state));
+        } else if (!isInCombat()) {
             CoopMapLoadScope coopScope; // covers the party placement after the load too
             // NOTE: Uninline.
             map_load_idx(map_state.map);
@@ -1312,10 +1310,16 @@ int map_check_state()
                 map_set_elevation(map_state.elevation);
                 obj_set_rotation(obj_dude, map_state.rotation, NULL);
             }
+            // Coop: up or down a rope between your own maps: arrive beside the other end (mapcfg.cc).
+            mapcfg_arrived();
 
             if (tile_set_center(obj_dude->tile, TILE_SET_CENTER_REFRESH_WINDOW) == -1) {
                 debug_printf("\nError: map: attempt to center out-of-bounds!");
             }
+            // Coop: the whole view, always -- centering near a map's edge is refused (and draws nothing), the
+            // load itself skips its repaint for a map change, and roofs and light changed meanwhile: without
+            // this, pieces of the screen kept the wrong roof or brightness until the mouse passed over them.
+            tile_refresh_display();
 
             memset(&map_state, 0, sizeof(map_state));
 
@@ -1332,6 +1336,12 @@ int map_check_state()
             if (town >= 0) {
                 our_town = town;
             }
+            entered = true;
+        }
+
+        // Coop: an autosave on every change of map (the world map's travels make none).
+        if (entered) {
+            ls_autosave();
         }
     }
 
@@ -1506,7 +1516,8 @@ int map_save_in_game(bool a1)
 
     char name[16];
 
-    if (a1 && !YesWriteIndex(map_get_index_number(), map_elevation)) {
+    // Coop: a map of your own is kept like a town (what you left there stays), not thrown away like an encounter.
+    if (a1 && !YesWriteIndex(map_get_index_number(), map_elevation) && !map_is_own()) {
         debug_printf("\nNot saving RANDOM encounter map.");
 
         strcpy(name, map_data.name);

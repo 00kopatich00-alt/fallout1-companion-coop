@@ -188,6 +188,8 @@ void interpretOutputFunc(InterpretOutputFunc* func);
 int interpretOutput(const char* format, ...);
 void interpretError(const char* format, ...);
 void interpretFreeProgram(Program* program);
+// Coop: is this program still there (not freed)? When not, logs "where" and returns false.
+bool interpretProgramIsLive(Program* program, const char* where);
 Program* allocateProgram(const char* path);
 char* interpretGetString(Program* program, opcode_t opcode, int offset);
 char* interpretGetName(Program* program, int offset);
@@ -228,6 +230,10 @@ int programStackPopInteger(Program* program);
 float programStackPopFloat(Program* program);
 char* programStackPopString(Program* program);
 void* programStackPopPointer(Program* program);
+typedef bool(InterpretPointerValidator)(void* pointer);
+int interpretPointerHandle(void* pointer);
+void interpretSetPointerValidator(InterpretPointerValidator* validator);
+void interpretClearPointerHandles();
 
 void programReturnStackPushValue(Program* program, ProgramValue& programValue);
 void programReturnStackPushInteger(Program* program, int value);

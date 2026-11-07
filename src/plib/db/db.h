@@ -29,6 +29,9 @@ int db_total();
 int db_close(DB_DATABASE* db_handle);
 void db_exit();
 int db_dir_entry(const char* filePath, dir_entry* de);
+
+// Coop: folders read before the patches folder (each ending in a path separator); none = the usual.
+void db_set_overlays(const char* const* folders, int count);
 int db_read_to_buf(const char* filePath, unsigned char* ptr);
 DB_FILE* db_fopen(const char* filename, const char* mode);
 int db_fclose(DB_FILE* stream);

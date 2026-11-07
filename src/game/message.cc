@@ -12,6 +12,9 @@
 #include "plib/gnw/debug.h"
 #include "plib/gnw/memory.h"
 
+#include <string>
+#include <vector>
+
 namespace fallout {
 
 #define BADWORD_LENGTH_MAX 80
@@ -20,6 +23,37 @@ static bool message_find(MessageList* msg, int num, int* out_index);
 static bool message_add(MessageList* msg, MessageListItem* new_entry);
 static bool message_parse_number(int* out_num, const char* str);
 static int message_load_field(DB_FILE* file, char* str);
+
+// Coop: the lists loaded while the game starts (message_record), with their paths, so a language change
+// loads them again (message_reload_recorded). A list closed with message_exit is forgotten.
+struct MessageListRecord {
+    MessageList* list;
+    std::string path;
+};
+
+static bool message_recording = false;
+static std::vector<MessageListRecord> message_recorded;
+
+static void message_remember(MessageList* list, const char* path)
+{
+    for (MessageListRecord& record : message_recorded) {
+        if (record.list == list) {
+            record.path = path;
+            return;
+        }
+    }
+    message_recorded.push_back({ list, path });
+}
+
+static void message_forget(MessageList* list)
+{
+    for (size_t index = 0; index < message_recorded.size(); index++) {
+        if (message_recorded[index].list == list) {
+            message_recorded.erase(message_recorded.begin() + index);
+            return;
+        }
+    }
+}
 
 // 0x505B10
 static char** bad_word = NULL;
@@ -138,6 +172,8 @@ bool message_exit(MessageList* messageList)
         return false;
     }
 
+    message_forget(messageList);
+
     for (i = 0; i < messageList->entries_num; i++) {
         entry = &(messageList->entries[i]);
 
@@ -237,7 +273,37 @@ err:
 
     db_fclose(file_ptr);
 
+    if (success && message_recording) {
+        message_remember(messageList, path);
+    }
+
     return success;
+}
+
+void message_record(bool on)
+{
+    message_recording = on;
+}
+
+int message_reload_recorded()
+{
+    int reloaded = 0;
+    bool recording = message_recording;
+    message_recording = false;
+    for (MessageListRecord& record : message_recorded) {
+        MessageList fresh;
+        message_init(&fresh);
+        if (message_load(&fresh, record.path.c_str())) {
+            // The old entries stay allocated on purpose: code that kept a pointer into them (a skill's
+            // name, say) keeps a valid string until it looks it up again.
+            *record.list = fresh;
+            reloaded++;
+        } else {
+            message_exit(&fresh);
+        }
+    }
+    message_recording = recording;
+    return reloaded;
 }
 
 // 0x476998

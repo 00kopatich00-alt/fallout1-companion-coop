@@ -1678,6 +1678,9 @@ void windowClose()
 
     if (inputFunc != NULL) {
         myfree(inputFunc, __FILE__, __LINE__); // "..\int\WINDOW.C", 1579
+        // Coop: forgotten too, or the game rebuilding itself freed it a second time (heap corruption).
+        inputFunc = NULL;
+        numInputFunc = 0;
     }
 
     mousemgrClose();

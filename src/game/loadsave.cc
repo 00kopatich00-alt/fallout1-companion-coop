@@ -1,4 +1,5 @@
 #include "game/loadsave.h"
+#include "game/coop_autotest.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -9,14 +10,19 @@
 
 #include "game/automap.h"
 #include "game/bmpdlog.h"
+#include "int/intrpret.h"
 #include "game/combat.h"
 #include "game/combatai.h"
 #include "game/coopnet.h"
+
+#include <sys/stat.h>
+#include <time.h>
 #include "game/critter.h"
 #include "game/cycle.h"
 #include "game/display.h"
 #include "game/editor.h"
 #include "game/game.h"
+#include "game/improve.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
 #include "game/gmovie.h"
@@ -24,6 +30,7 @@
 #include "game/intface.h"
 #include "game/item.h"
 #include "game/map.h"
+#include "game/mapedit.h"
 #include "game/object.h"
 #include "game/options.h"
 #include "game/perk.h"
@@ -51,6 +58,36 @@
 #include "plib/gnw/text.h"
 
 namespace fallout {
+
+// Coop: the folder the save slots live in -- a cheat game (game_cheated) has its own list, apart from the
+// regular saves.
+static const char* ls_save_folder()
+{
+    // A test run (autotest) saves only in its own folder: its saves and autosaves never mix with the player's.
+    if (autotest_active()) {
+        return game_cheated ? "SAVETESTC" : "SAVETEST";
+    }
+    return game_cheated ? "SAVECHEAT" : "SAVEGAME";
+}
+
+// Coop: pages of 10 slots (PageUp/PageDown on the load/save screen) for as many saves as wanted: page 0 is
+// SLOT01-SLOT10 as always, page n SLOTn1..; page -1 holds the autosaves (AUTO01-AUTO10, ls_autosave).
+#define LS_PAGE_AUTOSAVES (-1)
+#define LS_PAGE_LAST 98
+static int ls_page = 0;
+
+static const char* ls_slot_prefix()
+{
+    return ls_page == LS_PAGE_AUTOSAVES ? "AUTO" : "SLOT";
+}
+
+static int ls_slot_number(int index)
+{
+    return ls_page == LS_PAGE_AUTOSAVES ? index + 1 : ls_page * 10 + index + 1;
+}
+
+// The autosave's own description ("AUTO: <map>"), put in by the quick save it uses.
+static const char* ls_forced_description = NULL;
 
 #define LOAD_SAVE_SIGNATURE "FALLOUT SAVE FILE"
 #define LOAD_SAVE_DESCRIPTION_LENGTH 30
@@ -336,10 +373,80 @@ void ResetLoadSave()
     MapDirErase("MAPS\\", "SAV");
 }
 
+// Coop: an autosave after a change of map -- on the AUTOSAVES page, in an empty slot or else the oldest one,
+// named after the map. Not for a friend in co-op (the host's game is the one saved), nor in the map editor.
+void ls_autosave()
+{
+    if (coopnet_get_role() == CoopRole::Client || mapedit_in_session()) {
+        return;
+    }
+
+    char* patchesPath;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patchesPath)) {
+        return;
+    }
+
+    int savedPage = ls_page;
+    int savedCursor = slot_cursor;
+    bool savedQuick = quick_done;
+    ls_page = LS_PAGE_AUTOSAVES;
+
+    int pick = 0;
+    time_t oldest = 0;
+    for (int index = 0; index < 10; index++) {
+        char path[COMPAT_MAX_PATH];
+        snprintf(path, sizeof(path), "%s\\%s\\AUTO%.2d\\SAVE.DAT", patchesPath, ls_save_folder(), index + 1);
+        struct stat info;
+        if (stat(path, &info) != 0) {
+            pick = index;
+            break;
+        }
+        if (index == 0 || info.st_mtime < oldest) {
+            oldest = info.st_mtime;
+            pick = index;
+        }
+    }
+    slot_cursor = pick;
+
+    char mapName[16];
+    map_get_name(mapName);
+    char* dot = strchr(mapName, '.');
+    if (dot != NULL) {
+        *dot = '\0';
+    }
+    char description[LOAD_SAVE_DESCRIPTION_LENGTH];
+    snprintf(description, sizeof(description), "AUTO: %s", mapName);
+    ls_forced_description = description;
+    quick_done = true;
+
+    SaveGame(LOAD_SAVE_MODE_QUICK);
+
+    ls_forced_description = NULL;
+    ls_page = savedPage;
+    slot_cursor = savedCursor;
+    quick_done = savedQuick;
+    debug_printf("\nCoop-autosave: AUTO%.2d (%s)\n", pick + 1, description);
+}
+
 // 0x46D9C4
 int SaveGame(int mode)
 {
     MessageListItem messageListItem;
+
+    // Coop: the map editor's world is not a game; it is never saved into a slot.
+    if (mapedit_in_session()) {
+        char text[] = "Saving games is off in the map editor (Ctrl+S while editing saves the map).";
+        display_print(text);
+        return 0;
+    }
+
+    // Coop (party control): mid companion turn the companion stands in as the player's character; a save would
+    // keep it as the player.
+    if (combat_party_controlling()) {
+        char text[] = "Not while you control a companion: end its turn first.";
+        display_print(text);
+        return 0;
+    }
 
     ls_error_code = 0;
 
@@ -349,13 +456,16 @@ int SaveGame(int mode)
     }
 
     if (mode == LOAD_SAVE_MODE_QUICK && quick_done) {
-        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
         strcat(gmpath, "SAVE.DAT");
 
         flptr = db_fopen(gmpath, "rb");
         if (flptr != NULL) {
             LoadHeader(slot_cursor);
             db_fclose(flptr);
+        }
+        if (ls_forced_description != NULL) {
+            snprintf(LSData[slot_cursor].description, LOAD_SAVE_DESCRIPTION_LENGTH, "%s", ls_forced_description);
         }
 
         thumbnail_image[1] = NULL;
@@ -424,7 +534,7 @@ int SaveGame(int mode)
         // Save game directory:
         strcpy(str1, getmsg(&lsgame_msgfl, &messageListItem, 107));
 
-        snprintf(str2, sizeof(str2), "\"%s\\\"", "SAVEGAME");
+        snprintf(str2, sizeof(str2), "\"%s\\\"", ls_save_folder());
 
         // TODO: Check.
         strcpy(str2, getmsg(&lsgame_msgfl, &messageListItem, 108));
@@ -500,6 +610,16 @@ int SaveGame(int mode)
                 }
                 selectionChanged = true;
                 doubleClickSlot = -1;
+                break;
+            case KEY_PAGE_UP:
+            case KEY_PAGE_DOWN:
+                // Coop: the previous or next page of 10 slots (before the first: the autosaves).
+                if ((keyCode == KEY_PAGE_UP && ls_page > LS_PAGE_AUTOSAVES) || (keyCode == KEY_PAGE_DOWN && ls_page < LS_PAGE_LAST)) {
+                    ls_page += keyCode == KEY_PAGE_UP ? -1 : 1;
+                    GetSlotList();
+                    selectionChanged = true;
+                    doubleClickSlot = -1;
+                }
                 break;
             case KEY_HOME:
                 slot_cursor = 0;
@@ -738,7 +858,7 @@ int SaveGame(int mode)
                         // Save game directory:
                         strcpy(str1, getmsg(&lsgame_msgfl, &lsgmesg, 107));
 
-                        snprintf(str2, sizeof(str2), "\"%s\\\"", "SAVEGAME");
+                        snprintf(str2, sizeof(str2), "\"%s\\\"", ls_save_folder());
 
                         char text[260];
                         // Doesn't exist or is corrupted.
@@ -849,6 +969,19 @@ int LoadGame(int mode)
 {
     MessageListItem messageListItem;
 
+    // Coop: no saved game is loaded into the map editor (from the main menu it is not in session).
+    if (mapedit_in_session()) {
+        char text[] = "Loading games is off in the map editor.";
+        display_print(text);
+        return 0;
+    }
+
+    if (combat_party_controlling()) {
+        char text[] = "Not while you control a companion: end its turn first.";
+        display_print(text);
+        return 0;
+    }
+
     const char* body[] = {
         str1,
         str2,
@@ -941,7 +1074,7 @@ int LoadGame(int mode)
         gsound_play_sfx_file("iisxxxx1");
         strcpy(str0, getmsg(&lsgame_msgfl, &lsgmesg, 106));
         strcpy(str1, getmsg(&lsgame_msgfl, &lsgmesg, 107));
-        snprintf(str2, sizeof(str2), "\"%s\\\"", "SAVEGAME");
+        snprintf(str2, sizeof(str2), "\"%s\\\"", ls_save_folder());
         dialog_out(str0, body, 2, 169, 116, colorTable[32328], 0, colorTable[32328], DIALOG_BOX_LARGE);
         LSGameEnd(windowType);
         return -1;
@@ -1003,6 +1136,16 @@ int LoadGame(int mode)
                 }
                 selectionChanged = true;
                 doubleClickSlot = -1;
+                break;
+            case KEY_PAGE_UP:
+            case KEY_PAGE_DOWN:
+                // Coop: the previous or next page of 10 slots (before the first: the autosaves).
+                if ((keyCode == KEY_PAGE_UP && ls_page > LS_PAGE_AUTOSAVES) || (keyCode == KEY_PAGE_DOWN && ls_page < LS_PAGE_LAST)) {
+                    ls_page += keyCode == KEY_PAGE_UP ? -1 : 1;
+                    GetSlotList();
+                    selectionChanged = true;
+                    doubleClickSlot = -1;
+                }
                 break;
             case KEY_HOME:
                 slot_cursor = 0;
@@ -1511,17 +1654,17 @@ static int SaveSlot()
 
     gsound_background_pause();
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s", patches, "SAVEGAME");
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s", patches, ls_save_folder());
     compat_mkdir(gmpath);
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     compat_mkdir(gmpath);
 
     if (SaveBackup() == -1) {
         debug_printf("\nLOADSAVE: Warning, can't backup save file!\n");
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strcat(gmpath, "SAVE.DAT");
 
     debug_printf("\nLOADSAVE: Save name: %s\n", gmpath);
@@ -1530,7 +1673,7 @@ static int SaveSlot()
     if (flptr == NULL) {
         debug_printf("\nLOADSAVE: ** Error opening save game for writing! **\n");
         RestoreSave();
-        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
         MapDirErase(gmpath, "BAK");
         partyMemberUnPrepSave();
         gsound_background_unpause();
@@ -1543,7 +1686,7 @@ static int SaveSlot()
         debug_printf("LOADSAVE: Save file header size written: %d bytes.\n", db_ftell(flptr) - pos);
         db_fclose(flptr);
         RestoreSave();
-        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+        snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
         MapDirErase(gmpath, "BAK");
         partyMemberUnPrepSave();
         gsound_background_unpause();
@@ -1557,7 +1700,7 @@ static int SaveSlot()
             debug_printf("\nLOADSAVE: ** Error writing save function #%d data! **\n", index);
             db_fclose(flptr);
             RestoreSave();
-            snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+            snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
             MapDirErase(gmpath, "BAK");
             partyMemberUnPrepSave();
             gsound_background_unpause();
@@ -1571,15 +1714,18 @@ static int SaveSlot()
 
     db_fclose(flptr);
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     MapDirErase(gmpath, "BAK");
 
     // Coop: the client's character (the host's companion object) isn't part
     // of the game save -- keep its inventory/HP in a file beside it.
     {
         char coopPath[80];
-        snprintf(coopPath, sizeof(coopPath), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, "COOP.DAT");
+        snprintf(coopPath, sizeof(coopPath), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "COOP.DAT");
         coopnet_host_save_profile(coopPath);
+        // The improvements' state (improve.cc) too.
+        snprintf(coopPath, sizeof(coopPath), "%s/%s%.2d/%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "MOD.DAT");
+        improve_save(coopPath);
     }
 
     lsgmesg.num = 140;
@@ -1613,7 +1759,7 @@ static int LoadSlot(int slot)
 
     loadingGame = 1;
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strcat(gmpath, "SAVE.DAT");
 
     LoadSaveSlotData* ptr = &(LSData[slot]);
@@ -1664,10 +1810,18 @@ static int LoadSlot(int slot)
     // hosting starts, see coopnet_host_load_profile()).
     {
         char coopPath[80];
-        snprintf(coopPath, sizeof(coopPath), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, "COOP.DAT");
+        snprintf(coopPath, sizeof(coopPath), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "COOP.DAT");
         coopnet_host_load_profile(coopPath);
         coopnet_on_game_loaded();
+        // Objects scripts kept in global variables belong to the game before this load.
+        interpretClearPointerHandles();
+        snprintf(coopPath, sizeof(coopPath), "%s/%s%.2d/%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "MOD.DAT");
+        improve_load(coopPath);
     }
+
+    // Coop: the whole view, now that the player, roofs and light are where the save had them (otherwise
+    // pieces of the screen kept the previous state until the mouse passed over them).
+    tile_refresh_display();
 
     // Game Loaded.
     lsgmesg.num = 141;
@@ -1896,7 +2050,7 @@ static int GetSlotList()
     dir_entry de;
     int index = 0;
     for (; index < 10; index += 1) {
-        snprintf(str, sizeof(str), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", index + 1, "SAVE.DAT");
+        snprintf(str, sizeof(str), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(index), "SAVE.DAT");
 
         if (db_dir_entry(str, &de) != 0) {
             LSstatus[index] = SLOT_STATE_EMPTY;
@@ -1936,7 +2090,11 @@ static void ShowSlotList(int a1)
 
         int color = index == slot_cursor ? colorTable[32747] : colorTable[992];
         const char* text = getmsg(&lsgame_msgfl, &lsgmesg, a1 != 0 ? 110 : 109);
-        snprintf(str, sizeof(str), "[   %s %.2d:   ]", text, index + 1);
+        if (ls_page == LS_PAGE_AUTOSAVES) {
+            snprintf(str, sizeof(str), "[   AUTO %.2d:   ]", index + 1);
+        } else {
+            snprintf(str, sizeof(str), "[   %s %.2d:   ]", text, ls_slot_number(index));
+        }
         text_to_buf(lsgbuf + LS_WINDOW_WIDTH * y + 55, str, LS_WINDOW_WIDTH, LS_WINDOW_WIDTH, color);
 
         y += text_height();
@@ -1966,6 +2124,15 @@ static void ShowSlotList(int a1)
         text_to_buf(lsgbuf + LS_WINDOW_WIDTH * y + 55, str, LS_WINDOW_WIDTH, LS_WINDOW_WIDTH, color);
         y += 2 * text_height() + 4;
     }
+
+    // Coop: which page this is, at the bottom of the list.
+    char page[64];
+    if (ls_page == LS_PAGE_AUTOSAVES) {
+        snprintf(page, sizeof(page), "AUTOSAVES   (PgDn: your saves)");
+    } else {
+        snprintf(page, sizeof(page), "PAGE %d   (PgUp/PgDn)", ls_page + 1);
+    }
+    text_to_buf(lsgbuf + LS_WINDOW_WIDTH * (87 + 353 - text_height() - 1) + 55, page, 230, LS_WINDOW_WIDTH, colorTable[992]);
 }
 
 // 0x4708D4
@@ -2045,7 +2212,7 @@ static int LoadTumbSlot(int a1)
 
     v2 = LSstatus[slot_cursor];
     if (v2 != 0 && v2 != 2 && v2 != 3) {
-        snprintf(str, sizeof(str), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, "SAVE.DAT");
+        snprintf(str, sizeof(str), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "SAVE.DAT");
         debug_printf(" Filename %s\n", str);
 
         stream = db_fopen(str, "rb");
@@ -2359,14 +2526,14 @@ static int GameMap2Slot(DB_FILE* stream)
         return -1;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
 
     if (MapDirErase(gmpath, "SAV") == -1) {
         db_free_file_list(&fileNameList, NULL);
         return -1;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strmfe(str0, "AUTOMAP.DB", "SAV");
     strcat(gmpath, str0);
     compat_remove(gmpath);
@@ -2379,7 +2546,7 @@ static int GameMap2Slot(DB_FILE* stream)
         }
 
         snprintf(str0, sizeof(str0), "%s\\%s", "MAPS", string);
-        snprintf(str1, sizeof(str1), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, string);
+        snprintf(str1, sizeof(str1), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), string);
         if (copy_file(str0, str1) == -1) {
             db_free_file_list(&fileNameList, NULL);
             return -1;
@@ -2389,7 +2556,7 @@ static int GameMap2Slot(DB_FILE* stream)
     db_free_file_list(&fileNameList, NULL);
 
     strmfe(str0, "AUTOMAP.DB", "SAV");
-    snprintf(str1, sizeof(str1), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, str0);
+    snprintf(str1, sizeof(str1), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), str0);
     snprintf(str0, sizeof(str0), "%s\\%s", "MAPS", "AUTOMAP.DB");
 
     if (copy_file(str0, str1) == -1) {
@@ -2447,7 +2614,7 @@ static int SlotMap2Game(DB_FILE* stream)
             break;
         }
 
-        snprintf(str0, sizeof(str0), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, fileName);
+        snprintf(str0, sizeof(str0), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), fileName);
         snprintf(str1, sizeof(str1), "%s\\%s", "MAPS", fileName);
 
         if (copy_file(str0, str1) == -1) {
@@ -2457,7 +2624,7 @@ static int SlotMap2Game(DB_FILE* stream)
     }
 
     const char* automapFileName = strmfe(str1, "AUTOMAP.DB", "SAV");
-    snprintf(str0, sizeof(str0), "%s\\%s%.2d\\%s", "SAVEGAME", "SLOT", slot_cursor + 1, automapFileName);
+    snprintf(str0, sizeof(str0), "%s\\%s%.2d\\%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), automapFileName);
     snprintf(str1, sizeof(str1), "%s\\%s", "MAPS", "AUTOMAP.DB");
     if (copy_file(str0, str1) == -1) {
         return -1;
@@ -2640,7 +2807,7 @@ static int SaveBackup()
 {
     debug_printf("\nLOADSAVE: Backing up save slot files..\n");
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strcpy(str0, gmpath);
 
     strcat(str0, "SAVE.DAT");
@@ -2655,7 +2822,7 @@ static int SaveBackup()
         }
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     snprintf(str0, sizeof(str0), "%s*.%s", gmpath, "SAV");
 
     char** fileList;
@@ -2666,7 +2833,7 @@ static int SaveBackup()
 
     map_backup_count = fileListLength;
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     for (int index = fileListLength - 1; index >= 0; index--) {
         strcpy(str0, gmpath);
         strcat(str0, fileList[index]);
@@ -2682,7 +2849,7 @@ static int SaveBackup()
 
     debug_printf("\nLOADSAVE: %d map files backed up.\n", fileListLength);
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
 
     char* v1 = strmfe(str2, "AUTOMAP.DB", "SAV");
     snprintf(str0, sizeof(str0), "%s\\%s", gmpath, v1);
@@ -2713,7 +2880,7 @@ static int RestoreSave()
 
     EraseSave();
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strcpy(str0, gmpath);
     strcat(str0, "SAVE.DAT");
     strmfe(str1, str0, "BAK");
@@ -2724,7 +2891,7 @@ static int RestoreSave()
         return -1;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     snprintf(str0, sizeof(str0), "%s*.%s", gmpath, "BAK");
 
     char** fileList;
@@ -2739,7 +2906,7 @@ static int RestoreSave()
         return -1;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
 
     for (int index = fileListLength - 1; index >= 0; index--) {
         strcpy(str0, gmpath);
@@ -2759,7 +2926,7 @@ static int RestoreSave()
         return 0;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     char* v1 = strmfe(str2, "AUTOMAP.DB", "BAK");
     strcpy(str0, gmpath);
     strcat(str0, v1);
@@ -2801,12 +2968,12 @@ static int EraseSave()
 {
     debug_printf("\nLOADSAVE: Erasing save(bad) slot...\n");
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     strcpy(str0, gmpath);
     strcat(str0, "SAVE.DAT");
     compat_remove(str0);
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s%.2d\\", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     snprintf(str0, sizeof(str0), "%s*.%s", gmpath, "SAV");
 
     char** fileList;
@@ -2815,7 +2982,7 @@ static int EraseSave()
         return -1;
     }
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
     for (int index = fileListLength - 1; index >= 0; index--) {
         strcpy(str0, gmpath);
         strcat(str0, fileList[index]);
@@ -2824,7 +2991,7 @@ static int EraseSave()
 
     db_free_file_list(&fileList, NULL);
 
-    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, "SAVEGAME", "SLOT", slot_cursor + 1);
+    snprintf(gmpath, sizeof(gmpath), "%s\\%s\\%s%.2d\\", patches, ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor));
 
     char* v1 = strmfe(str1, "AUTOMAP.DB", "SAV");
     strcpy(str0, gmpath);

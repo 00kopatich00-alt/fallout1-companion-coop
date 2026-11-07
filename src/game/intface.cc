@@ -1425,6 +1425,37 @@ int intface_toggle_items(bool animated)
     return 0;
 }
 
+// Coop (party control): the bar shows the controlled companion's hands, the weapon one active; at the end of
+// its turn the player's hands and active hand come back.
+static int intface_party_saved_hand = -1;
+
+void intface_party_turn(bool begin)
+{
+    if (interfaceWindow == -1) {
+        return;
+    }
+
+    if (begin) {
+        intface_party_saved_hand = itemCurrentItem;
+        intface_update_items(false);
+        InterfaceItemState* current = &(itemButtonItems[itemCurrentItem]);
+        InterfaceItemState* other = &(itemButtonItems[1 - itemCurrentItem]);
+        bool currentArmed = current->item != NULL && item_get_type(current->item) == ITEM_TYPE_WEAPON;
+        bool otherArmed = other->item != NULL && item_get_type(other->item) == ITEM_TYPE_WEAPON;
+        if (!currentArmed && otherArmed) {
+            itemCurrentItem = 1 - itemCurrentItem;
+        }
+        Object* active = itemButtonItems[itemCurrentItem].item;
+        debug_printf("Coop-party: active hand %s\n", active != NULL ? item_name(active) : "unarmed");
+    } else if (intface_party_saved_hand != -1) {
+        itemCurrentItem = intface_party_saved_hand;
+        intface_party_saved_hand = -1;
+        intface_update_items(false);
+    }
+
+    intface_redraw_items();
+}
+
 // 0x454C28
 int intface_toggle_item_state()
 {

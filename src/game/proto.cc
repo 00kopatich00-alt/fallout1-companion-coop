@@ -6,6 +6,7 @@
 #include "game/art.h"
 #include "game/combat.h"
 #include "game/config.h"
+#include "game/coopnet.h"
 #include "game/critter.h"
 #include "game/editor.h"
 #include "game/game.h"
@@ -347,11 +348,39 @@ static char* proto_get_msg_info(int pid, int message)
     return v1;
 }
 
+// Coop: the starting tape (pid 58, a junk film otherwise) takes its name and description from
+// game\cooptape.msg -- 3 and 4 for the host (or a single player), 5 and 6 for a friend -- when the
+// file is there. NULL = the item's own text.
+static char* proto_coop_tape_text(int pid, int messageType)
+{
+    static MessageList file;
+    static int state = 0; // 0 not tried yet, 1 loaded, -1 missing
+    if (pid != 58) {
+        return NULL;
+    }
+    if (state == 0) {
+        char path[COMPAT_MAX_PATH];
+        snprintf(path, sizeof(path), "%scooptape.msg", msg_path);
+        state = message_init(&file) && message_load(&file, path) ? 1 : -1;
+    }
+    if (state != 1) {
+        return NULL;
+    }
+    MessageListItem item;
+    item.num = (coopnet_get_role() == CoopRole::Client ? 5 : 3) + (messageType == PROTOTYPE_MESSAGE_DESCRIPTION ? 1 : 0);
+    return message_search(&file, &item) ? item.text : NULL;
+}
+
 // 0x48D108
 char* proto_name(int pid)
 {
     if (pid == 0x1000000) {
         return critter_name(obj_dude);
+    }
+
+    char* tapeText = proto_coop_tape_text(pid, PROTOTYPE_MESSAGE_NAME);
+    if (tapeText != NULL) {
+        return tapeText;
     }
 
     return proto_get_msg_info(pid, PROTOTYPE_MESSAGE_NAME);
@@ -360,6 +389,11 @@ char* proto_name(int pid)
 // 0x48D128
 char* proto_description(int pid)
 {
+    char* tapeText = proto_coop_tape_text(pid, PROTOTYPE_MESSAGE_DESCRIPTION);
+    if (tapeText != NULL) {
+        return tapeText;
+    }
+
     return proto_get_msg_info(pid, PROTOTYPE_MESSAGE_DESCRIPTION);
 }
 
