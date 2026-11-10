@@ -1,5 +1,9 @@
 #include "game/cycle.h"
 
+#include <intrin.h>
+
+#include "plib/gnw/debug.h"
+
 #include "game/gconfig.h"
 #include "game/palette.h"
 #include "plib/color/color.h"
@@ -109,24 +113,32 @@ void cycle_init()
         return;
     }
 
-    for (index = 0; index < 12; index++) {
-        slime[index] >>= 2;
-    }
+    // Coop fix: the colour tables are turned into palette values (divided by 4) in place -- only once per run.
+    // The game restarts inside the same window (Original <-> Fixt, window size), and each start divided them
+    // again: every cycling colour (combat outlines, monitors, fire, water) went 16 times too dark.
+    static bool tablesConverted = false;
+    if (!tablesConverted) {
+        tablesConverted = true;
 
-    for (index = 0; index < 18; index++) {
-        shoreline[index] >>= 2;
-    }
+        for (index = 0; index < 12; index++) {
+            slime[index] >>= 2;
+        }
 
-    for (index = 0; index < 15; index++) {
-        fire_slow[index] >>= 2;
-    }
+        for (index = 0; index < 18; index++) {
+            shoreline[index] >>= 2;
+        }
 
-    for (index = 0; index < 15; index++) {
-        fire_fast[index] >>= 2;
-    }
+        for (index = 0; index < 15; index++) {
+            fire_slow[index] >>= 2;
+        }
 
-    for (index = 0; index < 15; index++) {
-        monitors[index] >>= 2;
+        for (index = 0; index < 15; index++) {
+            fire_fast[index] >>= 2;
+        }
+
+        for (index = 0; index < 15; index++) {
+            monitors[index] >>= 2;
+        }
     }
 
     add_bk_process(cycle_colors);
@@ -206,6 +218,14 @@ static void cycle_colors()
     // 0x504EA9
     static signed char bobber_diff = -4;
 
+    // Coop: a note now and then, to see that the colours really cycle (outlines, water, fire, monitors).
+    static unsigned int cycleNotes = 0;
+    static int lastState = -1;
+    cycleNotes++;
+    if ((cycle_enabled ? 1 : 0) != lastState) {
+        lastState = cycle_enabled ? 1 : 0;
+        debug_printf("\nCoop-cycle: colour cycling %s (call %u)\n", cycle_enabled ? "running" : "OFF", cycleNotes);
+    }
     if (!cycle_enabled) {
         return;
     }

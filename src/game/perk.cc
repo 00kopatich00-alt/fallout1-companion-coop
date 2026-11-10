@@ -1,3 +1,4 @@
+#include "game/combat.h"
 #include "game/perk.h"
 
 #include <stdio.h>
@@ -309,7 +310,7 @@ bool perk_is_player(Object* critter)
     if (critter == NULL) {
         return false;
     }
-    if (critter == obj_dude) {
+    if (critter == obj_dude && !combat_party_controlling()) {
         return true;
     }
     return coopnet_get_role() != CoopRole::None && coopnet_is_companion(critter);
@@ -320,7 +321,7 @@ int perk_level_of(Object* critter, int perk)
     if (perk < 0 || perk >= PERK_COUNT || critter == NULL) {
         return 0;
     }
-    if (critter == obj_dude) {
+    if (critter == obj_dude && !combat_party_controlling()) {
         return perk_lev[perk];
     }
     if (coopnet_get_role() != CoopRole::None && coopnet_is_companion(critter)) {

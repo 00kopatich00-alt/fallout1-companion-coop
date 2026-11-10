@@ -238,7 +238,7 @@ int stat_get_base(Object* critter, int stat)
 {
     int value = stat_get_base_direct(critter, stat);
 
-    if (critter == obj_dude) {
+    if (critter == obj_dude && !combat_party_controlling()) {
         value += trait_adjust_stat(stat);
     }
 
@@ -304,7 +304,7 @@ int stat_set_base(Object* critter, int stat, int value)
             return -1;
         }
 
-        if (critter == obj_dude) {
+        if (critter == obj_dude && !combat_party_controlling()) {
             value -= trait_adjust_stat(stat);
         }
 
@@ -316,7 +316,10 @@ int stat_set_base(Object* critter, int stat, int value)
             return -3;
         }
 
-        proto_ptr(critter->pid, &proto);
+        // Coop: a critter whose prototype is gone (see stat_get_bonus) -- nothing to change.
+        if (proto_ptr(critter->pid, &proto) == -1 || proto == NULL) {
+            return -5;
+        }
         proto->critter.data.baseStats[stat] = value;
 
         if (stat >= STAT_STRENGTH && stat <= STAT_LUCK) {
@@ -371,8 +374,12 @@ int stat_set_bonus(Object* critter, int stat, int value)
     }
 
     if (stat >= 0 && stat < SAVEABLE_STAT_COUNT) {
-        Proto* proto;
-        proto_ptr(critter->pid, &proto);
+        Proto* proto = NULL;
+        // Coop: a critter whose prototype is gone (see stat_get_bonus) crashed here on a map load
+        // (Improvements: party levels) -- nothing to change.
+        if (proto_ptr(critter->pid, &proto) == -1 || proto == NULL) {
+            return -5;
+        }
         proto->critter.data.bonusStats[stat] = value;
 
         if (stat >= STAT_STRENGTH && stat <= STAT_LUCK) {
@@ -416,8 +423,10 @@ void stat_recalc_derived(Object* critter)
     int agility = stat_level(critter, STAT_AGILITY);
     int luck = stat_level(critter, STAT_LUCK);
 
-    Proto* proto;
-    proto_ptr(critter->pid, &proto);
+    Proto* proto = NULL;
+    if (proto_ptr(critter->pid, &proto) == -1 || proto == NULL) {
+        return; // Coop: no prototype (see stat_get_bonus)
+    }
     CritterProtoData* data = &(proto->critter.data);
 
     data->baseStats[STAT_MAXIMUM_HIT_POINTS] = stat_get_base(critter, STAT_STRENGTH) + stat_get_base(critter, STAT_ENDURANCE) * 2 + 15;

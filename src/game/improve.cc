@@ -249,6 +249,11 @@ static void improve_companion_levels(bool levelUp)
             || critter->data.critter.combat.team != obj_dude->data.critter.combat.team) {
             continue;
         }
+        // Coop: a friend's character left on the map after the session ended has no prototype here.
+        Proto* proto = NULL;
+        if (proto_ptr(critter->pid, &proto) == -1 || proto == NULL) {
+            continue;
+        }
         int oldMaxHp = stat_level(critter, STAT_MAXIMUM_HIT_POINTS);
         stat_set_bonus(critter, STAT_MAXIMUM_HIT_POINTS, steps * 8);
         stat_set_bonus(critter, STAT_ARMOR_CLASS, steps * 2);

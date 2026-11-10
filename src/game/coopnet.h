@@ -47,6 +47,9 @@ bool coopnet_start_client(const char* ip, int port);
 // Tears down any active session (socket(s) closed, role reset to None).
 void coopnet_shutdown();
 
+// Client: puts back its own difficulty / speed settings after the host's were used (no-op otherwise).
+void coopnet_restore_own_settings();
+
 // The F9 co-op screen: host or join (typed IP), a live connection status log
 // for both sides (who connected, why an attempt failed), and a "Glitches"
 // page listing everything the sync code has noticed going wrong, with a Save
@@ -485,6 +488,13 @@ void coopnet_on_client_talk_click(Object* target);
 
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
+
+// Host, co-op "downed" rule: in combat a player (the host's own character or a playing friend's) whose
+// hit points would run out is knocked out instead -- while another player still stands. Returns true
+// when `critter` is (now) downed: the caller keeps it alive (hit points held at 1, no death).
+// Healing (First Aid, Doctor, a stimpak) or the end of the fight gets it up again.
+bool coopnet_downed_hold(Object* critter);
+bool coopnet_is_downed(Object* critter);
 void coopnet_mark_dialogue_client_initiated(Object* npc);
 bool coopnet_on_client_dialogue_key(int keyCode);
 bool coopnet_dialogue_driven_by_client();

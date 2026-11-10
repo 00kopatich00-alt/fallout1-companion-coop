@@ -22,6 +22,8 @@ void places_pick_begin(const char* mapName);
 bool places_pick_active();
 bool places_pick_take(int worldX, int worldY);
 void places_pick_cancel();
+// Takes map `mapName` off the world map (the editor's Ctrl+WORLD). False when it was not on it.
+bool places_remove(const char* mapName);
 
 } // namespace fallout
 

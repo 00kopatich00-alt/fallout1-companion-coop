@@ -117,6 +117,11 @@ static void DrawTMAPsels(int win, int city);
 static void CalcTimeAdder();
 static void BlackOut();
 static int places_known_at(int x, int y);
+// Coop: the world map's town list as in Fallout 2 -- only what is known, one under the other: the towns visited,
+// then places of your own found. Row r's button (event 500 + r) is the r-th of them. (The town map keeps the
+// game's own fixed rows.) An entry is a town number, or -1 - place index.
+static int townlist_entry(int row);
+static void townlist_draw(unsigned char* src, unsigned char* dst);
 // Coop: the party marker was clicked (not a timed event stopping the travel): a place of your own may open.
 static bool places_clicked = false;
 static char* places_hover_text(MessageListItem* mesg);
@@ -1123,7 +1128,7 @@ static int world_map_impl(WorldMapContext ctx)
             WM_WINDOW_WIDTH,
             world_buf,
             WM_WINDOW_WIDTH);
-        DrawTownLabels(wmapbmp[WORLDMAP_FRM_LABELS], world_buf);
+        townlist_draw(wmapbmp[WORLDMAP_FRM_LABELS], world_buf);
 
         temp_x = world_xpos - viewport_x + 10;
         temp_y = world_ypos - viewport_y + 15;
@@ -1210,11 +1215,25 @@ static int world_map_impl(WorldMapContext ctx)
                 }
             }
 
-            if (input >= 500 && input < 512) {
-                if ((first_visit_flag & (1 << (input - 500))) != 0) {
-                    if (!is_moving_to_town || !is_moving || InCity(target_xpos, target_ypos) != input - 500) {
-                        target_xpos = 50 * city_location[input - 500].column + 50 / 2;
-                        target_ypos = 50 * city_location[input - 500].row + 50 / 2;
+            // Coop: the list holds what is known, one under the other (townlist_entry): row -> town or place.
+            int listEntry = (input >= 500 && input < 512) ? townlist_entry(input - 500) : -1000;
+            if (listEntry <= -1 && listEntry > -1000) {
+                // A place of your own: travel there (then click the party marker to enter).
+                int place = -1 - listEntry;
+                autofollow = !is_moving;
+                gsound_play_sfx_file("ib1p1xx1");
+                target_xpos = places_x(place);
+                target_ypos = places_y(place);
+                is_moving = 1;
+                world_move_init();
+                dropbtn = 0;
+                is_moving_to_town = 0;
+            } else if (listEntry >= 0) {
+                int listTown = listEntry;
+                if ((first_visit_flag & (1 << listTown)) != 0) {
+                    if (!is_moving_to_town || !is_moving || InCity(target_xpos, target_ypos) != listTown) {
+                        target_xpos = 50 * city_location[listTown].column + 50 / 2;
+                        target_ypos = 50 * city_location[listTown].row + 50 / 2;
 
                         temp_town = InCity(target_xpos, target_ypos);
                         if (temp_town != InCity(world_xpos, world_ypos) || temp_town == -1) {
@@ -1230,6 +1249,8 @@ static int world_map_impl(WorldMapContext ctx)
                         }
                     }
                 }
+            } else if (input >= 500 && input < 512) {
+                // An empty row of the list: nothing.
             } else if (input == 512) {
                 should_redraw = 0;
                 reselect = 0;
@@ -3135,17 +3156,74 @@ static void places_draw(int viewX, int viewY, unsigned char* dst)
         if (places_known_at(x, y) == -1) {
             continue;
         }
-        // The world view starts at (22, 21) on screen and is 450 x 442.
-        int left = x - viewX + 22 - 7;
-        int top = y - viewY + 21 - 7;
-        if (left < 22 || top < 21 || left + 14 > 22 + 450 || top + 14 > 21 + 442) {
-            continue;
+        // The game's own town circle: the towns' circles are painted into the world map picture, so Vault 13's is
+        // copied from it, pixel for pixel (the world view starts at (22, 21) on screen, 450 x 442).
+        int cx = x - viewX + 22;
+        int cy = y - viewY + 21;
+        const int sourceX = 50 * city_location[TOWN_VAULT_13].column + 25;
+        const int sourceY = 50 * city_location[TOWN_VAULT_13].row + 25;
+        const int radius = 25;
+        unsigned char* source = wmapbmp[WORLDMAP_FRM_WORLDMAP];
+        for (int dy = -radius; dy <= radius; dy++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                if (dx * dx + dy * dy > radius * radius) {
+                    continue;
+                }
+                int px = cx + dx;
+                int py = cy + dy;
+                int sx = sourceX + dx;
+                int sy = sourceY + dy;
+                if (px < 22 || px >= 22 + 450 || py < 21 || py >= 21 + 442 || sx < 0 || sy < 0 || sx >= WM_WORLDMAP_WIDTH) {
+                    continue;
+                }
+                dst[640 * py + px] = source[WM_WORLDMAP_WIDTH * sy + sx];
+            }
         }
-        int color = colorTable[992];
-        draw_box(dst, 640, left, top, left + 13, top + 13, color);
-        draw_box(dst, 640, left + 1, top + 1, left + 12, top + 12, color);
-        buf_fill(dst + 640 * (top + 5) + left + 5, 4, 4, 640, color);
     }
+}
+
+static int townlist_entry(int row)
+{
+    for (int town = 0; town < TOWN_COUNT; town++) {
+        if ((first_visit_flag & (1 << town)) != 0 && row-- == 0) {
+            return town;
+        }
+    }
+    for (int index = 0; index < places_count(); index++) {
+        if (places_known_at(places_x(index), places_y(index)) != -1 && row-- == 0) {
+            return -1 - index;
+        }
+    }
+    return -1000;
+}
+
+static void townlist_draw(unsigned char* src, unsigned char* dst)
+{
+    int oldFont = text_curr();
+    text_font(101);
+    for (int row = 0; row < TOWN_COUNT; row++) {
+        int entry = townlist_entry(row);
+        if (entry >= 0) {
+            // A town: its own name plate picture.
+            trans_buf_to_buf(src + (82 * 18) * entry, 82, 18, 82, dst + 640 * BttnYtab[row] + 531, 640);
+        } else if (entry > -1000) {
+            // A place of your own: its name on the plate, in the plates' lettering colour.
+            char name[40];
+            snprintf(name, sizeof(name), "%s", places_name(-1 - entry));
+            for (char* c = name; *c != '\0'; c++) {
+                *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
+            }
+            // The plate's colour, from a town's plate (left edge, middle), so it looks like the others.
+            unsigned char plate = src[82 * 9 + 3];
+            if (plate != 0) {
+                buf_fill(dst + 640 * (BttnYtab[row] + 2) + 533, 78, 14, 640, plate);
+            }
+            int width = text_width(name);
+            int x = 531 + (width < 78 ? (82 - width) / 2 : 2);
+            text_to_buf(dst + 640 * (BttnYtab[row] + 5) + x, name, 78, 640, colorTable[32767]);
+        }
+    }
+    text_font(oldFont);
 }
 
 // 0x4AD7D4

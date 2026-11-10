@@ -234,7 +234,7 @@ int skill_level(Object* critter, int skill)
 
     value = skill_description->default_value + bonus + points * skill_description->points_modifier;
 
-    if (critter == obj_dude) {
+    if (critter == obj_dude && !combat_party_controlling()) {
         if (skill == tag_skill[0] || skill == tag_skill[1] || skill == tag_skill[2] || skill == tag_skill[3]) {
             value += 20 + points * skill_description->points_modifier;
         }

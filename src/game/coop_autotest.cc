@@ -1430,6 +1430,53 @@ void execute_line(const std::string& rawLine, uint32_t now)
             action_use_an_object(obj_dude, door);
             check_passed("use_door at distance " + std::to_string(bestDistance));
         }
+    } else if (cmd == "count_objects") {
+        // count_objects [expected]: scenery + walls + items on this floor (the map editor's undo / paste tests).
+        int count = 0;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            int type = FID_TYPE(o->fid);
+            if (o->tile >= 0 && (type == OBJ_TYPE_SCENERY || type == OBJ_TYPE_WALL || type == OBJ_TYPE_ITEM)) {
+                count++;
+            }
+        }
+        result_line("NOTE objects on this floor: %d", count);
+        if (w.size() >= 2 && atoi(w[1].c_str()) != count) {
+            check_failed("count_objects: " + std::to_string(count) + ", expected " + w[1]);
+        } else {
+            check_passed("count_objects " + std::to_string(count));
+        }
+    } else if (cmd == "find_elevators") {
+        // find_elevators: every elevator on the map (all floors) -- scenery of the elevator type, or with a
+        // script whose name has "elev" in it; plus the map's exit grids on this floor.
+        int count = 0;
+        for (Object* o = obj_find_first(); o != NULL; o = obj_find_next()) {
+            if (PID_TYPE(o->pid) != OBJ_TYPE_SCENERY) {
+                continue;
+            }
+            Proto* proto = NULL;
+            char scriptName[64] = "";
+            Script* script;
+            if (o->sid != -1 && scr_ptr(o->sid, &script) != -1) {
+                scr_list_str(script->scr_script_idx, scriptName, sizeof(scriptName));
+            }
+            bool elevatorType = proto_ptr(o->pid, &proto) != -1 && proto != NULL && proto->scenery.type == SCENERY_TYPE_ELEVATOR;
+            if (elevatorType || strstr(scriptName, "lev") != NULL || strstr(scriptName, "LEV") != NULL) {
+                result_line("NOTE elevator-like pid %d tile %d floor %d type %d script '%s'", o->pid, o->tile, o->elevation,
+                    proto != NULL ? proto->scenery.type : -1, scriptName);
+                count++;
+            }
+        }
+        result_line("NOTE %d elevator-like objects on this map (I am on floor %d)", count, map_elevation);
+        // Fallout 1's Vault elevators are spatial scripts (floor triggers in the lift), not objects.
+        Object* me = coopnet_get_role() == CoopRole::Client ? coopnet_get_view_companion() : obj_dude;
+        for (Script* spatial = scr_find_first_at(map_elevation); spatial != NULL; spatial = scr_find_next_at()) {
+            char spatialName[64] = "";
+            scr_list_str(spatial->scr_script_idx, spatialName, sizeof(spatialName));
+            int tile = builtTileGetTile(spatial->sp.built_tile);
+            result_line("NOTE spatial script '%s' at tile %d radius %d, %d tiles away", spatialName, tile, spatial->sp.radius,
+                me != NULL ? tile_dist(tile, me->tile) : -1);
+        }
+        check_passed("find_elevators");
     } else if (cmd == "use_elevator") {
         // Use the nearest elevator: a friend asks the host (its own character walks over and uses it,
         // and the friend then drives the floor choice); the host uses it with its own character.
@@ -1465,7 +1512,35 @@ void execute_line(const std::string& rawLine, uint32_t now)
                 elevator = o;
             }
         }
+        // Fallout 1's Vault elevators are floor triggers (spatial scripts "elev*.int") in the lift: walk onto one.
+        int liftTile = -1;
+        int liftDistance = 1 << 30;
         if (elevator == NULL) {
+            for (Script* spatial = scr_find_first_at(map_elevation); spatial != NULL; spatial = scr_find_next_at()) {
+                char spatialName[64] = "";
+                scr_list_str(spatial->scr_script_idx, spatialName, sizeof(spatialName));
+                if (compat_strnicmp(spatialName, "elev", 4) != 0) {
+                    continue;
+                }
+                int tile = builtTileGetTile(spatial->sp.built_tile);
+                int d = tile_dist(tile, me->tile);
+                if (d < liftDistance) {
+                    liftDistance = d;
+                    liftTile = tile;
+                }
+            }
+        }
+        if (elevator == NULL && liftTile != -1) {
+            result_line("NOTE use_elevator: walking into the lift (floor trigger at tile %d, %d tiles away)", liftTile, liftDistance);
+            if (coopnet_get_role() == CoopRole::Client) {
+                coopnet_on_client_click(liftTile);
+            } else {
+                register_begin(ANIMATION_REQUEST_RESERVED);
+                register_object_move_to_tile(obj_dude, liftTile, obj_dude->elevation, -1, 0);
+                register_end();
+            }
+            check_passed("use_elevator (lift floor trigger)");
+        } else if (elevator == NULL) {
             // List the nearest scenery so the right name can be added.
             int listed = 0;
             for (Object* o = obj_find_first_at(map_elevation); o != NULL && listed < 12; o = obj_find_next_at()) {
@@ -1767,6 +1842,23 @@ void execute_line(const std::string& rawLine, uint32_t now)
         } else {
             check_failed("game_lines: nobody with a script here");
         }
+    } else if (cmd == "list_critters") {
+        // list_critters: every critter of this elevation: pid, tile, hp, dead or not, script, NPC tie.
+        int total = 0;
+        int dead = 0;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o->tile == -1) {
+                continue;
+            }
+            total++;
+            bool isDead = critter_is_dead(o);
+            dead += isDead ? 1 : 0;
+            const char* tie = npcs_file_of(o);
+            result_line("NOTE critter pid %d id %d tile %d hp %d dead %d results 0x%x sid %d tie %s", o->pid, o->id, o->tile,
+                o->data.critter.hp, isDead ? 1 : 0, o->data.critter.combat.results, o->sid, tie != NULL ? tie : "-");
+        }
+        result_line("NOTE critters: %d, dead %d", total, dead);
+        check_passed("list_critters");
     } else if (cmd == "pose_last") {
         // pose_last: the editor's NPC tool with Shift on the last placed critter (lying, then dead).
         const char* pose = autotest_scenery != NULL ? npcs_editor_pose(autotest_scenery) : NULL;

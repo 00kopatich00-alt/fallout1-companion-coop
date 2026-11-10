@@ -163,4 +163,21 @@ bool places_pick_take(int worldX, int worldY)
     return true;
 }
 
+bool places_remove(const char* mapName)
+{
+    places_load();
+    for (int index = 0; index < places_total; index++) {
+        if (compat_stricmp(places[index].map, mapName) == 0) {
+            places_total--;
+            for (int next = index; next < places_total; next++) {
+                places[next] = places[next + 1];
+            }
+            places_save();
+            debug_printf("\nPlaces: %s taken off the world map\n", mapName);
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace fallout

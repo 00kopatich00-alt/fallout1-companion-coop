@@ -7,6 +7,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <intrin.h>
 
 #include "game/actions.h"
 #include "game/anim.h"
@@ -517,6 +518,8 @@ void game_exit()
     FMExit();
     windowClose();
     db_exit();
+    // Coop: a friend's own difficulty / speed go into fallout.cfg, not the host's.
+    coopnet_restore_own_settings();
     gconfig_exit(true);
 }
 
@@ -1126,6 +1129,10 @@ int game_set_global_var(int var, int value)
         return 0;
     }
 
+    if (var == 11 && value != game_global_vars[var]) {
+        // Coop: VAULT_13_WAS_INVADED (Fixt kills the cave rats when it is set) -- who sets it.
+        debug_printf("\nCoop-gvar: global var 11 (Vault 13 invaded) %d -> %d, called from %p\n", game_global_vars[var], value, _ReturnAddress());
+    }
     game_global_vars[var] = value;
 
     return 0;

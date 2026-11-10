@@ -501,6 +501,9 @@ int map_set_global_var(int var, ProgramValue& value)
         return -1;
     }
 
+    if (map_global_pointers.size() < static_cast<size_t>(num_map_global_vars)) {
+        map_global_pointers.resize(num_map_global_vars, nullptr);
+    }
     if (value.opcode == VALUE_TYPE_PTR) {
         map_global_vars[var] = 0;
         map_global_pointers[var] = value.pointerValue;
@@ -520,7 +523,7 @@ int map_get_global_var(int var, ProgramValue& value)
         return -1;
     }
 
-    if (map_global_pointers[var] != nullptr) {
+    if (static_cast<size_t>(var) < map_global_pointers.size() && map_global_pointers[var] != nullptr) {
         value.opcode = VALUE_TYPE_PTR;
         value.pointerValue = map_global_pointers[var];
     } else {
@@ -881,6 +884,10 @@ int map_load(char* file_name)
         // Coop: maps of your own -- the name is the file's by now: characters lying sick or dead (npcs.h),
         // the light of dark caves and rope holes (mapcfg.h).
         npcs_map_entered();
+        // Coop: what Fixt's scripts read for "Vault 13 was invaded" (they kill the cave rats then).
+        debug_printf("\nCoop-vars: %s entered: global 11 (V13 invaded) = %d, global 10 (water days) = %d, map var 2 = %d (pointer %p), %d map vars\n",
+            map_data.name, game_get_global_var(11), game_get_global_var(10), num_map_global_vars > 2 ? map_global_vars[2] : -1,
+            num_map_global_vars > 2 ? map_global_pointers[2] : nullptr, num_map_global_vars);
         mapcfg_map_entered();
     }
 
@@ -1004,6 +1011,10 @@ int map_load_file(DB_FILE* stream)
             strcat(path, ".GAM");
             game_load_info_vars(path, "MAP_GLOBAL_VARS:", &num_map_global_vars, &map_global_vars);
             map_data.globalVariablesCount = num_map_global_vars;
+            // Coop fix: the pointer slots must match the (new) number of map variables. They were left at the
+            // map file's count, so a variable past it read random memory as a "pointer" -- Fixt's Vault 13 cave
+            // rats saw "INVADED" (map var 2) set and killed themselves at the start of a new game.
+            map_global_pointers.assign(num_map_global_vars, nullptr);
         }
 
         scr_enable();

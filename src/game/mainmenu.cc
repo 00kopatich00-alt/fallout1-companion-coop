@@ -359,7 +359,8 @@ unsigned int main_menu_get_timeout()
 static int main_menu_choice(const char* title, const char* const* labels, int count)
 {
     const int width = 320;
-    const int rowHeight = count > 7 ? 30 : 41;
+    // (14 and more rows: 28 apart, so the window still fits a 640x480 screen.)
+    const int rowHeight = count > 13 ? 28 : (count > 7 ? 30 : 41);
     const int top = 40;
     const int height = top + count * rowHeight + 8;
     int win = win_add((screenGetWidth() - width) / 2, (screenGetHeight() - height) / 2, width, height,
@@ -460,12 +461,14 @@ int main_menu_editor_start()
 static bool main_menu_improvements()
 {
     static const char* const keys[] = { "auto_doors", "push", "restock", "companion_levels", "after_ending", "take_all",
-        "item_highlight", "party_control", "fixt_ui", "fixt_sfx", "fixt_smoking" };
+        "item_highlight", "party_control", "coop_revive", "fixt_ui", "fixt_sfx", "fixt_smoking" };
     static const char* const names[] = { "DOORS", "PUSH", "RESTOCK", "PARTY LEVELS", "AFTER ENDING", "TAKE ALL",
-        "HIGHLIGHT", "PARTY CONTROL", "FIXT LOOK", "FIXT SOUNDS", "FIXT SMOKING" };
+        "HIGHLIGHT", "PARTY CONTROL", "CO-OP REVIVE", "FIXT LOOK", "FIXT SOUNDS", "FIXT SMOKING" };
     // PARTY CONTROL is off unless switched on: it is to be redone the Fallout 2 way.
-    static const bool defaults[] = { true, true, true, true, true, true, true, false, true, true, false };
-    const int count = 11;
+    // CO-OP REVIVE (off unless switched on; the host's setting counts): in a co-op fight a fallen player is
+    // knocked out instead of dying while a teammate stands, and gets up when healed.
+    static const bool defaults[] = { true, true, true, true, true, true, true, false, false, true, true, false };
+    const int count = 12;
     bool rebuild = false;
     // The hero's looks (Fallout Et Tu's Hero Appearance packs, DATA_LOOKS): cycled, the game rebuilt with them.
     static const char* const maleLooks[] = { "DEFAULT", "BALD", "LONG HAIR", "DARK SKIN" };

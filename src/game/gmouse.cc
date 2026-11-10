@@ -1559,9 +1559,16 @@ void gmouse_3d_set_mode(int mode)
     case 1:
         combat_outline_on();
         break;
-    case -1:
-        combat_outline_off();
+    case -1: {
+        // Coop: with Target Highlight "On" the outlines stay all through combat; only "Targeting only" takes them
+        // off with the attack cursor.
+        int targetHighlight = TARGET_HIGHLIGHT_TARGETING_ONLY;
+        config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_TARGET_HIGHLIGHT_KEY, &targetHighlight);
+        if (targetHighlight != TARGET_HIGHLIGHT_ON || !isInCombat()) {
+            combat_outline_off();
+        }
         break;
+    }
     }
 }
 

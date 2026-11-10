@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <climits>
 #include <string>
 #include <vector>
 
@@ -102,30 +103,101 @@ static std::string mapedit_help;
 // The floor kind paints roofs instead while this is on (the FLOOR tab clicked again).
 static bool mapedit_roof = false;
 
-// Undo: the objects placed most recently, newest last; removed ones become NULL.
-#define MAPEDIT_UNDO_SIZE 256
-static Object* mapedit_undo[MAPEDIT_UNDO_SIZE];
-static int mapedit_undo_count = 0;
+// Undo / redo: whole actions (one click, one drag, one paste, one delete of a selection...), newest last.
+// An action is a list of steps; a step names its object by the object's id (which stays the same for the
+// object's life -- an object brought back by undo gets a new id, and every step is pointed at it).
+enum {
+    UNDO_PLACED, // the object was put down (undo takes it away)
+    UNDO_REMOVED, // the object was taken away (undo puts it back)
+    UNDO_MOVED, // from `fromTile` to `tile`
+    UNDO_TURNED, // from rotation `fromRotation` to `rotation`
+};
+struct MapeditUndoStep {
+    int kind;
+    int objectId;
+    int pid;
+    int tile;
+    int rotation;
+    int fromTile;
+    int fromRotation;
+};
+typedef std::vector<MapeditUndoStep> MapeditUndoAction;
+#define MAPEDIT_UNDO_SIZE 200
+static std::vector<MapeditUndoAction> mapedit_undo_actions;
+static std::vector<MapeditUndoAction> mapedit_redo_actions;
+// Inside a group (mapedit_undo_begin .. end) every step joins one action.
+static int mapedit_undo_depth = 0;
+static bool mapedit_undo_group_open = false;
+// While undo / redo runs, its own changes are not recorded again.
+static bool mapedit_undoing = false;
+// A PLACE / ERASE drag in progress keeps its undo group open until the button is released.
+static bool mapedit_drag_group = false;
+
+// Ctrl+C / Ctrl+X: the copied objects, relative to the selection's top-left hex (like a set, in memory).
+struct MapeditClip {
+    int dx;
+    int dy;
+    int pid;
+    int rotation;
+};
+static std::vector<MapeditClip> mapedit_clipboard;
+static int mapedit_clipboard_parity = 0;
 
 // SELECT: the objects in the box dragged last.
 static std::vector<Object*> mapedit_selection;
 
-static void mapedit_undo_push(Object* object)
+static void mapedit_undo_clear()
 {
-    if (mapedit_undo_count == MAPEDIT_UNDO_SIZE) {
-        memmove(mapedit_undo, mapedit_undo + 1, sizeof(mapedit_undo[0]) * (MAPEDIT_UNDO_SIZE - 1));
-        mapedit_undo_count--;
+    mapedit_undo_actions.clear();
+    mapedit_redo_actions.clear();
+    mapedit_undo_depth = 0;
+    mapedit_undo_group_open = false;
+}
+
+static void mapedit_undo_begin()
+{
+    mapedit_undo_depth++;
+}
+
+static void mapedit_undo_end()
+{
+    if (mapedit_undo_depth > 0 && --mapedit_undo_depth == 0) {
+        mapedit_undo_group_open = false;
     }
-    mapedit_undo[mapedit_undo_count++] = object;
+}
+
+static void mapedit_undo_record(const MapeditUndoStep& step)
+{
+    if (mapedit_undoing) {
+        return;
+    }
+    mapedit_redo_actions.clear();
+    if (mapedit_undo_depth > 0 && mapedit_undo_group_open && !mapedit_undo_actions.empty()) {
+        mapedit_undo_actions.back().push_back(step);
+        return;
+    }
+    if (mapedit_undo_actions.size() >= MAPEDIT_UNDO_SIZE) {
+        mapedit_undo_actions.erase(mapedit_undo_actions.begin());
+    }
+    mapedit_undo_actions.push_back(MapeditUndoAction(1, step));
+    mapedit_undo_group_open = mapedit_undo_depth > 0;
+}
+
+static void mapedit_undo_record_object(int kind, Object* object, int fromTile = -1, int fromRotation = 0)
+{
+    MapeditUndoStep step;
+    step.kind = kind;
+    step.objectId = object->id;
+    step.pid = object->pid;
+    step.tile = object->tile;
+    step.rotation = object->rotation;
+    step.fromTile = fromTile;
+    step.fromRotation = fromRotation;
+    mapedit_undo_record(step);
 }
 
 static void mapedit_undo_forget(Object* object)
 {
-    for (int index = 0; index < mapedit_undo_count; index++) {
-        if (mapedit_undo[index] == object) {
-            mapedit_undo[index] = NULL;
-        }
-    }
     mapedit_selection.erase(std::remove(mapedit_selection.begin(), mapedit_selection.end(), object), mapedit_selection.end());
 }
 
@@ -299,16 +371,61 @@ static void mapedit_build_entries()
         }
         return;
     }
+    // FIND: every word typed must be in the name, in any order ("metal barrel"); a number finds that picture
+    // number. The tab's own kind comes first, then what matches among the other kinds (pick it straight away).
+    std::vector<std::string> words;
+    {
+        std::string word;
+        for (char c : want + " ") {
+            if (c == ' ') {
+                if (!word.empty()) {
+                    words.push_back(word);
+                }
+                word.clear();
+            } else {
+                word += c;
+            }
+        }
+    }
+    auto matches = [&](int type, int index) {
+        if (words.empty()) {
+            return true;
+        }
+        std::string name = mapedit_lower(mapedit_name_of(type, index));
+        for (const std::string& word : words) {
+            bool number = !word.empty() && std::all_of(word.begin(), word.end(), [](char c) { return c >= '0' && c <= '9'; });
+            if (number ? atoi(word.c_str()) != index : name.find(word) == std::string::npos) {
+                return false;
+            }
+        }
+        return true;
+    };
     int type = mapedit_view_types[mapedit_view];
     int count = mapedit_count_of(type);
     for (int index = 1; index <= count; index++) {
-        if (!want.empty() && mapedit_lower(mapedit_name_of(type, index)).find(want) == std::string::npos) {
-            continue;
+        if (matches(type, index)) {
+            MapeditEntry entry;
+            entry.type = type;
+            entry.index = index;
+            mapedit_entries.push_back(entry);
         }
-        MapeditEntry entry;
-        entry.type = type;
-        entry.index = index;
-        mapedit_entries.push_back(entry);
+    }
+    if (!words.empty()) {
+        static const int others[] = { OBJ_TYPE_SCENERY, OBJ_TYPE_WALL, OBJ_TYPE_ITEM, OBJ_TYPE_CRITTER, OBJ_TYPE_MISC, OBJ_TYPE_TILE };
+        for (int other : others) {
+            if (other == type) {
+                continue;
+            }
+            int otherCount = mapedit_count_of(other);
+            for (int index = 1; index <= otherCount && mapedit_entries.size() < 600; index++) {
+                if (matches(other, index)) {
+                    MapeditEntry entry;
+                    entry.type = other;
+                    entry.index = index;
+                    mapedit_entries.push_back(entry);
+                }
+            }
+        }
     }
 }
 
@@ -350,8 +467,8 @@ static std::string mapedit_picked_name()
 #define MAPEDIT_CELL_COLUMNS 3
 #define MAPEDIT_MAX_CELLS 48
 #define MAPEDIT_BUTTON_HEIGHT 17
-#define MAPEDIT_BUTTON_ROWS 4
-#define MAPEDIT_BUTTON_COLUMNS 6
+#define MAPEDIT_BUTTON_ROWS 5
+#define MAPEDIT_BUTTON_COLUMNS 3
 
 #define MAPEDIT_CELL_EVENT 0x6000
 #define MAPEDIT_TAB_EVENT 0x6100
@@ -361,6 +478,8 @@ static std::string mapedit_picked_name()
 #define MAPEDIT_PAGE_UP_EVENT 0x6401
 #define MAPEDIT_PAGE_DOWN_EVENT 0x6402
 #define MAPEDIT_BACK_EVENT 0x6403
+// The mouse over a picture: its full name in the info line (0x6780: the mouse left it).
+#define MAPEDIT_CELL_HOVER_EVENT 0x6700
 
 enum {
     BUTTON_PLACE,
@@ -397,22 +516,40 @@ static const char* const mapedit_button_labels[BUTTON_COUNT] = {
     "MAPS", "NEW", "SAVE", "PLAY", "WORLD", "ROOF",
 };
 
+// Two pages of buttons (3 wide columns, labels in full): the everyday tools, and MORE... for the rest.
+// BUTTON_COUNT in a slot = the MORE... / BACK button that turns the page; -1 = an empty slot.
+#define MAPEDIT_BUTTON_SLOTS (MAPEDIT_BUTTON_ROWS * MAPEDIT_BUTTON_COLUMNS)
+#define BUTTON_PAGE BUTTON_COUNT
+static const int mapedit_button_pages[2][MAPEDIT_BUTTON_SLOTS] = {
+    { BUTTON_PLACE, BUTTON_ERASE, BUTTON_MOVE,
+        BUTTON_TURN, BUTTON_SELECT, BUTTON_NPC,
+        BUTTON_UNDO, BUTTON_SAVE, BUTTON_PLAY,
+        BUTTON_MAPS, BUTTON_NEW, BUTTON_WORLD,
+        BUTTON_FILL, BUTTON_BRUSH, BUTTON_PAGE },
+    { BUTTON_START, BUTTON_EXIT, BUTTON_ROPE,
+        BUTTON_FIND, BUTTON_FAV, BUTTON_SET,
+        BUTTON_DELETE, BUTTON_LIGHT, BUTTON_MUSIC,
+        BUTTON_ROOF, -1, -1,
+        -1, -1, BUTTON_PAGE },
+};
+static int mapedit_button_page = 0;
+
 static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "PLACE: a click puts the picked object on the map; dragging puts a row. Floors: paint (see BRUSH).",
     "ERASE: a click takes away the object under the mouse (a right click always does). Floors: clears.",
     "MOVE: drag an object to another spot.",
     "TURN: a click turns the object (not every picture has other directions).",
-    "SELECT: drag a box over the map; then SET+ keeps those objects as a set, DEL removes them.",
+    "SELECT: drag a box. Then Ctrl+C copy, Ctrl+X cut, Ctrl+V paste at the mouse, Ctrl+R turn, DEL remove, SET+ keep as a set.",
     "START: a click sets where the player starts on this map.",
     "EXIT: a click on an exit grid (MISC tab) changes where it leads: the world map or one of your maps.",
     "ROPE: on a Hole: it needs ropes to climb down (click again: more). On a Rope (911): the way up.",
     "FIND: a click on an object: the player gets experience for finding it (click again: more).",
-    "NPC: click a character: one of yours (next file of EDITOR\\NPC). Ctrl+click: new file. Shift+click: lying, then dead. Alt+click: hex number.",
+    "NPC: click a character: its CHARACTER window (name, looks, team, gear, DIALOGUE). Ctrl+click: a new one. Shift+click: lying, then dead.",
     "FAV+: the picked object goes into the FAVS tab (again: out of it).",
     "SET+: the selection (SELECT) is kept as a set, named by the FIND text (e.g. TENT) - in the SETS tab.",
     "BRUSH: how many floor squares a click paints: 1, 3x3 or 5x5.",
     "FILL: the whole map gets the picked floor (or roof).",
-    "UNDO: takes back the newest object placed (also Ctrl+Z).",
+    "UNDO: takes back the last action - a click, a drag, a paste, a delete, a move, a turn (Ctrl+Z). Ctrl+Y: redo.",
     "DEL: removes the selected objects (SELECT first).",
     "LIGHT: how dark this map is: 100, 60, 40, 25 (night), 12, 5 percent. Dark caves need flares.",
     "MUSIC: the next music track for this map.",
@@ -420,7 +557,7 @@ static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "NEW: a new empty map of your own.",
     "SAVE: saves the map (also Ctrl+S).",
     "PLAY: play-test the map (the world runs); the EDIT button brings the editor back.",
-    "WORLD: put this map on the world map: travel there and click your party marker.",
+    "WORLD: put this map on the world map: travel there and click your party marker. Ctrl+WORLD: take it off.",
     "ROOF: floors or roofs: the FLOOR tab's pictures paint the roof while this is on (yellow). Click again: floors.",
 };
 
@@ -612,14 +749,18 @@ static void mapedit_panel_draw()
     text_to_buf(buf + pitch * (pageY + 2) + MAPEDIT_PANEL_WIDTH - 33, "NEXT", 30, pitch, green);
 
     // The buttons; the tool in use and the brush stand out.
-    for (int button = 0; button < BUTTON_COUNT; button++) {
+    for (int slot = 0; slot < MAPEDIT_BUTTON_SLOTS; slot++) {
+        int button = mapedit_button_pages[mapedit_button_page][slot];
+        if (button == -1) {
+            continue;
+        }
         int x;
         int y;
         int width;
-        mapedit_button_rect(button, &x, &y, &width);
+        mapedit_button_rect(slot, &x, &y, &width);
         bool active = (button <= BUTTON_NPC && button == mapedit_tool) || (button == BUTTON_ROOF && mapedit_roof);
         draw_box(buf, pitch, x, y, x + width - 1, y + MAPEDIT_BUTTON_HEIGHT - 1, active ? yellow : grey);
-        std::string label = mapedit_button_labels[button];
+        std::string label = button == BUTTON_PAGE ? (mapedit_button_page == 0 ? "MORE..." : "BACK") : mapedit_button_labels[button];
         if (button == BUTTON_BRUSH) {
             char text[16];
             snprintf(text, sizeof(text), "BRUSH %d", mapedit_brush);
@@ -670,7 +811,8 @@ static void mapedit_panel_open()
         int x;
         int y;
         mapedit_cell_position(cell, &x, &y);
-        win_register_button(mapedit_panel, x, y, MAPEDIT_CELL_WIDTH, MAPEDIT_CELL_HEIGHT, -1, -1, -1, MAPEDIT_CELL_EVENT + cell, NULL, NULL, NULL, 0);
+        win_register_button(mapedit_panel, x, y, MAPEDIT_CELL_WIDTH, MAPEDIT_CELL_HEIGHT, MAPEDIT_CELL_HOVER_EVENT + cell,
+            MAPEDIT_CELL_HOVER_EVENT + 0x80, -1, MAPEDIT_CELL_EVENT + cell, NULL, NULL, NULL, 0);
     }
     int tabWidth = (MAPEDIT_PANEL_WIDTH - 4) / VIEW_COUNT;
     for (int view = 0; view < VIEW_COUNT; view++) {
@@ -681,13 +823,19 @@ static void mapedit_panel_open()
     int pageY = mapedit_buttons_y - 14;
     win_register_button(mapedit_panel, 2, pageY, 39, 13, -1, -1, -1, MAPEDIT_PAGE_UP_EVENT, NULL, NULL, NULL, 0);
     win_register_button(mapedit_panel, MAPEDIT_PANEL_WIDTH - 41, pageY, 39, 13, -1, -1, -1, MAPEDIT_PAGE_DOWN_EVENT, NULL, NULL, NULL, 0);
-    for (int button = 0; button < BUTTON_COUNT; button++) {
+    // Each slot of the page in view; its events carry the button's own number (PAGE: BUTTON_COUNT), so
+    // they mean the same on either page. The mouse leaving a button: MAPEDIT_HOVER_EVENT + BUTTON_COUNT + 1.
+    for (int slot = 0; slot < MAPEDIT_BUTTON_SLOTS; slot++) {
+        int button = mapedit_button_pages[mapedit_button_page][slot];
+        if (button == -1) {
+            continue;
+        }
         int x;
         int y;
         int width;
-        mapedit_button_rect(button, &x, &y, &width);
-        win_register_button(mapedit_panel, x, y, width, MAPEDIT_BUTTON_HEIGHT, MAPEDIT_HOVER_EVENT + button, MAPEDIT_HOVER_EVENT + BUTTON_COUNT, -1,
-            MAPEDIT_BUTTON_EVENT + button, NULL, NULL, NULL, 0);
+        mapedit_button_rect(slot, &x, &y, &width);
+        win_register_button(mapedit_panel, x, y, width, MAPEDIT_BUTTON_HEIGHT, MAPEDIT_HOVER_EVENT + button,
+            MAPEDIT_HOVER_EVENT + BUTTON_COUNT + 1, -1, MAPEDIT_BUTTON_EVENT + button, NULL, NULL, NULL, 0);
     }
     mapedit_refresh_list(false);
 }
@@ -816,7 +964,7 @@ static Object* mapedit_place_object(int pid, int tile, int rotation)
         obj_set_rotation(object, rotation, &rect);
     }
     tile_refresh_rect(&rect, map_elevation);
-    mapedit_undo_push(object);
+    mapedit_undo_record_object(UNDO_PLACED, object);
     return object;
 }
 
@@ -837,6 +985,7 @@ static void mapedit_place_set(int tile)
     char line[96];
     int parity = 0;
     int placed = 0;
+    mapedit_undo_begin(); // the whole set is one action
     while (db_fgets(line, sizeof(line), stream) != NULL) {
         int value;
         if (sscanf(line, "# parity %d", &value) == 1) {
@@ -863,8 +1012,9 @@ static void mapedit_place_set(int tile)
         }
     }
     db_fclose(stream);
+    mapedit_undo_end();
     char text[120];
-    snprintf(text, sizeof(text), "Editor: set %s placed (%d objects). UNDO takes them back one by one.", mapedit_set_picked.c_str(), placed);
+    snprintf(text, sizeof(text), "Editor: set %s placed (%d objects). Ctrl+Z takes the whole set back.", mapedit_set_picked.c_str(), placed);
     mapedit_say(text);
 }
 
@@ -893,6 +1043,7 @@ static void mapedit_erase(Object* object)
     if (object == mapedit_last) {
         mapedit_last = NULL;
     }
+    mapedit_undo_record_object(UNDO_REMOVED, object);
     mapedit_undo_forget(object);
     if (PID_TYPE(object->pid) == OBJ_TYPE_CRITTER) {
         combat_delete_critter(object);
@@ -908,16 +1059,98 @@ static void mapedit_erase(Object* object)
     tile_refresh_rect(&rect, map_elevation);
 }
 
-static void mapedit_undo_last()
+// The object with this id on the current floor, or NULL.
+static Object* mapedit_object_by_id(int id)
 {
-    while (mapedit_undo_count > 0) {
-        Object* object = mapedit_undo[--mapedit_undo_count];
-        if (object != NULL) {
-            mapedit_erase(object);
-            return;
+    for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->id == id) {
+            return o;
         }
     }
-    mapedit_say("Editor: nothing to undo (UNDO takes back placed objects, not floors).");
+    return NULL;
+}
+
+// An object came back under a new id: every recorded step follows it.
+static void mapedit_undo_renamed(int oldId, int newId)
+{
+    for (std::vector<MapeditUndoAction>* list : { &mapedit_undo_actions, &mapedit_redo_actions }) {
+        for (MapeditUndoAction& action : *list) {
+            for (MapeditUndoStep& step : action) {
+                if (step.objectId == oldId) {
+                    step.objectId = newId;
+                }
+            }
+        }
+    }
+}
+
+// Applies one step backwards (undo) or forwards (redo). Returns false when its object is gone.
+static bool mapedit_undo_apply(MapeditUndoStep& step, bool backwards)
+{
+    // Placed + undo, or removed + redo: the object goes away.
+    bool takeAway = (step.kind == UNDO_PLACED && backwards) || (step.kind == UNDO_REMOVED && !backwards);
+    bool bringBack = (step.kind == UNDO_PLACED && !backwards) || (step.kind == UNDO_REMOVED && backwards);
+    Rect rect;
+    if (takeAway) {
+        Object* object = mapedit_object_by_id(step.objectId);
+        if (object == NULL) {
+            return false;
+        }
+        step.tile = object->tile;
+        step.rotation = object->rotation;
+        mapedit_erase(object);
+        return true;
+    }
+    if (bringBack) {
+        Object* object = mapedit_place_object(step.pid, step.tile, step.rotation);
+        if (object == NULL) {
+            return false;
+        }
+        mapedit_undo_renamed(step.objectId, object->id);
+        return true;
+    }
+    Object* object = mapedit_object_by_id(step.objectId);
+    if (object == NULL) {
+        return false;
+    }
+    if (step.kind == UNDO_MOVED) {
+        obj_move_to_tile(object, backwards ? step.fromTile : step.tile, map_elevation, &rect);
+    } else {
+        obj_set_rotation(object, backwards ? step.fromRotation : step.rotation, &rect);
+    }
+    tile_refresh_rect(&rect, map_elevation);
+    return true;
+}
+
+static void mapedit_undo_last(bool redo = false)
+{
+    std::vector<MapeditUndoAction>& from = redo ? mapedit_redo_actions : mapedit_undo_actions;
+    std::vector<MapeditUndoAction>& to = redo ? mapedit_undo_actions : mapedit_redo_actions;
+    if (from.empty()) {
+        mapedit_say(redo ? "Editor: nothing to redo." : "Editor: nothing to undo (floor painting is not undone).");
+        return;
+    }
+    MapeditUndoAction action = from.back();
+    from.pop_back();
+    mapedit_selection.clear();
+    mapedit_undoing = true;
+    int done = 0;
+    if (redo) {
+        for (MapeditUndoStep& step : action) {
+            done += mapedit_undo_apply(step, false) ? 1 : 0;
+        }
+    } else {
+        for (auto it = action.rbegin(); it != action.rend(); ++it) {
+            done += mapedit_undo_apply(*it, true) ? 1 : 0;
+        }
+    }
+    mapedit_undoing = false;
+    to.push_back(action);
+    tile_refresh_display();
+    char text[120];
+    snprintf(text, sizeof(text), "Editor: %s (%d object%s). %s", redo ? "redone" : "undone", done, done == 1 ? "" : "s",
+        redo ? "Ctrl+Z undoes it again." : "Ctrl+Y redoes it.");
+    mapedit_say(text);
 }
 
 // The topmost editable object on the tile under the mouse, or NULL.
@@ -958,7 +1191,9 @@ static void mapedit_turn()
         return;
     }
     Rect rect;
+    int fromRotation = object->rotation;
     obj_inc_rotation(object, &rect);
+    mapedit_undo_record_object(UNDO_TURNED, object, -1, fromRotation);
     tile_refresh_rect(&rect, map_elevation);
 }
 
@@ -1041,7 +1276,7 @@ static void mapedit_put_on_world_map()
 
     mapedit_load_copy(name);
     mapedit_last = NULL;
-    mapedit_undo_count = 0;
+    mapedit_undo_clear();
     mapedit_selection.clear();
     mapedit_refreeze();
     char text[200];
@@ -1073,22 +1308,8 @@ static void mapedit_npc(bool fresh)
         display_print(text);
         return;
     }
-    if (fresh) {
-        const char* path = npcs_editor_new(critter);
-        if (path == NULL) {
-            mapedit_say("Editor: could not write a new NPC file.");
-            return;
-        }
-        snprintf(text, sizeof(text), "Editor: new character DATA\\%s -- write its name, looks and lines there in Notepad, then click it again to dress it.", path);
-    } else {
-        const char* file = npcs_editor_cycle(critter);
-        if (file == NULL) {
-            snprintf(text, sizeof(text), "Editor: this character is an ordinary one again. Click again: the first of your NPC files.");
-        } else {
-            snprintf(text, sizeof(text), "Editor: this is your character %s now (DATA\\EDITOR\\NPC\\%s.TXT). Click again: the next file.", file, file);
-        }
-    }
-    display_print(text);
+    // The CHARACTER window: its settings and its dialogue (Ctrl: a new character file straight away).
+    npcs_editor_form(critter, fresh);
     tile_refresh_display();
 }
 
@@ -1168,11 +1389,106 @@ static void mapedit_delete_selection()
     }
     std::vector<Object*> gone = mapedit_selection;
     mapedit_selection.clear();
+    mapedit_undo_begin(); // one action: Ctrl+Z brings them all back
     for (Object* o : gone) {
         if (obj_is_alive(o)) {
             mapedit_erase(o);
         }
     }
+    mapedit_undo_end();
+    tile_refresh_display();
+}
+
+// Ctrl+C: the selection into the clipboard (Ctrl+X: and away from the map). Ctrl+V puts it down at the mouse.
+static void mapedit_copy_selection(bool cut)
+{
+    if (mapedit_selection.empty()) {
+        mapedit_say("Editor: Ctrl+C / Ctrl+X copy the selected objects: drag a box with SELECT first.");
+        return;
+    }
+    int x0 = 200;
+    int y0 = 200;
+    for (Object* o : mapedit_selection) {
+        if (obj_is_alive(o) && o->tile >= 0) {
+            x0 = std::min(x0, o->tile % 200);
+            y0 = std::min(y0, o->tile / 200);
+        }
+    }
+    mapedit_clipboard.clear();
+    mapedit_clipboard_parity = x0 & 1;
+    for (Object* o : mapedit_selection) {
+        if (!obj_is_alive(o) || o->tile < 0) {
+            continue;
+        }
+        MapeditClip clip;
+        clip.dx = o->tile % 200 - x0;
+        clip.dy = o->tile / 200 - y0;
+        clip.pid = o->pid;
+        clip.rotation = o->rotation;
+        mapedit_clipboard.push_back(clip);
+    }
+    char text[160];
+    snprintf(text, sizeof(text), "Editor: %d objects %s. Ctrl+V puts them down at the mouse (as often as you like).",
+        (int)mapedit_clipboard.size(), cut ? "cut" : "copied");
+    if (cut) {
+        mapedit_delete_selection();
+    }
+    mapedit_say(text);
+}
+
+static void mapedit_paste()
+{
+    int tile = mapedit_mouse_tile();
+    if (mapedit_clipboard.empty() || tile < 0) {
+        mapedit_say(mapedit_clipboard.empty() ? "Editor: the clipboard is empty: select objects and press Ctrl+C first."
+                                              : "Editor: point at the map where the copy goes, then Ctrl+V.");
+        return;
+    }
+    int anchorX = tile % 200;
+    int anchorY = tile / 200;
+    // Hex columns alternate: keep the copy on the same kind of column as the original.
+    if ((anchorX & 1) != mapedit_clipboard_parity) {
+        anchorX += 1;
+    }
+    mapedit_selection.clear();
+    mapedit_undo_begin();
+    for (const MapeditClip& clip : mapedit_clipboard) {
+        int x = anchorX + clip.dx;
+        int y = anchorY + clip.dy;
+        if (x < 0 || x >= 200 || y < 0 || y >= 200) {
+            continue;
+        }
+        Object* object = mapedit_place_object(clip.pid, y * 200 + x, clip.rotation);
+        if (object != NULL) {
+            mapedit_selection.push_back(object);
+        }
+    }
+    mapedit_undo_end();
+    tile_refresh_display();
+    char text[160];
+    snprintf(text, sizeof(text), "Editor: %d objects pasted (they are selected now: Ctrl+R turns them, DEL removes them, Ctrl+Z undoes).",
+        (int)mapedit_selection.size());
+    mapedit_say(text);
+}
+
+// Ctrl+R: every selected object turns one step (objects drawn in one direction only stay as they are).
+static void mapedit_turn_selection()
+{
+    if (mapedit_selection.empty()) {
+        mapedit_say("Editor: Ctrl+R turns the selected objects: drag a box with SELECT first (TURN turns one).");
+        return;
+    }
+    mapedit_undo_begin();
+    for (Object* o : mapedit_selection) {
+        if (!obj_is_alive(o)) {
+            continue;
+        }
+        Rect rect;
+        int fromRotation = o->rotation;
+        obj_inc_rotation(o, &rect);
+        mapedit_undo_record_object(UNDO_TURNED, o, -1, fromRotation);
+    }
+    mapedit_undo_end();
     tile_refresh_display();
 }
 
@@ -1357,7 +1673,7 @@ static void mapedit_new_map()
     snprintf(map_data.name, sizeof(map_data.name), "%s", name);
     mapcfg_map_entered();
     mapedit_last = NULL;
-    mapedit_undo_count = 0;
+    mapedit_undo_clear();
     mapedit_selection.clear();
     mapedit_refreeze();
     mapedit_view = VIEW_FLOOR;
@@ -1376,7 +1692,7 @@ static bool mapedit_open_own(const char* name)
         return false;
     }
     mapedit_last = NULL;
-    mapedit_undo_count = 0;
+    mapedit_undo_clear();
     mapedit_refreeze();
     char text[120];
     snprintf(text, sizeof(text), "Editor: your map %s.", name);
@@ -1409,12 +1725,227 @@ static void mapedit_open_map(int index)
         map_load(name);
     }
     mapedit_last = NULL;
-    mapedit_undo_count = 0;
+    mapedit_undo_clear();
     mapedit_selection.clear();
     mapedit_refreeze();
     char text[120];
     snprintf(text, sizeof(text), "Editor: game map %s (%s).", name, edited ? "your copy" : "original");
     display_print(text);
+}
+
+// The overview's colour for a floor picture: its average colour (worked out once per picture).
+static int mapedit_floor_color(int picture)
+{
+    static std::vector<int> cache(4096, -1);
+    if (picture <= 1 || picture >= 4096) {
+        return -1; // empty
+    }
+    if (cache[picture] != -1) {
+        return cache[picture];
+    }
+    int color = colorTable[10570];
+    CacheEntry* handle;
+    Art* art = art_ptr_lock(art_id(OBJ_TYPE_TILE, picture, 0, 0, 0), &handle);
+    if (art != NULL) {
+        unsigned char* data = art_frame_data(art, 0, 0);
+        int count = art_frame_width(art, 0, 0) * art_frame_length(art, 0, 0);
+        unsigned char* palette = getSystemPalette();
+        long r = 0;
+        long g = 0;
+        long b = 0;
+        long n = 0;
+        for (int i = 0; data != NULL && i < count; i += 3) {
+            if (data[i] != 0) {
+                r += palette[data[i] * 3];
+                g += palette[data[i] * 3 + 1];
+                b += palette[data[i] * 3 + 2];
+                n++;
+            }
+        }
+        if (n > 0) {
+            // 6-bit palette values -> the 5-bit colour table.
+            color = colorTable[((r / n) >> 1 << 10) | ((g / n) >> 1 << 5) | ((b / n) >> 1)];
+        }
+        art_ptr_unlock(handle);
+    }
+    cache[picture] = color;
+    return color;
+}
+
+// Tab: the whole map from above (as the game shows it, shrunk): floors in their colours, walls grey, scenery
+// brown, items yellow, characters red, exit grids blue, the player white, the screen's view a yellow frame.
+// A click jumps there; 1 / 2 / 3 show another floor of the map; Tab or Escape closes it.
+static void mapedit_overview()
+{
+    const int width = std::min(screenGetWidth() - 20, 760);
+    const int height = std::min(screenGetHeight() - 40, 560);
+    const int top = 26;
+    const int areaW = width - 16;
+    const int areaH = height - top - 26;
+    int win = win_add((screenGetWidth() - width) / 2, 20, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+    if (win == -1) {
+        return;
+    }
+    win_register_button(win, 8, top, areaW, areaH, -1, -1, -1, 0x6600, NULL, NULL, NULL, 0);
+    int oldFont = text_curr();
+    text_font(101);
+
+    bool redraw = true;
+    int minX = 0;
+    int minY = 0;
+    double scale = 1.0;
+    for (;;) {
+        if (redraw) {
+            // The map's extent in screen terms: its four corner hexes.
+            int corners[4] = { 0, 199, 39800, 39999 };
+            int maxX = INT_MIN;
+            int maxY = INT_MIN;
+            minX = INT_MAX;
+            minY = INT_MAX;
+            for (int corner : corners) {
+                int x;
+                int y;
+                tile_coord(corner, &x, &y, map_elevation);
+                minX = std::min(minX, x);
+                minY = std::min(minY, y);
+                maxX = std::max(maxX, x + 32);
+                maxY = std::max(maxY, y + 16);
+            }
+            scale = std::min((double)areaW / std::max(1, maxX - minX), (double)areaH / std::max(1, maxY - minY));
+
+            unsigned char* buf = win_get_buf(win);
+            buf_fill(buf, width, height, width, colorTable[0]);
+            draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[992]);
+            unsigned char* area = buf + width * top + 8;
+            auto patchAt = [&](int sx, int sy, int w, int h, int color) {
+                int px = (int)((sx - minX) * scale);
+                int py = (int)((sy - minY) * scale);
+                for (int dy = 0; dy < h; dy++) {
+                    for (int dx = 0; dx < w; dx++) {
+                        int x = px + dx;
+                        int y = py + dy;
+                        if (x >= 0 && x < areaW && y >= 0 && y < areaH) {
+                            area[y * width + x] = (unsigned char)color;
+                        }
+                    }
+                }
+            };
+            auto dot = [&](int sx, int sy, int size, int color) {
+                int px = (int)((sx - minX) * scale);
+                int py = (int)((sy - minY) * scale);
+                for (int dy = 0; dy < size; dy++) {
+                    for (int dx = 0; dx < size; dx++) {
+                        int x = px + dx;
+                        int y = py + dy;
+                        if (x >= 0 && x < areaW && y >= 0 && y < areaH) {
+                            area[y * width + x] = (unsigned char)color;
+                        }
+                    }
+                }
+            };
+            // Floors: one patch per square (a square is about 80 x 36 screen pixels).
+            int patchW = std::max(1, (int)(80 * scale + 1));
+            int patchH = std::max(1, (int)(36 * scale + 1));
+            for (int square = 0; square < SQUARE_GRID_SIZE; square++) {
+                int color = mapedit_floor_color(square_data[map_elevation].field_0[square] & 0xFFF);
+                if (color == -1) {
+                    continue;
+                }
+                int x;
+                int y;
+                if (square_coord(square, &x, &y, map_elevation) == 0) {
+                    patchAt(x, y, patchW, patchH, color);
+                }
+            }
+            // Objects on top.
+            for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+                if (o->tile < 0 || (o->flags & OBJECT_HIDDEN) != 0) {
+                    continue;
+                }
+                int x;
+                int y;
+                tile_coord(o->tile, &x, &y, map_elevation);
+                int type = FID_TYPE(o->fid);
+                if (o == obj_dude) {
+                    continue;
+                } else if (type == OBJ_TYPE_WALL) {
+                    dot(x + 16, y + 8, 2, colorTable[0x5294]);
+                } else if (type == OBJ_TYPE_SCENERY) {
+                    dot(x + 16, y + 8, 2, colorTable[0x4A00]);
+                } else if (type == OBJ_TYPE_ITEM) {
+                    dot(x + 16, y + 8, 2, colorTable[0x7FE0]);
+                } else if (type == OBJ_TYPE_CRITTER) {
+                    dot(x + 16, y + 8, 3, colorTable[0x7C00]);
+                } else if (type == OBJ_TYPE_MISC && o->pid >= 0x5000010 && o->pid <= 0x5000017) {
+                    dot(x + 16, y + 8, 2, colorTable[0x001F]); // exit grid
+                }
+            }
+            if (obj_dude != NULL && obj_dude->elevation == map_elevation && obj_dude->tile >= 0) {
+                int x;
+                int y;
+                tile_coord(obj_dude->tile, &x, &y, map_elevation);
+                dot(x + 14, y + 6, 4, colorTable[32767]);
+            }
+            // The screen's view: screen coordinates (0,0)-(screen size), shrunk.
+            int vx0 = (int)((0 - minX) * scale);
+            int vy0 = (int)((0 - minY) * scale);
+            int vx1 = (int)((screenGetWidth() - minX) * scale);
+            int vy1 = (int)((screenGetHeight() - minY) * scale);
+            vx0 = std::max(0, std::min(areaW - 1, vx0));
+            vx1 = std::max(0, std::min(areaW - 1, vx1));
+            vy0 = std::max(0, std::min(areaH - 1, vy0));
+            vy1 = std::max(0, std::min(areaH - 1, vy1));
+            draw_box(area, width, vx0, vy0, vx1, vy1, colorTable[0x7FE0]);
+
+            char title[160];
+            snprintf(title, sizeof(title), "MAP OVERVIEW - floor %d of 3.  Click: go there.  1 / 2 / 3: floor.  Tab / Esc: close.",
+                map_elevation + 1);
+            text_to_buf(buf + width * 8 + 8, mapedit_fit(title, width - 16).c_str(), width - 16, width, colorTable[992]);
+            text_to_buf(buf + width * (height - 18) + 8,
+                "grey walls, brown scenery, yellow items, red characters, blue exits, white you, yellow frame: the screen",
+                width - 16, width, colorTable[10570]);
+            win_draw(win);
+            redraw = false;
+        }
+        int key = get_input();
+        // A left click arrives as a plain mouse event (-2) here, not always as the area's button.
+        if (key == -2 && (mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) != 0) {
+            int mx;
+            int my;
+            mouse_get_position(&mx, &my);
+            int winX = (screenGetWidth() - width) / 2;
+            if (mx >= winX + 8 && mx < winX + 8 + areaW && my >= 20 + top && my < 20 + top + areaH) {
+                key = 0x6600;
+            }
+        }
+        if (key == KEY_ESCAPE || key == KEY_TAB) {
+            break;
+        }
+        if (key >= '1' && key <= '3' && key - '1' != map_elevation) {
+            map_set_elevation(key - '1');
+            mapedit_selection.clear();
+            redraw = true;
+        } else if (key == 0x6600) {
+            int mx;
+            int my;
+            mouse_get_position(&mx, &my);
+            int winX = (screenGetWidth() - width) / 2;
+            int sx = (int)((mx - winX - 8) / scale) + minX;
+            int sy = (int)((my - 20 - top) / scale) + minY;
+            int tile = tile_num(sx, sy, map_elevation, true);
+            if (tile >= 0 && tile < HEX_GRID_SIZE) {
+                // Near the map's edge the view can't centre there: as close as it goes.
+                tile = tile_clamp_to_border(tile);
+                if (tile_set_center(tile, TILE_SET_CENTER_REFRESH_WINDOW | TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) != 0) {
+                    debug_printf("\nMapEdit: overview could not centre on %d\n", tile);
+                }
+            }
+            break;
+        }
+    }
+    text_font(oldFont);
+    win_delete(win);
+    tile_refresh_display();
 }
 
 // MAPS: a list -- your maps first, then the game's -- a click opens one.
@@ -1556,7 +2087,7 @@ void mapedit_end_session()
     mapedit_session = false;
     mapedit_on = false;
     mapedit_last = NULL;
-    mapedit_undo_count = 0;
+    mapedit_undo_clear();
     mapedit_selection.clear();
     mapedit_panel_close();
     mapedit_back_close();
@@ -1622,6 +2153,8 @@ void mapedit_draw_markers(unsigned char* buf, int pitch, Rect* rect)
     int red = colorTable[31744];
     int yellow = colorTable[32747];
     int cyan = colorTable[1023];
+    // One label per run of exit hexes going to the same place (a map edge has dozens of them).
+    std::vector<std::pair<int, int>> labelledExits; // tile, destination
     for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
         if (o->tile < 0) {
             continue;
@@ -1629,6 +2162,17 @@ void mapedit_draw_markers(unsigned char* buf, int pitch, Rect* rect)
         int type = FID_TYPE(o->fid);
         int number = o->pid & 0xFFFFFF;
         if (type == OBJ_TYPE_MISC && o->pid >= 0x5000010 && o->pid <= 0x5000017) {
+            bool nearLabel = false;
+            for (const auto& labelled : labelledExits) {
+                if (labelled.second == o->data.misc.map && tile_dist(labelled.first, o->tile) <= 10) {
+                    nearLabel = true;
+                    break;
+                }
+            }
+            if (nearLabel) {
+                continue;
+            }
+            labelledExits.push_back(std::make_pair(o->tile, o->data.misc.map));
             char text[40];
             if (o->data.misc.map == -2 || o->data.misc.map == -1) {
                 snprintf(text, sizeof(text), "EXIT>WORLD");
@@ -1726,10 +2270,14 @@ static bool mapedit_handle_mouse()
         } else if (first) {
             switch (mapedit_tool) {
             case TOOL_PLACE:
+                mapedit_undo_begin(); // the whole drag is one action (ended on release)
+                mapedit_drag_group = true;
                 mapedit_place();
                 mapedit_paint_tile = tile;
                 break;
             case TOOL_ERASE:
+                mapedit_undo_begin();
+                mapedit_drag_group = true;
                 mapedit_remove();
                 mapedit_paint_tile = tile;
                 break;
@@ -1778,9 +2326,15 @@ static bool mapedit_handle_mouse()
     }
     if (leftUp) {
         leftPressed = false;
-        if (mapedit_moving != NULL && tile != -1) {
+        if (mapedit_drag_group) {
+            mapedit_drag_group = false;
+            mapedit_undo_end();
+        }
+        if (mapedit_moving != NULL && tile != -1 && tile != mapedit_moving->tile) {
             Rect rect;
+            int fromTile = mapedit_moving->tile;
             obj_move_to_tile(mapedit_moving, tile, map_elevation, &rect);
+            mapedit_undo_record_object(UNDO_MOVED, mapedit_moving, fromTile);
             tile_refresh_display();
             mapedit_last = mapedit_moving;
         }
@@ -1852,7 +2406,18 @@ static void mapedit_button(int button)
         mapedit_set_on(false);
         return;
     case BUTTON_WORLD:
-        mapedit_put_on_world_map();
+        // Ctrl+WORLD: off the world map again.
+        if (keys[SDL_SCANCODE_LCTRL] != KEY_STATE_UP || keys[SDL_SCANCODE_RCTRL] != KEY_STATE_UP) {
+            if (!map_is_own()) {
+                mapedit_say("Editor: only maps of your own are on the world map.");
+            } else if (places_remove(map_data.name)) {
+                mapedit_say("Editor: this map is off the world map now (WORLD puts it back).");
+            } else {
+                mapedit_say("Editor: this map is not on the world map.");
+            }
+        } else {
+            mapedit_put_on_world_map();
+        }
         break;
     case BUTTON_ROOF:
         mapedit_roof = !mapedit_roof;
@@ -1905,10 +2470,45 @@ bool mapedit_handle_key(int eventCode)
         return true;
     }
 
-    if (eventCode >= MAPEDIT_HOVER_EVENT && eventCode <= MAPEDIT_HOVER_EVENT + BUTTON_COUNT) {
-        int button = eventCode - MAPEDIT_HOVER_EVENT;
-        mapedit_help = button < BUTTON_COUNT ? mapedit_button_help[button] : "";
+    if (eventCode >= MAPEDIT_CELL_HOVER_EVENT && eventCode <= MAPEDIT_CELL_HOVER_EVENT + 0x80) {
+        size_t index = mapedit_first + eventCode - MAPEDIT_CELL_HOVER_EVENT;
+        mapedit_help.clear();
+        if (eventCode != MAPEDIT_CELL_HOVER_EVENT + 0x80 && index < mapedit_entries.size()) {
+            const MapeditEntry& entry = mapedit_entries[index];
+            static const char* const kinds[] = { "item", "critter", "scenery", "wall", "floor", "misc" };
+            if (entry.type == -1) {
+                mapedit_help = "set " + entry.set;
+            } else {
+                char number[48];
+                snprintf(number, sizeof(number), "%s %d: ", entry.type >= 0 && entry.type < 6 ? kinds[entry.type] : "", entry.index);
+                mapedit_help = number + mapedit_name_of(entry.type, entry.index);
+            }
+        }
         mapedit_panel_draw();
+        return true;
+    }
+
+    if (eventCode >= MAPEDIT_HOVER_EVENT && eventCode <= MAPEDIT_HOVER_EVENT + BUTTON_COUNT + 1) {
+        int button = eventCode - MAPEDIT_HOVER_EVENT;
+        if (button < BUTTON_COUNT) {
+            mapedit_help = mapedit_button_help[button];
+        } else if (button == BUTTON_PAGE) {
+            mapedit_help = mapedit_button_page == 0
+                ? "MORE: the other tools - start point, exits, ropes, finds, favourites, sets, delete, light, music, roofs."
+                : "BACK: the everyday tools.";
+        } else {
+            mapedit_help = "";
+        }
+        mapedit_panel_draw();
+        return true;
+    }
+
+    if (eventCode == MAPEDIT_BUTTON_EVENT + BUTTON_PAGE) {
+        // The other page of buttons: registered anew.
+        mapedit_button_page = 1 - mapedit_button_page;
+        mapedit_help.clear();
+        mapedit_panel_close();
+        mapedit_panel_open();
         return true;
     }
 
@@ -1954,6 +2554,24 @@ bool mapedit_handle_key(int eventCode)
         return false;
     case KEY_CTRL_Z:
         mapedit_undo_last();
+        return true;
+    case KEY_CTRL_Y:
+        mapedit_undo_last(true);
+        return true;
+    case KEY_TAB:
+        mapedit_overview();
+        return true;
+    case KEY_CTRL_C:
+        mapedit_copy_selection(false);
+        return true;
+    case KEY_CTRL_X:
+        mapedit_copy_selection(true);
+        return true;
+    case KEY_CTRL_V:
+        mapedit_paste();
+        return true;
+    case KEY_CTRL_R:
+        mapedit_turn_selection();
         return true;
     case KEY_DELETE:
         if (!mapedit_selection.empty()) {

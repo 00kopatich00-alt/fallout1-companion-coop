@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <SDL.h>
+
 #include "game/coopnet.h"
 #include "game/cycle.h"
 #include "game/game.h"
@@ -105,7 +107,19 @@ int gmovie_play(int game_movie, int game_movie_flags)
 {
     // Coop: a scripted self-test plays no movies -- the movie reads the keyboard itself, so a test could
     // never skip one, and its timing made the tests unreliable.
+    // The co-op messages still go out (a friend is told to play the same cutscene), only the picture is skipped.
     if (autotest_active()) {
+        debug_printf("\nPlaying movie: %s (skipped in a test)\n", movie_list[game_movie]);
+        coopnet_movie_begin(game_movie, game_movie_flags);
+        // A real movie lasts a while: a friend gets the start and the stop apart, as in play.
+        if (coopnet_get_role() != CoopRole::None) {
+            unsigned int start = get_time();
+            while (elapsed_time(start) < 2000) {
+                coopnet_poll();
+                SDL_Delay(10);
+            }
+        }
+        coopnet_movie_end();
         return 0;
     }
 

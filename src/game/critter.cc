@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <intrin.h>
 
 #include "game/anim.h"
 #include "game/combat.h"
@@ -184,7 +185,9 @@ char* critter_name(Object* critter)
     // 0x504D40
     static char* _name_critter = _aCorpse;
 
-    if (critter == obj_dude) {
+    // Coop: while the player plays a companion's combat turn (Improvements: party control) the companion stands
+    // in as obj_dude -- it keeps its own name ("Ian attacks", not the player's).
+    if (critter == obj_dude && !combat_party_controlling()) {
         return pc_name;
     }
 
@@ -266,6 +269,11 @@ int critter_adjust_hits(Object* critter, int hp)
     critter->data.critter.hp = newHp;
     if (maximumHp >= newHp) {
         if (newHp <= 0 && (critter->data.critter.combat.results & DAM_DEAD) == 0) {
+            // Coop: a downed player (see coopnet_downed_hold) keeps 1 hit point.
+            if (coopnet_downed_hold(critter)) {
+                critter->data.critter.hp = 1;
+                return 0;
+            }
             critter_kill(critter, -1, true);
         }
     } else {
@@ -865,6 +873,9 @@ int critter_heal_hours(Object* critter, int hours)
 // 0x428220
 void critter_kill(Object* critter, int anim, bool refresh_window)
 {
+    // Coop: who dies, and from where (the caller's address, for tracking down unexpected deaths).
+    debug_printf("\nCoop-kill: pid %d id %d tile %d, called from %p\n", critter != NULL ? critter->pid : -1,
+        critter != NULL ? critter->id : -1, critter != NULL ? critter->tile : -1, _ReturnAddress());
     // Coop: on the client both player characters are copies of the host's world; their
     // real death (radiation in the Glow, a script) is decided on the host, which then
     // sends GAME_OVER. Killing the copy here quit the client to the menu by itself while

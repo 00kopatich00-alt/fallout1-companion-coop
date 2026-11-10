@@ -2292,6 +2292,29 @@ static Object* coopnet_find_or_spawn_companion(int pid, int tile, int elevation)
         }
     }
 
+    // A friend joining appears next to the host, never on someone: every friend's character was
+    // created on the host's own tile, all of them stacked in one hex (confirmed in a 3-friend test,
+    // where the stacked character then could not walk into a lift).
+    obj_move_to_tile(companion, tile, elevation, NULL); // on the map first: the path check reads its floor
+    if (obj_blocking_at(companion, tile, elevation) != NULL) {
+        int freeTile = -1;
+        for (int distance = 1; distance <= 3 && freeTile == -1; distance++) {
+            for (int rotation = 0; rotation < 6; rotation++) {
+                int candidate = tile_num_in_direction(tile, rotation, distance);
+                // Free, and on the host's side of any wall (a short walk from the host's tile).
+                if (candidate != -1 && obj_blocking_at(companion, candidate, elevation) == NULL
+                    && make_path(companion, tile, candidate, NULL, 0) <= distance + 2
+                    && make_path(companion, tile, candidate, NULL, 0) > 0) {
+                    freeTile = candidate;
+                    break;
+                }
+            }
+        }
+        if (freeTile != -1) {
+            tile = freeTile;
+        }
+    }
+
     Rect rect;
     obj_move_to_tile(companion, tile, elevation, &rect);
     tile_refresh_rect(&rect, elevation);
@@ -2898,8 +2921,27 @@ static void coopnet_remote_client_abort();
 
 static void coopnet_client_combat_turn_ui_end();
 
+// Client: its own difficulty / speed settings while the host's are used (see COOP_MSG_SETTINGS).
+static bool g_coopOwnSettingsSaved = false;
+static int g_coopOwnSettings[4];
+
+void coopnet_restore_own_settings()
+{
+    if (!g_coopOwnSettingsSaved) {
+        return;
+    }
+    g_coopOwnSettingsSaved = false;
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_PLAYER_SPEEDUP_KEY, g_coopOwnSettings[0]);
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, g_coopOwnSettings[1]);
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, g_coopOwnSettings[2]);
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_SPEED_KEY, g_coopOwnSettings[3]);
+    debug_printf("\nCoop: own settings back (speedup %d, difficulty %d/%d, combat speed %d)\n",
+        g_coopOwnSettings[0], g_coopOwnSettings[1], g_coopOwnSettings[2], g_coopOwnSettings[3]);
+}
+
 void coopnet_shutdown()
 {
+    coopnet_restore_own_settings();
     if (g_coopRole != CoopRole::None || g_coopConnState != CoopConnState::Idle) {
         coopnet_stage("co-op session ended (role %d, state %d)", static_cast<int>(g_coopRole), static_cast<int>(g_coopConnState));
     }
@@ -2986,6 +3028,10 @@ static void coopnet_host_apply_move_intent(const CoopMoveIntent& intent)
     // does the same rather than waiting — throttling it by time made the
     // companion feel less responsive to clicks than the vanilla player.
     register_clear(g_coopCompanion);
+    if (make_path(g_coopCompanion, g_coopCompanion->tile, intent.targetTile, NULL, 0) == 0) {
+        debug_printf("\nCoop-move: no path for the friend's character from %d to %d (the host's character from %d: %d steps)\n",
+            g_coopCompanion->tile, intent.targetTile, obj_dude->tile, make_path(obj_dude, obj_dude->tile, intent.targetTile, NULL, 0));
+    }
     register_begin(ANIMATION_REQUEST_UNRESERVED);
     if (intent.run) {
         register_object_run_to_tile(g_coopCompanion, intent.targetTile, g_coopCompanion->elevation, -1, 0);
@@ -5240,6 +5286,153 @@ static void coopnet_host_check_map_transition()
     }
 }
 
+// ---- Co-op "downed" rule (host) ----
+// The players: the host's own character and every connected friend's character.
+static Object* g_coopDowned[1 + kCoopMaxPeers] = {};
+
+static int coopnet_players(Object** out)
+{
+    int count = 0;
+    if (obj_dude != NULL) {
+        out[count++] = obj_dude;
+    }
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        Object* companion = g_coopCompanion_[slot];
+        if (companion != NULL && g_coopConnState_[slot] == CoopConnState::Connected) {
+            out[count++] = companion;
+        }
+    }
+    return count;
+}
+
+bool coopnet_is_downed(Object* critter)
+{
+    if (critter == NULL) {
+        return false;
+    }
+    for (Object* downed : g_coopDowned) {
+        if (downed == critter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Tells every playing friend (and the host's own message box) the same line.
+static void coopnet_downed_say(const char* text)
+{
+    display_print(const_cast<char*>(text));
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        Object* companion = g_coopCompanion_[slot];
+        if (companion != NULL && g_coopConnState_[slot] == CoopConnState::Connected) {
+            coopnet_host_tell_client(companion, text);
+        }
+    }
+}
+
+bool coopnet_downed_hold(Object* critter)
+{
+    if (critter == NULL || g_coopRole != CoopRole::Host || !isInCombat()) {
+        return false;
+    }
+    if (coopnet_is_downed(critter)) {
+        return true;
+    }
+    // An option (Improvements: CO-OP REVIVE, off unless switched on): otherwise the shared game over as always.
+    if (!game_improvement("coop_revive", false)) {
+        return false;
+    }
+    Object* players[1 + kCoopMaxPeers];
+    int count = coopnet_players(players);
+    bool isPlayer = false;
+    bool otherStands = false;
+    for (int index = 0; index < count; index++) {
+        if (players[index] == critter) {
+            isPlayer = true;
+        } else if (!critter_is_dead(players[index]) && !coopnet_is_downed(players[index])) {
+            otherStands = true;
+        }
+    }
+    // Not a player, or the last one standing: a real death (the shared game over).
+    if (!isPlayer || !otherStands) {
+        return false;
+    }
+
+    for (Object*& downed : g_coopDowned) {
+        if (downed == NULL) {
+            downed = critter;
+            break;
+        }
+    }
+    queue_remove_this(critter, EVENT_TYPE_KNOCKOUT);
+    critter->data.critter.combat.results |= DAM_KNOCKED_OUT;
+
+    char text[160];
+    snprintf(text, sizeof(text), "%s is down! First Aid, Doctor or a stimpak gets them up again.", critter_name(critter));
+    debug_printf("\nCoop-downed: %s is down (hp %d)\n", critter_name(critter), critter->data.critter.hp);
+    coopnet_downed_say(text);
+    return true;
+}
+
+// Host tick: a downed player whose hit points rose (healed) or whose fight is over gets up; with
+// nobody left standing (a friend left, say) the downed die for real.
+static void coopnet_host_check_downed()
+{
+    bool any = false;
+    for (Object* downed : g_coopDowned) {
+        any = any || downed != NULL;
+    }
+    if (!any) {
+        return;
+    }
+
+    Object* players[1 + kCoopMaxPeers];
+    int count = coopnet_players(players);
+    bool someoneStands = false;
+    for (int index = 0; index < count; index++) {
+        if (!critter_is_dead(players[index]) && !coopnet_is_downed(players[index])) {
+            someoneStands = true;
+        }
+    }
+
+    for (Object*& downed : g_coopDowned) {
+        if (downed == NULL) {
+            continue;
+        }
+        Object* critter = downed;
+        bool stillPlayer = false;
+        for (int index = 0; index < count; index++) {
+            stillPlayer = stillPlayer || players[index] == critter;
+        }
+        if (!stillPlayer || critter_is_dead(critter)) {
+            // A friend who left: the character stays as it is (the AI takes it over).
+            downed = NULL;
+            continue;
+        }
+        if (!someoneStands) {
+            downed = NULL;
+            debug_printf("\nCoop-downed: nobody stands, %s dies\n", critter_name(critter));
+            critter_kill(critter, -1, true);
+            continue;
+        }
+        if (critter->data.critter.hp > 1 || !isInCombat()) {
+            downed = NULL;
+            if (critter->data.critter.hp < 1) {
+                critter->data.critter.hp = 1;
+            }
+            queue_remove_this(critter, EVENT_TYPE_KNOCKOUT);
+            critter_wake_up(critter, NULL);
+            char text[160];
+            snprintf(text, sizeof(text), "%s is back on their feet.", critter_name(critter));
+            debug_printf("\nCoop-downed: %s revived (hp %d)\n", critter_name(critter), critter->data.critter.hp);
+            coopnet_downed_say(text);
+            if (critter == obj_dude) {
+                intface_update_hit_points(false);
+            }
+        }
+    }
+}
+
 // Host-side only, called every tick from coopnet_poll_host(): the companion
 // dying is a shared game over by design (a deliberate project decision, not
 // default engine behavior -- vanilla has no concept of "the companion" at
@@ -6538,6 +6731,7 @@ static void coopnet_poll_host_slot()
         coopnet_host_autosave_profile();
         coopnet_protect_companion_item_scripts();
         coopnet_host_check_map_transition();
+        coopnet_host_check_downed();
         coopnet_host_check_companion_death();
         coopnet_host_inventory_watch();
         coopnet_keep_companion_character();
@@ -9052,6 +9246,7 @@ static void coopnet_poll_client()
                 char buffer[kCoopCombatTextLen];
                 strncpy(buffer, combatText.text, sizeof(buffer) - 1);
                 buffer[sizeof(buffer) - 1] = '\0';
+                debug_printf("\nCoop-text: %s\n", buffer);
                 display_print(buffer);
             } else if (type == COOP_MSG_COMBAT_ATTACK_ANIM && payloadLen == sizeof(CoopCombatAttackAnim)) {
                 CoopCombatAttackAnim attackAnim;
@@ -9246,6 +9441,15 @@ static void coopnet_poll_client()
                 config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, &localCombat);
                 config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_SPEED_KEY, &localSpeed);
                 if (localGame != settings.gameDifficulty || localCombat != settings.combatDifficulty || localSpeed != settings.combatSpeed || localPlayerSpeedup != settings.playerSpeedup) {
+                    // The friend's own settings come back when the session ends (coopnet_restore_own_settings):
+                    // before, they stayed the host's for good (saved into the friend's fallout.cfg).
+                    if (!g_coopOwnSettingsSaved) {
+                        g_coopOwnSettingsSaved = true;
+                        g_coopOwnSettings[0] = localPlayerSpeedup;
+                        g_coopOwnSettings[1] = localGame;
+                        g_coopOwnSettings[2] = localCombat;
+                        g_coopOwnSettings[3] = localSpeed;
+                    }
                     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_PLAYER_SPEEDUP_KEY, settings.playerSpeedup);
                     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, settings.gameDifficulty);
                     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, settings.combatDifficulty);

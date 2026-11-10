@@ -5,9 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
+
+#include <SDL.h>
 
 #include "game/anim.h"
 #include "game/art.h"
@@ -33,8 +36,15 @@
 #include "game/tile.h"
 #include "platform_compat.h"
 #include "plib/db/db.h"
+#include "plib/color/color.h"
 #include "plib/gnw/debug.h"
+#include "plib/gnw/gnw.h"
+#include "plib/gnw/grbuf.h"
 #include "plib/gnw/input.h"
+#include "plib/gnw/kb.h"
+#include "plib/gnw/mouse.h"
+#include "plib/gnw/svga.h"
+#include "plib/gnw/text.h"
 
 namespace fallout {
 
@@ -1136,6 +1146,8 @@ static std::map<std::string, NpcDef> npcs_behaviour;
 static void npcs_apply_pose(Object* critter, const std::string& pose)
 {
     if (pose == "dead") {
+        debug_printf("\nCoop-npc: pose dead for id %d (file %s, ties of map \"%s\")\n", critter->id,
+            npcs_file_of(critter) != NULL ? npcs_file_of(critter) : "-", npcs_ties_map.c_str());
         if (!critter_is_dead(critter)) {
             critter_kill(critter, ANIM_FALL_BACK_BLOOD_SF, false);
         }
@@ -1360,6 +1372,1304 @@ void npcs_tick()
         scripts_request_combat(&attack);
         return;
     }
+}
+
+// =====================================================================================================
+// The map editor's CHARACTER and DIALOGUE windows: an NPC file made and changed with the mouse (or the
+// keys in brackets) instead of in Notepad. They read and write the same TXT files (npcs_read above).
+// =====================================================================================================
+
+namespace {
+struct NpcHot {
+    int x;
+    int y;
+    int w;
+    int h;
+    int id;
+};
+} // namespace
+
+#define NPCS_UI_HOT 0x40000 // + a hot spot's id: a left click on it (npcs_ui_input)
+
+static std::vector<NpcHot> npcs_hots;
+static int npcs_win_x = 0;
+static int npcs_win_y = 0;
+
+static int npcs_green() { return colorTable[992]; }
+static int npcs_yellow() { return colorTable[32747]; }
+static int npcs_grey() { return colorTable[10570]; }
+static int npcs_white() { return colorTable[32767]; }
+
+static void npcs_hot(int x, int y, int w, int h, int id)
+{
+    npcs_hots.push_back({ x, y, w, h, id });
+}
+
+// The next thing that happened: NPCS_UI_HOT + id for a left click on a hot spot, a key code, or -1.
+static int npcs_ui_input()
+{
+    int key = get_input();
+    if (key == -2) {
+        if ((mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) == 0) {
+            return -1;
+        }
+        int mx;
+        int my;
+        mouse_get_position(&mx, &my);
+        mx -= npcs_win_x;
+        my -= npcs_win_y;
+        for (auto it = npcs_hots.rbegin(); it != npcs_hots.rend(); ++it) {
+            if (mx >= it->x && mx < it->x + it->w && my >= it->y && my < it->y + it->h) {
+                return NPCS_UI_HOT + it->id;
+            }
+        }
+        return -1;
+    }
+    return key;
+}
+
+// A modal window in the middle of the screen; its origin is kept for the hot spots.
+static int npcs_ui_window(int width, int height)
+{
+    npcs_win_x = (screenGetWidth() - width) / 2;
+    npcs_win_y = std::max(10, (screenGetHeight() - height) / 2 - 20);
+    return win_add(npcs_win_x, npcs_win_y, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+}
+
+// Text cut into lines no wider than `width` pixels (at word ends where it can).
+static std::vector<std::string> npcs_wrap(const std::string& text, int width)
+{
+    std::vector<std::string> lines;
+    std::string line;
+    std::string word;
+    auto flushWord = [&]() {
+        std::string candidate = line.empty() ? word : line + " " + word;
+        if (!line.empty() && text_width(candidate.c_str()) > width) {
+            lines.push_back(line);
+            line = word;
+        } else {
+            line = candidate;
+        }
+        // A single word wider than the line: cut it.
+        while (text_width(line.c_str()) > width && line.size() > 1) {
+            size_t cut = line.size() - 1;
+            while (cut > 1 && text_width(line.substr(0, cut).c_str()) > width) {
+                cut--;
+            }
+            lines.push_back(line.substr(0, cut));
+            line = line.substr(cut);
+        }
+        word.clear();
+    };
+    for (char c : text) {
+        if (c == ' ') {
+            flushWord();
+        } else {
+            word += c;
+        }
+    }
+    flushWord();
+    if (!line.empty() || lines.empty()) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+static void npcs_text(unsigned char* buf, int pitch, int x, int y, const std::string& text, int width, int color)
+{
+    std::string shown = text;
+    while (!shown.empty() && text_width(shown.c_str()) > width) {
+        shown.pop_back();
+    }
+    text_to_buf(buf + pitch * y + x, shown.c_str(), width, pitch, color);
+}
+
+// A button: its label in a box, and a hot spot. Returns where the next button in the row can start.
+static int npcs_button(unsigned char* buf, int pitch, int x, int y, const char* label, int id)
+{
+    int w = text_width(label) + 12;
+    draw_box(buf, pitch, x, y, x + w - 1, y + 15, npcs_green());
+    text_to_buf(buf + pitch * (y + 4) + x + 6, label, w, pitch, npcs_green());
+    npcs_hot(x, y, w, 16, id);
+    return x + w + 6;
+}
+
+// Windows clipboard text (UTF-8) in the game's letters (Russian ones as in the game's Russian fonts).
+static std::string npcs_from_utf8(const char* text)
+{
+    std::string out;
+    const unsigned char* s = reinterpret_cast<const unsigned char*>(text);
+    while (*s != 0) {
+        unsigned int code = *s;
+        int extra = 0;
+        if (code >= 0xF0) {
+            code &= 0x07;
+            extra = 3;
+        } else if (code >= 0xE0) {
+            code &= 0x0F;
+            extra = 2;
+        } else if (code >= 0xC0) {
+            code &= 0x1F;
+            extra = 1;
+        }
+        s++;
+        for (int i = 0; i < extra && (*s & 0xC0) == 0x80; i++, s++) {
+            code = (code << 6) | (*s & 0x3F);
+        }
+        if (code == '\r') {
+            continue;
+        }
+        if (code == '\n' || code == '\t') {
+            code = ' ';
+        }
+        if (code >= 32 && code < 127) {
+            out += static_cast<char>(code);
+        } else if (code >= 0x410 && code <= 0x44F) {
+            out += static_cast<char>(0xC0 + (code - 0x410));
+        } else if (code == 0x401) {
+            out += static_cast<char>(0xA8);
+        } else if (code == 0x451) {
+            out += static_cast<char>(0xB8);
+        } else if (code == 0x2014 || code == 0x2013) {
+            out += '-';
+        } else if (code == 0x2018 || code == 0x2019) {
+            out += '\'';
+        } else if (code == 0x201C || code == 0x201D || code == 0xAB || code == 0xBB) {
+            out += '"';
+        } else if (code == 0x2026) {
+            out += "...";
+        }
+    }
+    return out;
+}
+
+// A box to type in: Enter keeps the text, Escape leaves it as it was; Ctrl+V pastes the Windows clipboard.
+static bool npcs_input(const char* prompt, std::string* text, bool tall = false)
+{
+    const int width = 560;
+    const int height = tall ? 230 : 120;
+    std::vector<NpcHot> savedHots = npcs_hots;
+    int savedX = npcs_win_x;
+    int savedY = npcs_win_y;
+    int win = npcs_ui_window(width, height);
+    if (win == -1) {
+        return false;
+    }
+    std::string value = *text;
+    // The Enter that closed the window before (still held, or repeated) must not close this one at once.
+    unsigned int openedAt = get_time();
+    bool done = false;
+    bool keep = false;
+    while (!done) {
+        npcs_hots.clear();
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, npcs_yellow());
+        npcs_text(buf, width, 10, 8, prompt, width - 20, npcs_yellow());
+        std::vector<std::string> lines = npcs_wrap(value + "_", width - 24);
+        int maxLines = (height - 70) / 12;
+        int first = std::max(0, (int)lines.size() - maxLines);
+        for (int i = first; i < (int)lines.size(); i++) {
+            npcs_text(buf, width, 12, 28 + (i - first) * 12, lines[i], width - 24, npcs_white());
+        }
+        npcs_text(buf, width, 10, height - 36, "Type.  Enter: OK.  Esc: cancel.  Ctrl+V: paste (write long lines in Notepad).  Ctrl+X: clear.",
+            width - 20, npcs_grey());
+        int bx = npcs_button(buf, width, 10, height - 22, "OK", 1);
+        npcs_button(buf, width, bx, height - 22, "CANCEL", 2);
+        win_draw(win);
+        for (;;) {
+            int key = npcs_ui_input();
+            if (key == -1) {
+                continue;
+            }
+            if (key == KEY_RETURN && elapsed_time(openedAt) < 250) {
+                continue;
+            }
+            if (key == KEY_RETURN || key == NPCS_UI_HOT + 1) {
+                keep = true;
+                done = true;
+            } else if (key == KEY_ESCAPE || key == NPCS_UI_HOT + 2) {
+                done = true;
+            } else if (key == KEY_BACKSPACE) {
+                if (!value.empty()) {
+                    value.pop_back();
+                }
+            } else if (key == KEY_CTRL_X) {
+                value.clear();
+            } else if (key == KEY_CTRL_V) {
+                char* clip = SDL_GetClipboardText();
+                if (clip != NULL) {
+                    value += npcs_from_utf8(clip);
+                    SDL_free(clip);
+                }
+            } else if ((key >= 32 && key < 127) || (key >= 0xA8 && key <= 0xFF)) {
+                if (value.size() < 1000) {
+                    value += static_cast<char>(key);
+                }
+            } else {
+                continue;
+            }
+            break;
+        }
+    }
+    win_delete(win);
+    npcs_hots = savedHots;
+    npcs_win_x = savedX;
+    npcs_win_y = savedY;
+    if (keep) {
+        *text = npcs_trim(value);
+    }
+    return keep;
+}
+
+static bool npcs_input_number(const char* prompt, int* number)
+{
+    std::string text = std::to_string(*number);
+    if (!npcs_input(prompt, &text)) {
+        return false;
+    }
+    *number = atoi(text.c_str());
+    return true;
+}
+
+// A list to pick from; typing narrows it. Returns an index into `names`, or -1 (cancelled).
+static int npcs_pick(const char* title, const std::vector<std::string>& names)
+{
+    const int width = 380;
+    const int rows = 22;
+    const int height = 50 + rows * 13 + 30;
+    std::vector<NpcHot> savedHots = npcs_hots;
+    int savedX = npcs_win_x;
+    int savedY = npcs_win_y;
+    int win = npcs_ui_window(width, height);
+    if (win == -1) {
+        return -1;
+    }
+    std::string search;
+    unsigned int openedAt = get_time(); // (see npcs_input)
+    int first = 0;
+    int result = -1;
+    bool done = false;
+    while (!done) {
+        std::vector<std::string> words;
+        {
+            std::string word;
+            for (char c : npcs_lower(search) + " ") {
+                if (c == ' ') {
+                    if (!word.empty()) {
+                        words.push_back(word);
+                    }
+                    word.clear();
+                } else {
+                    word += c;
+                }
+            }
+        }
+        std::vector<int> shown;
+        for (int i = 0; i < (int)names.size(); i++) {
+            std::string lower = npcs_lower(names[i]);
+            bool all = true;
+            for (const std::string& word : words) {
+                all = all && lower.find(word) != std::string::npos;
+            }
+            if (all) {
+                shown.push_back(i);
+            }
+        }
+        first = std::max(0, std::min(first, (int)shown.size() - 1));
+        npcs_hots.clear();
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, npcs_yellow());
+        npcs_text(buf, width, 10, 8, title, width - 20, npcs_yellow());
+        npcs_text(buf, width, 10, 24, search.empty() ? "Type to narrow the list.  Click one.  Esc: cancel." : ("FIND: " + search + "_"),
+            width - 20, search.empty() ? npcs_grey() : npcs_yellow());
+        for (int row = 0; row < rows && first + row < (int)shown.size(); row++) {
+            int y = 42 + row * 13;
+            npcs_text(buf, width, 14, y, names[shown[first + row]], width - 28, npcs_green());
+            npcs_hot(8, y - 1, width - 16, 13, 100 + row);
+        }
+        char counter[48];
+        snprintf(counter, sizeof(counter), "%d-%d of %d", shown.empty() ? 0 : first + 1,
+            std::min(first + rows, (int)shown.size()), (int)shown.size());
+        npcs_text(buf, width, (width - text_width(counter)) / 2, height - 18, counter, 120, npcs_grey());
+        npcs_button(buf, width, 10, height - 22, "PREV", 1);
+        npcs_button(buf, width, width - 60, height - 22, "NEXT", 2);
+        win_draw(win);
+        for (;;) {
+            int key = npcs_ui_input();
+            if (key == -1) {
+                continue;
+            }
+            if (key == KEY_ESCAPE) {
+                if (!search.empty()) {
+                    search.clear();
+                } else {
+                    done = true;
+                }
+            } else if (key == NPCS_UI_HOT + 1 || key == KEY_PAGE_UP) {
+                first = std::max(0, first - rows);
+            } else if (key == NPCS_UI_HOT + 2 || key == KEY_PAGE_DOWN) {
+                if (first + rows < (int)shown.size()) {
+                    first += rows;
+                }
+            } else if (key >= NPCS_UI_HOT + 100 && key < NPCS_UI_HOT + 100 + rows) {
+                int index = first + key - NPCS_UI_HOT - 100;
+                if (index < (int)shown.size()) {
+                    result = shown[index];
+                    done = true;
+                }
+            } else if (key == KEY_RETURN && elapsed_time(openedAt) < 250) {
+                continue;
+            } else if (key == KEY_RETURN && !shown.empty()) {
+                // The exact name typed, when there is one ("rock" -> Rock, not Explosive Rocket); else the first.
+                result = shown[first];
+                for (int index : shown) {
+                    if (npcs_lower(names[index]) == npcs_lower(npcs_trim(search))) {
+                        result = index;
+                    }
+                }
+                done = true;
+            } else if (key == KEY_BACKSPACE) {
+                if (!search.empty()) {
+                    search.pop_back();
+                }
+                first = 0;
+            } else if ((key >= 32 && key < 127) || (key >= 0xA8 && key <= 0xFF)) {
+                search += static_cast<char>(key);
+                first = 0;
+            } else {
+                continue;
+            }
+            break;
+        }
+    }
+    win_delete(win);
+    npcs_hots = savedHots;
+    npcs_win_x = savedX;
+    npcs_win_y = savedY;
+    return result;
+}
+
+// The names of one kind of object (items, critters), each once, A-Z.
+static std::vector<std::string> npcs_kind_names(int type)
+{
+    std::vector<std::string> names;
+    int count = proto_max_id(type);
+    for (int index = 1; index <= count; index++) {
+        char* name = proto_name((type << 24) | index);
+        if (name != NULL && name[0] != '\0' && strcmp(name, "Error") != 0) {
+            names.push_back(name);
+        }
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+// Picks one name of a kind; "" for "(none)". False when cancelled.
+static bool npcs_pick_name(const char* title, int type, std::string* value, bool allowNone = true)
+{
+    std::vector<std::string> names = npcs_kind_names(type);
+    if (allowNone) {
+        names.insert(names.begin(), "(none)");
+    }
+    int picked = npcs_pick(title, names);
+    if (picked < 0) {
+        return false;
+    }
+    *value = allowNone && picked == 0 ? "" : names[picked];
+    return true;
+}
+
+static std::vector<std::string> npcs_file_names()
+{
+    std::vector<std::string> names;
+    char** files;
+    int count = db_get_file_list("EDITOR\\NPC\\*.TXT", &files, NULL, 0);
+    for (int index = 0; index < count; index++) {
+        std::string name = files[index];
+        size_t dot = name.find('.');
+        names.push_back(dot == std::string::npos ? name : name.substr(0, dot));
+    }
+    if (count > 0) {
+        db_free_file_list(&files, NULL);
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// Writes an NPC file the way npcs_read reads it; the notes (# lines) at the top of the old file stay.
+static bool npcs_write(const std::string& file, const NpcDef& def)
+{
+    char path[COMPAT_MAX_PATH];
+    snprintf(path, sizeof(path), "EDITOR\\NPC\\%s.TXT", file.c_str());
+    std::vector<std::string> notes;
+    DB_FILE* old = db_fopen(path, "rt");
+    if (old != NULL) {
+        char line[512];
+        while (db_fgets(line, sizeof(line), old) != NULL) {
+            std::string text = npcs_trim(line);
+            if (text.empty() || text[0] != '#') {
+                break;
+            }
+            notes.push_back(text);
+        }
+        db_fclose(old);
+    }
+    if (notes.empty()) {
+        notes.push_back("# A character of your own, made in the map editor (NPC tool). Lines starting with # are notes.");
+    }
+    char* patches;
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches)) {
+        char dir[COMPAT_MAX_PATH];
+        snprintf(dir, sizeof(dir), "%s\\EDITOR", patches);
+        compat_mkdir(dir);
+        snprintf(dir, sizeof(dir), "%s\\EDITOR\\NPC", patches);
+        compat_mkdir(dir);
+    }
+    DB_FILE* stream = db_fopen(path, "wt");
+    if (stream == NULL) {
+        return false;
+    }
+    std::string out;
+    for (const std::string& note : notes) {
+        out += note + "\n";
+    }
+    auto setting = [&](const char* key, const std::string& value) {
+        if (!value.empty()) {
+            out += std::string(key) + " = " + value + "\n";
+        }
+    };
+    setting("name", def.name);
+    setting("look", def.look);
+    setting("hp", def.hp > 0 ? std::to_string(def.hp) : "");
+    setting("team", def.team);
+    setting("weapon", def.weapon);
+    setting("armor", def.armor);
+    setting("items", def.items);
+    setting("caps", def.caps > 0 ? std::to_string(def.caps) : "");
+    setting("pose", def.pose);
+    setting("notice", def.notice > 0 ? std::to_string(def.notice) : "");
+    setting("wander", def.wander > 0 ? std::to_string(def.wander) : "");
+    std::string patrol;
+    for (int tile : def.patrol) {
+        patrol += (patrol.empty() ? "" : " ") + std::to_string(tile);
+    }
+    setting("patrol", patrol);
+    for (const NpcSection& section : def.sections) {
+        out += "\n[" + section.name + "]\n";
+        for (const NpcJump& jump : section.jumps) {
+            out += "if " + jump.condition + " -> " + jump.target + "\n";
+        }
+        // Long lines in pieces (the reader joins them; it reads at most 511 characters a line).
+        std::string say = section.say;
+        while (say.size() > 300) {
+            size_t cut = say.rfind(' ', 300);
+            if (cut == std::string::npos || cut == 0) {
+                cut = 300;
+            }
+            out += say.substr(0, cut) + "\n";
+            say = npcs_trim(say.substr(cut));
+        }
+        if (!say.empty()) {
+            out += say + "\n";
+        }
+        for (size_t index = 0; index < section.answers.size(); index++) {
+            const NpcAnswer& answer = section.answers[index];
+            out += std::to_string(index + 1);
+            if (!answer.condition.empty()) {
+                out += " if " + answer.condition;
+            }
+            out += ": " + answer.text + " -> " + (answer.target.empty() ? std::string("end") : answer.target);
+            for (const std::string& action : answer.actions) {
+                out += " | " + action;
+            }
+            out += "\n";
+        }
+    }
+    db_fputs(out.c_str(), stream);
+    db_fclose(stream);
+    return true;
+}
+
+// A section name as files use it: small letters, digits and _ only.
+static std::string npcs_section_name(const std::string& text)
+{
+    std::string name;
+    for (char c : npcs_lower(text)) {
+        if (isalnum(static_cast<unsigned char>(c)) || c == '_') {
+            name += c;
+        } else if (c == ' ' && !name.empty() && name.back() != '_') {
+            name += '_';
+        }
+    }
+    return name.substr(0, 24);
+}
+
+// The sections an answer or jump can lead to: the file's sections, then "end".
+static std::string npcs_pick_target(NpcDef* def, const std::string& current)
+{
+    std::vector<std::string> names;
+    for (const NpcSection& section : def->sections) {
+        names.push_back(section.name);
+    }
+    names.push_back("end  (the talk is over)");
+    names.push_back("(a new section...)");
+    int picked = npcs_pick("WHERE DOES IT LEAD?", names);
+    if (picked < 0) {
+        return current;
+    }
+    if (picked == (int)def->sections.size()) {
+        return "end";
+    }
+    if (picked == (int)def->sections.size() + 1) {
+        std::string name;
+        if (!npcs_input("Name of the new section (a word, e.g. job, thanks, about_water):", &name)) {
+            return current;
+        }
+        name = npcs_section_name(name);
+        if (name.empty() || name == "end") {
+            return current;
+        }
+        bool exists = false;
+        for (const NpcSection& section : def->sections) {
+            exists = exists || section.name == name;
+        }
+        if (!exists) {
+            NpcSection fresh;
+            fresh.name = name;
+            fresh.say = "...";
+            NpcAnswer back;
+            back.text = "Goodbye.";
+            back.target = "end";
+            fresh.answers.push_back(back);
+            def->sections.push_back(fresh);
+        }
+        return name;
+    }
+    return names[picked];
+}
+
+// What an answer does, as a short line ("give Stimpak, xp 25").
+static std::string npcs_join(const std::vector<std::string>& parts, const char* separator)
+{
+    std::string text;
+    for (const std::string& part : parts) {
+        text += (text.empty() ? "" : separator) + part;
+    }
+    return text;
+}
+
+// One answer: its text, where it leads, when it shows, what it does.
+static bool npcs_answer_window(NpcDef* def, int sectionIndex, int answerIndex)
+{
+    const int width = 600;
+    const int height = 300;
+    int win = npcs_ui_window(width, height);
+    if (win == -1) {
+        return false;
+    }
+    bool changed = false;
+    bool done = false;
+    while (!done) {
+        // (by number: adding a section may move the sections in memory)
+        NpcSection* section = &(def->sections[sectionIndex]);
+        if (answerIndex >= (int)section->answers.size()) {
+            break;
+        }
+        NpcAnswer& answer = section->answers[answerIndex];
+        npcs_hots.clear();
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, npcs_green());
+        char title[96];
+        snprintf(title, sizeof(title), "ANSWER %d  in section [%s]", answerIndex + 1, section->name.c_str());
+        npcs_text(buf, width, 10, 8, title, width - 20, npcs_yellow());
+
+        int y = 30;
+        npcs_text(buf, width, 10, y, "[T] TEXT:", 90, npcs_yellow());
+        std::vector<std::string> lines = npcs_wrap(answer.text, width - 120);
+        for (size_t i = 0; i < lines.size() && i < 3; i++) {
+            npcs_text(buf, width, 104, y + (int)i * 12, lines[i], width - 120, npcs_white());
+        }
+        npcs_hot(6, y - 2, width - 12, 36, 10);
+        y += 42;
+        npcs_text(buf, width, 10, y, "[G] GOES TO:", 90, npcs_yellow());
+        npcs_text(buf, width, 104, y, answer.target.empty() ? "end" : answer.target, width - 120, npcs_white());
+        npcs_hot(6, y - 2, width - 12, 14, 11);
+        y += 22;
+        npcs_text(buf, width, 10, y, "[I] ONLY IF:", 90, npcs_yellow());
+        npcs_text(buf, width, 104, y, answer.condition.empty() ? "(always shown)" : answer.condition, width - 120,
+            answer.condition.empty() ? npcs_grey() : npcs_white());
+        npcs_hot(6, y - 2, width - 12, 14, 12);
+        y += 18;
+        int bx = npcs_button(buf, width, 104, y, "[C] +CONDITION...", 50);
+        npcs_button(buf, width, bx, y, "CLEAR", 24);
+        y += 28;
+        npcs_text(buf, width, 10, y, "[D] DOES:", 90, npcs_yellow());
+        std::string does = npcs_join(answer.actions, " | ");
+        npcs_text(buf, width, 104, y, does.empty() ? "(nothing)" : does, width - 120, does.empty() ? npcs_grey() : npcs_white());
+        npcs_hot(6, y - 2, width - 12, 14, 13);
+        y += 18;
+        bx = npcs_button(buf, width, 104, y, "[A] +ADD...", 51);
+        bx = npcs_button(buf, width, bx, y, "REMOVE LAST", 38);
+        npcs_button(buf, width, bx, y, "CLEAR", 39);
+
+        npcs_text(buf, width, 10, height - 58, "+CONDITION: when the answer shows (has an item, a quest's state).", width - 20, npcs_grey());
+        npcs_text(buf, width, 10, height - 46, "+ADD: what choosing it does (items, caps, XP, quests, a note, a fight).", width - 20, npcs_grey());
+        bx = npcs_button(buf, width, 10, height - 24, "BACK", 1);
+        bx = npcs_button(buf, width, bx, height - 24, "MOVE UP", 2);
+        npcs_button(buf, width, bx, height - 24, "DELETE ANSWER", 3);
+        win_draw(win);
+
+        int key;
+        do {
+            key = npcs_ui_input();
+        } while (key == -1);
+        // The two list buttons: the choice becomes what its own button used to be.
+        if (key == NPCS_UI_HOT + 50 || key == 'c' || key == 'C') {
+            std::vector<std::string> kinds = { "the player has an item", "a quest is running", "a quest is done",
+                "a quest has not started yet" };
+            int picked = npcs_pick("SHOW THIS ANSWER ONLY IF...", kinds);
+            key = picked >= 0 ? NPCS_UI_HOT + 20 + picked : -1;
+        } else if (key == NPCS_UI_HOT + 51 || key == '+' || key == 'a' || key == 'A') {
+            std::vector<std::string> kinds = { "give the player an item", "take an item from the player", "caps (give, or take with a minus)",
+                "experience points", "start a quest (in the Pip-Boy)", "finish a quest", "a note in the Pip-Boy",
+                "the character attacks (hostile)" };
+            int picked = npcs_pick("CHOOSING THIS ANSWER...", kinds);
+            key = picked >= 0 ? NPCS_UI_HOT + 30 + picked : -1;
+        }
+        auto addCondition = [&](const std::string& part) {
+            answer.condition = answer.condition.empty() ? part : answer.condition + " and " + part;
+            changed = true;
+        };
+        std::string text;
+        int number = 0;
+        if (key == KEY_ESCAPE || key == NPCS_UI_HOT + 1) {
+            done = true;
+        } else if (key == NPCS_UI_HOT + 10 || key == 't' || key == 'T') {
+            text = answer.text;
+            if (npcs_input("What the player says:", &text, true)) {
+                answer.text = text;
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 11 || key == 'g' || key == 'G') {
+            std::string target = npcs_pick_target(def, answer.target);
+            def->sections[sectionIndex].answers[answerIndex].target = target;
+            changed = true;
+        } else if (key == NPCS_UI_HOT + 12 || key == 'i' || key == 'I') {
+            text = answer.condition;
+            if (npcs_input("Shown only if (e.g. has Rock, caps>=100, rock=1, not rock; join with 'and'; empty = always):", &text)) {
+                answer.condition = text;
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 20) {
+            if (npcs_pick_name("SHOWN ONLY IF THE PLAYER HAS...", OBJ_TYPE_ITEM, &text, false)) {
+                addCondition("has " + text);
+            }
+        } else if (key == NPCS_UI_HOT + 21 || key == NPCS_UI_HOT + 22 || key == NPCS_UI_HOT + 23) {
+            if (npcs_input("The quest's short name (one word, as in +QUEST, e.g. rock):", &text) && !text.empty()) {
+                text = npcs_section_name(text);
+                addCondition(key == NPCS_UI_HOT + 21 ? text + "=1" : (key == NPCS_UI_HOT + 22 ? text + "=2" : "not " + text));
+            }
+        } else if (key == NPCS_UI_HOT + 24) {
+            answer.condition.clear();
+            changed = true;
+        } else if (key == NPCS_UI_HOT + 13 || key == 'd' || key == 'D') {
+            text = npcs_join(answer.actions, " | ");
+            if (npcs_input("What happens (separate with |): give X, take X, caps N, xp N, quest id text, done id, clue text, hostile", &text)) {
+                answer.actions.clear();
+                for (const std::string& part : npcs_split(text, '|')) {
+                    if (!part.empty()) {
+                        answer.actions.push_back(part);
+                    }
+                }
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 30 || key == NPCS_UI_HOT + 31) {
+            if (npcs_pick_name(key == NPCS_UI_HOT + 30 ? "GIVE THE PLAYER..." : "TAKE FROM THE PLAYER...", OBJ_TYPE_ITEM, &text, false)) {
+                std::string count = "1";
+                npcs_input("How many?", &count);
+                int n = std::max(1, atoi(count.c_str()));
+                answer.actions.push_back(std::string(key == NPCS_UI_HOT + 30 ? "give " : "take ") + text + (n > 1 ? " x" + std::to_string(n) : ""));
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 32) {
+            if (npcs_input_number("Caps for the player (a minus takes caps, e.g. -50):", &number) && number != 0) {
+                answer.actions.push_back("caps " + std::to_string(number));
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 33) {
+            number = 50;
+            if (npcs_input_number("Experience points for the player:", &number) && number > 0) {
+                answer.actions.push_back("xp " + std::to_string(number));
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 34) {
+            std::string id;
+            if (npcs_input("The quest's short name (one word, e.g. rock):", &id) && !npcs_section_name(id).empty()) {
+                id = npcs_section_name(id);
+                if (npcs_input("What the Pip-Boy says about it (e.g. Bring the hermit a rock):", &text)) {
+                    answer.actions.push_back("quest " + id + " " + text);
+                    changed = true;
+                }
+            }
+        } else if (key == NPCS_UI_HOT + 35) {
+            if (npcs_input("Which quest is done now (its short name):", &text) && !npcs_section_name(text).empty()) {
+                answer.actions.push_back("done " + npcs_section_name(text));
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 36) {
+            if (npcs_input("The note for the Pip-Boy (e.g. Hermit: He lives alone out here.):", &text) && !text.empty()) {
+                answer.actions.push_back("clue " + text);
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 37) {
+            answer.actions.push_back("hostile");
+            changed = true;
+        } else if (key == NPCS_UI_HOT + 38) {
+            if (!answer.actions.empty()) {
+                answer.actions.pop_back();
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 39) {
+            answer.actions.clear();
+            changed = true;
+        } else if (key == NPCS_UI_HOT + 2) {
+            if (answerIndex > 0) {
+                std::swap(section->answers[answerIndex], section->answers[answerIndex - 1]);
+                answerIndex--;
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 3) {
+            section->answers.erase(section->answers.begin() + answerIndex);
+            changed = true;
+            done = true;
+        }
+    }
+    win_delete(win);
+    return changed;
+}
+
+// The conversation: its sections on the left, the chosen one's line, jumps and answers on the right.
+static bool npcs_dialogue_window(NpcDef* def)
+{
+    const int width = 640;
+    const int height = 440;
+    const int listWidth = 150;
+    if (def->sections.empty()) {
+        NpcSection start;
+        start.name = "start";
+        start.say = "Hello.";
+        NpcAnswer bye;
+        bye.text = "Goodbye.";
+        bye.target = "end";
+        start.answers.push_back(bye);
+        def->sections.push_back(start);
+    }
+    int win = npcs_ui_window(width, height);
+    if (win == -1) {
+        return false;
+    }
+    int selected = 0;
+    bool changed = false;
+    bool done = false;
+    while (!done) {
+        selected = std::max(0, std::min(selected, (int)def->sections.size() - 1));
+        NpcSection& section = def->sections[selected];
+        npcs_hots.clear();
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, npcs_green());
+        npcs_text(buf, width, 10, 8, "DIALOGUE  -  it starts at [start]; each answer leads to a section, or ends the talk.", width - 20,
+            npcs_yellow());
+
+        // Sections.
+        npcs_text(buf, width, 10, 28, "SECTIONS (Up/Down):", listWidth, npcs_yellow());
+        int rows = 22;
+        int first = std::max(0, selected - rows + 1);
+        for (int row = 0; row < rows && first + row < (int)def->sections.size(); row++) {
+            int index = first + row;
+            int y = 44 + row * 13;
+            npcs_text(buf, width, 14, y, (index == selected ? "> " : "  ") + def->sections[index].name, listWidth - 10,
+                index == selected ? npcs_white() : npcs_green());
+            npcs_hot(8, y - 1, listWidth - 6, 13, 200 + index);
+        }
+        int by = 44 + rows * 13 + 6;
+        int bx = npcs_button(buf, width, 10, by, "NEW", 2);
+        bx = npcs_button(buf, width, bx, by, "RENAME", 3);
+        npcs_button(buf, width, bx, by, "DELETE", 4);
+
+        // The chosen section.
+        int x = listWidth + 14;
+        int textWidth = width - x - 12;
+        int y = 28;
+        npcs_text(buf, width, x, y, "[" + section.name + "]", textWidth, npcs_white());
+        y += 18;
+        npcs_text(buf, width, x, y, "[S] THE CHARACTER SAYS:", textWidth, npcs_yellow());
+        y += 13;
+        std::vector<std::string> lines = npcs_wrap(section.say.empty() ? "(nothing: click to write it)" : section.say, textWidth - 8);
+        int sayTop = y;
+        for (size_t i = 0; i < lines.size() && i < 7; i++) {
+            npcs_text(buf, width, x + 6, y, lines[i], textWidth - 8, section.say.empty() ? npcs_grey() : npcs_white());
+            y += 12;
+        }
+        npcs_hot(x, sayTop - 14, textWidth, y - sayTop + 14, 10);
+        y += 8;
+        if (!section.jumps.empty()) {
+            npcs_text(buf, width, x, y, "FIRST (when it comes up):", textWidth, npcs_yellow());
+            y += 13;
+            for (size_t i = 0; i < section.jumps.size() && i < 4; i++) {
+                npcs_text(buf, width, x + 6, y, "if " + section.jumps[i].condition + "  ->  go to [" + section.jumps[i].target + "]",
+                    textWidth - 8, npcs_white());
+                npcs_hot(x, y - 1, textWidth, 13, 300 + (int)i);
+                y += 13;
+            }
+            y += 4;
+        }
+        npcs_text(buf, width, x, y, "ANSWERS (click one, or its number):", textWidth, npcs_yellow());
+        y += 14;
+        for (size_t i = 0; i < section.answers.size() && i < 9; i++) {
+            const NpcAnswer& answer = section.answers[i];
+            char head[16];
+            snprintf(head, sizeof(head), "%d. ", (int)i + 1);
+            npcs_text(buf, width, x + 6, y, head + answer.text, textWidth - 8, npcs_green());
+            std::string more = "-> " + (answer.target.empty() ? std::string("end") : answer.target);
+            if (!answer.condition.empty()) {
+                more += "    only if: " + answer.condition;
+            }
+            if (!answer.actions.empty()) {
+                more += "    does: " + npcs_join(answer.actions, ", ");
+            }
+            npcs_text(buf, width, x + 22, y + 12, more, textWidth - 24, npcs_grey());
+            npcs_hot(x, y - 1, textWidth, 26, 100 + (int)i);
+            y += 28;
+        }
+        bx = npcs_button(buf, width, x, std::min(y + 2, height - 64), "[A] +ANSWER", 5);
+        npcs_button(buf, width, bx, std::min(y + 2, height - 64), "+JUMP (go elsewhere if...)", 6);
+
+        npcs_text(buf, width, 10, height - 40, "A jump sends the talk elsewhere before the line (e.g. once a quest is done).", width - 20,
+            npcs_grey());
+        npcs_button(buf, width, 10, height - 22, "BACK", 1);
+        win_draw(win);
+
+        int key;
+        do {
+            key = npcs_ui_input();
+        } while (key == -1);
+        std::string text;
+        if (key == KEY_ESCAPE || key == NPCS_UI_HOT + 1) {
+            done = true;
+        } else if (key == KEY_ARROW_UP) {
+            selected--;
+        } else if (key == KEY_ARROW_DOWN) {
+            selected++;
+        } else if (key >= NPCS_UI_HOT + 200 && key < NPCS_UI_HOT + 200 + (int)def->sections.size()) {
+            selected = key - NPCS_UI_HOT - 200;
+        } else if (key == NPCS_UI_HOT + 10 || key == 's' || key == 'S') {
+            text = section.say;
+            if (npcs_input("What the character says here (Ctrl+V pastes from Notepad):", &text, true)) {
+                section.say = text;
+                changed = true;
+            }
+        } else if ((key >= NPCS_UI_HOT + 100 && key < NPCS_UI_HOT + 109) || (key >= '1' && key <= '9')) {
+            int index = key >= NPCS_UI_HOT ? key - NPCS_UI_HOT - 100 : key - '1';
+            if (index < (int)section.answers.size()) {
+                changed = npcs_answer_window(def, selected, index) || changed;
+            }
+        } else if (key == NPCS_UI_HOT + 5 || key == '+' || key == 'a' || key == 'A') {
+            NpcAnswer answer;
+            answer.target = "end";
+            if (npcs_input("What the player says (the new answer):", &answer.text, true) && !answer.text.empty()) {
+                section.answers.push_back(answer);
+                changed = true;
+                npcs_answer_window(def, selected, (int)def->sections[selected].answers.size() - 1);
+            }
+        } else if (key == NPCS_UI_HOT + 6) {
+            NpcJump jump;
+            if (npcs_input("Go elsewhere first if (e.g. rock=2 when that quest is done, has Rock, not met):", &jump.condition)
+                && !jump.condition.empty()) {
+                jump.target = npcs_pick_target(def, "end");
+                def->sections[selected].jumps.push_back(jump);
+                changed = true;
+            }
+        } else if (key >= NPCS_UI_HOT + 300 && key < NPCS_UI_HOT + 304) {
+            int index = key - NPCS_UI_HOT - 300;
+            text = section.jumps[index].condition;
+            if (npcs_input("Go elsewhere first if (empty: remove this jump):", &text)) {
+                if (text.empty()) {
+                    def->sections[selected].jumps.erase(def->sections[selected].jumps.begin() + index);
+                } else {
+                    def->sections[selected].jumps[index].condition = text;
+                    std::string target = npcs_pick_target(def, def->sections[selected].jumps[index].target);
+                    def->sections[selected].jumps[index].target = target;
+                }
+                changed = true;
+            }
+        } else if (key == NPCS_UI_HOT + 2 || key == 'n' || key == 'N') {
+            if (npcs_input("Name of the new section (a word, e.g. job, thanks, about_water):", &text)) {
+                std::string name = npcs_section_name(text);
+                bool exists = name.empty() || name == "end";
+                for (const NpcSection& other : def->sections) {
+                    exists = exists || other.name == name;
+                }
+                if (!exists) {
+                    NpcSection fresh;
+                    fresh.name = name;
+                    NpcAnswer back;
+                    back.text = "Back.";
+                    back.target = def->sections[selected].name;
+                    fresh.answers.push_back(back);
+                    def->sections.push_back(fresh);
+                    selected = (int)def->sections.size() - 1;
+                    changed = true;
+                }
+            }
+        } else if (key == NPCS_UI_HOT + 3 || key == 'r' || key == 'R') {
+            std::string old = section.name;
+            text = old;
+            if (old != "start" && npcs_input("New name of this section:", &text)) {
+                std::string name = npcs_section_name(text);
+                bool exists = name.empty() || name == "end";
+                for (const NpcSection& other : def->sections) {
+                    exists = exists || other.name == name;
+                }
+                if (!exists) {
+                    for (NpcSection& other : def->sections) {
+                        if (other.name == old) {
+                            other.name = name;
+                        }
+                        for (NpcAnswer& answer : other.answers) {
+                            if (answer.target == old) {
+                                answer.target = name;
+                            }
+                        }
+                        for (NpcJump& jump : other.jumps) {
+                            if (jump.target == old) {
+                                jump.target = name;
+                            }
+                        }
+                    }
+                    changed = true;
+                }
+            }
+        } else if (key == NPCS_UI_HOT + 4 || key == KEY_DELETE) {
+            if (section.name != "start") {
+                std::string old = section.name;
+                def->sections.erase(def->sections.begin() + selected);
+                // Whatever led there ends the talk now.
+                for (NpcSection& other : def->sections) {
+                    for (NpcAnswer& answer : other.answers) {
+                        if (answer.target == old) {
+                            answer.target = "end";
+                        }
+                    }
+                    for (NpcJump& jump : other.jumps) {
+                        if (jump.target == old) {
+                            jump.target = "end";
+                        }
+                    }
+                }
+                changed = true;
+            }
+        }
+    }
+    win_delete(win);
+    return changed;
+}
+
+// A new NPC file's name: what the player typed (letters and digits, 8 at most), or NPC01, NPC02...
+static std::string npcs_new_file_name(const std::string& typed)
+{
+    std::vector<std::string> existing = npcs_file_names();
+    auto taken = [&](const std::string& name) {
+        for (const std::string& other : existing) {
+            if (compat_stricmp(other.c_str(), name.c_str()) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::string name;
+    for (char c : typed) {
+        if (isalnum(static_cast<unsigned char>(c))) {
+            name += static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        }
+    }
+    name = name.substr(0, 8);
+    if (!name.empty() && !taken(name)) {
+        return name;
+    }
+    for (int number = 1; number < 100; number++) {
+        char candidate[16];
+        snprintf(candidate, sizeof(candidate), "NPC%02d", number);
+        if (!taken(candidate)) {
+            return candidate;
+        }
+    }
+    return "";
+}
+
+static NpcDef npcs_new_def()
+{
+    NpcDef def;
+    def.name = "Stranger";
+    NpcSection start;
+    start.name = "start";
+    start.say = "Hello there. I haven't seen you around.";
+    NpcAnswer bye;
+    bye.text = "Goodbye.";
+    bye.target = "end";
+    start.answers.push_back(bye);
+    def.sections.push_back(start);
+    return def;
+}
+
+void npcs_editor_form(Object* critter, bool fresh)
+{
+    if (critter == NULL) {
+        return;
+    }
+    std::string file;
+    NpcDef def;
+    const char* tied = npcs_file_of(critter);
+    if (tied != NULL && strcmp(tied, "-") != 0 && !fresh) {
+        file = tied;
+        npcs_read(file.c_str(), &def);
+    }
+    bool changed = false;
+    if (fresh || file.empty()) {
+        // No file yet: one of the files there are, or a new one.
+        std::vector<std::string> choices = npcs_file_names();
+        choices.insert(choices.begin(), "(a new character)");
+        int picked = fresh ? 0 : npcs_pick("THIS CHARACTER: A NEW ONE, OR ONE OF YOUR FILES?", choices);
+        if (picked < 0) {
+            return;
+        }
+        if (picked == 0) {
+            std::string typed;
+            npcs_input("A short file name for it (letters and digits, e.g. HERMIT; empty: NPC01, NPC02...):", &typed);
+            file = npcs_new_file_name(typed);
+            if (file.empty()) {
+                return;
+            }
+            def = npcs_new_def();
+            changed = true;
+        } else {
+            file = choices[picked];
+            npcs_read(file.c_str(), &def);
+            npcs_editor_set(critter, file.c_str());
+        }
+    }
+
+    const int width = 520;
+    const int height = 330;
+    int win = npcs_ui_window(width, height);
+    if (win == -1) {
+        return;
+    }
+    static const char* const labels[] = { "NAME", "LOOK", "HIT POINTS", "TEAM", "WEAPON", "ARMOR", "ITEMS", "CAPS", "POSE",
+        "NOTICES AT", "WANDERS", "PATROL" };
+    static const char keysOf[] = { 'N', 'L', 'H', 'T', 'W', 'A', 'I', 'C', 'P', 'O', 'R', 'U' };
+    const int rowCount = 12;
+    // The first 8 rows are the everyday ones; pose and behaviour (noticing, wandering, patrol) behind MORE...
+    const int basicRows = 8;
+    bool showMore = !def.pose.empty() || def.notice > 0 || def.wander > 0 || !def.patrol.empty();
+    bool done = false;
+    bool save = false;
+    while (!done) {
+        int shownRows = showMore ? rowCount : basicRows;
+        npcs_hots.clear();
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, npcs_green());
+        std::string title = "CHARACTER  " + def.name + "  (EDITOR\\NPC\\" + file + ".TXT)" + (changed ? "  - not saved" : "");
+        npcs_text(buf, width, 10, 8, title, width - 20, npcs_yellow());
+        std::string values[rowCount];
+        values[0] = def.name.empty() ? "(the game's name)" : def.name;
+        values[1] = def.look.empty() ? "(as placed)" : def.look;
+        values[2] = def.hp > 0 ? std::to_string(def.hp) : "(as the game says)";
+        values[3] = def.team.empty() ? "(as the game says)"
+                                     : (def.team == "friendly" ? "friendly - on your side"
+                                                               : (def.team == "hostile" ? "hostile - attacks on sight" : "camp " + def.team));
+        values[4] = def.weapon.empty() ? "(none)" : def.weapon;
+        values[5] = def.armor.empty() ? "(none)" : def.armor;
+        values[6] = def.items.empty() ? "(none)" : def.items;
+        values[7] = std::to_string(def.caps);
+        values[8] = def.pose.empty() ? "standing" : (def.pose == "lying" ? "lying - sick or wounded" : "dead - a body to loot");
+        values[9] = def.notice > 0 ? std::to_string(def.notice) + " hexes, even in the dark" : "(what it can see)";
+        values[10] = def.wander > 0 ? "around its place, " + std::to_string(def.wander) + " hexes at most" : "(stays)";
+        std::string patrol;
+        for (int tile : def.patrol) {
+            patrol += (patrol.empty() ? "" : " ") + std::to_string(tile);
+        }
+        values[11] = patrol.empty() ? "(none) - hex numbers: Alt+click in the editor" : patrol;
+        for (int row = 0; row < shownRows; row++) {
+            int y = 30 + row * 18;
+            char label[32];
+            snprintf(label, sizeof(label), "[%c] %s:", keysOf[row], labels[row]);
+            npcs_text(buf, width, 12, y, label, 120, npcs_yellow());
+            npcs_text(buf, width, 136, y, values[row], width - 150, npcs_white());
+            npcs_hot(6, y - 3, width - 12, 18, 10 + row);
+        }
+        int by = 30 + shownRows * 18 + 10;
+        int sectionCount = (int)def.sections.size();
+        char dialogueLabel[48];
+        snprintf(dialogueLabel, sizeof(dialogueLabel), "[D] DIALOGUE (%d section%s)", sectionCount, sectionCount == 1 ? "" : "s");
+        int bx = npcs_button(buf, width, 12, by, dialogueLabel, 2);
+        bx = npcs_button(buf, width, bx, by, showMore ? "[M] LESS" : "[M] MORE...", 5);
+        npcs_button(buf, width, bx, by, "ANOTHER FILE", 3);
+        npcs_text(buf, width, 12, height - 40, "Click a line (or press its key).  SAVE (Ctrl+S) writes the file, dresses it.", width - 24,
+            npcs_grey());
+        bx = npcs_button(buf, width, 12, height - 22, "SAVE", 1);
+        npcs_button(buf, width, bx, height - 22, "CANCEL", 4);
+        win_draw(win);
+
+        int key;
+        do {
+            key = npcs_ui_input();
+        } while (key == -1);
+        int row = -1;
+        if (key >= NPCS_UI_HOT + 10 && key < NPCS_UI_HOT + 10 + shownRows) {
+            row = key - NPCS_UI_HOT - 10;
+        } else if (key > 0 && key < 128) {
+            for (int i = 0; i < shownRows; i++) {
+                if (toupper(key) == keysOf[i]) {
+                    row = i;
+                }
+            }
+        }
+        if (key == NPCS_UI_HOT + 5 || key == 'm' || key == 'M') {
+            showMore = !showMore;
+            continue;
+        }
+        std::string text;
+        int number;
+        if (key == NPCS_UI_HOT + 1 || key == KEY_CTRL_S) {
+            save = true;
+            done = true;
+        } else if (key == KEY_ESCAPE || key == NPCS_UI_HOT + 4) {
+            done = true;
+        } else if (key == NPCS_UI_HOT + 2 || key == 'd' || key == 'D') {
+            changed = npcs_dialogue_window(&def) || changed;
+        } else if (key == NPCS_UI_HOT + 3) {
+            std::vector<std::string> choices = npcs_file_names();
+            choices.push_back("(no file: an ordinary character again)");
+            int picked = npcs_pick("ANOTHER FILE FOR THIS CHARACTER", choices);
+            if (picked == (int)choices.size() - 1) {
+                npcs_tie(critter, NULL);
+                done = true;
+            } else if (picked >= 0) {
+                file = choices[picked];
+                def = NpcDef();
+                npcs_read(file.c_str(), &def);
+                npcs_editor_set(critter, file.c_str());
+                changed = false;
+            }
+        } else if (row == 0) {
+            text = def.name;
+            if (npcs_input("The character's name (empty: the game's own name for it):", &text)) {
+                def.name = text;
+                changed = true;
+            }
+        } else if (row == 1) {
+            if (npcs_pick_name("LOOKS LIKE... (a kind of character)", OBJ_TYPE_CRITTER, &text)) {
+                def.look = text;
+                changed = true;
+            }
+        } else if (row == 2) {
+            number = def.hp;
+            if (npcs_input_number("Hit points (0: as the game says):", &number)) {
+                def.hp = std::max(0, number);
+                changed = true;
+            }
+        } else if (row == 3) {
+            std::vector<std::string> teams = { "(as the game says)", "friendly - on your side", "hostile - attacks on sight",
+                "a camp number - people of one camp fight together, e.g. 70" };
+            int picked = npcs_pick("TEAM", teams);
+            if (picked == 0) {
+                def.team.clear();
+            } else if (picked == 1) {
+                def.team = "friendly";
+            } else if (picked == 2) {
+                def.team = "hostile";
+            } else if (picked == 3) {
+                number = atoi(def.team.c_str());
+                if (npcs_input_number("Camp number (characters with the same number are one camp):", &number) && number > 0) {
+                    def.team = std::to_string(number);
+                }
+            }
+            changed = changed || picked >= 0;
+        } else if (row == 4 || row == 5) {
+            if (npcs_pick_name(row == 4 ? "WEAPON IN HAND" : "ARMOR WORN", OBJ_TYPE_ITEM, &text)) {
+                (row == 4 ? def.weapon : def.armor) = text;
+                changed = true;
+            }
+        } else if (row == 6) {
+            text = def.items;
+            std::string item;
+            if (npcs_pick_name("ADD AN ITEM TO WHAT IT CARRIES  (Esc: type the whole list instead)", OBJ_TYPE_ITEM, &item, false)) {
+                std::string count = "1";
+                npcs_input("How many?", &count);
+                int n = std::max(1, atoi(count.c_str()));
+                def.items = (def.items.empty() ? "" : def.items + ", ") + item + (n > 1 ? " x" + std::to_string(n) : "");
+                changed = true;
+            } else if (npcs_input("What it carries (e.g. Stimpak x2, Rock; empty: nothing):", &text)) {
+                def.items = text;
+                changed = true;
+            }
+        } else if (row == 7) {
+            number = def.caps;
+            if (npcs_input_number("Caps it carries:", &number)) {
+                def.caps = std::max(0, number);
+                changed = true;
+            }
+        } else if (row == 8) {
+            std::vector<std::string> poses = { "standing", "lying - sick or wounded, alive", "dead - a body to loot" };
+            int picked = npcs_pick("POSE", poses);
+            if (picked >= 0) {
+                def.pose = picked == 0 ? "" : (picked == 1 ? "lying" : "dead");
+                changed = true;
+            }
+        } else if (row == 9) {
+            number = def.notice;
+            if (npcs_input_number("A hostile one notices the player this many hexes away, even in the dark (0: what it sees):", &number)) {
+                def.notice = std::max(0, number);
+                changed = true;
+            }
+        } else if (row == 10) {
+            number = def.wander;
+            if (npcs_input_number("Scouts around where it was placed, this many hexes at most (0: stays):", &number)) {
+                def.wander = std::max(0, number);
+                changed = true;
+            }
+        } else if (row == 11) {
+            text = patrol;
+            if (npcs_input("Patrol: hex numbers walked in turn (Alt+click a hex in the editor shows its number):", &text)) {
+                def.patrol.clear();
+                for (const std::string& part : npcs_split(text, ' ')) {
+                    if (!part.empty() && isdigit(static_cast<unsigned char>(part[0]))) {
+                        def.patrol.push_back(atoi(part.c_str()));
+                    }
+                }
+                changed = true;
+            }
+        }
+    }
+    win_delete(win);
+    npcs_hots.clear();
+    if (save) {
+        char text[220];
+        if (npcs_write(file, def) && npcs_editor_set(critter, file.c_str())) {
+            snprintf(text, sizeof(text), "Editor: character %s saved (EDITOR\\NPC\\%s.TXT) and dressed. PLAY to talk to it.",
+                def.name.c_str(), file.c_str());
+        } else {
+            snprintf(text, sizeof(text), "Editor: could not save EDITOR\\NPC\\%s.TXT.", file.c_str());
+        }
+        npcs_say(text);
+    }
+    tile_refresh_display();
 }
 
 } // namespace fallout

@@ -965,6 +965,9 @@ static void op_set_map_var(Program* program)
     ProgramValue value = programStackPopValue(program);
     int variable = programStackPopInteger(program);
 
+    if (value.opcode == VALUE_TYPE_PTR) {
+        debug_printf("\nCoop-mapvar: %s sets map var %d to a pointer %p\n", program->name, variable, value.pointerValue);
+    }
     map_set_global_var(variable, value);
 }
 
@@ -1986,6 +1989,7 @@ static void op_kill_critter(Program* program)
 
     Object* self = scr_find_obj_from_program(program);
     bool isSelf = self == object;
+    debug_printf("\nCoop-script: %s kills pid %d id %d%s\n", program->name, object->pid, object->id, isSelf ? " (itself)" : "");
 
     register_clear(object);
     combat_delete_critter(object);
@@ -2061,6 +2065,7 @@ static void op_kill_critter_type(Program* program)
     }
 
     program->flags |= PROGRAM_FLAG_0x20;
+    debug_printf("\nCoop-script: %s kills every critter of pid %d (death frame %d)\n", program->name, pid, deathFrame);
 
     Object* previousObj = NULL;
     int count = 0;

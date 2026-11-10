@@ -1824,10 +1824,10 @@ static void combat_begin_extra(Object* a1)
 
     for (index = 0; index < list_total; index++) {
         outline_type = OUTLINE_TYPE_HOSTILE;
-        if (perk_level_any(PERK_FRIENDLY_FOE)) {
-            if (combat_list[index]->data.critter.combat.team == obj_dude->data.critter.combat.team) {
-                outline_type = OUTLINE_TYPE_FRIENDLY;
-            }
+        // Coop: companions (the player's team) are outlined green, enemies red -- as in Fallout 2. (Fallout 1 gave
+        // the green only with the Friendly Foe perk.)
+        if (combat_list[index]->data.critter.combat.team == obj_dude->data.critter.combat.team) {
+            outline_type = OUTLINE_TYPE_FRIENDLY;
         }
 
         obj_outline_object(combat_list[index], outline_type, NULL);
@@ -2275,6 +2275,7 @@ static int combat_turn(Object* a1, bool a2)
     bool script_override = false;
     Script* script;
 
+    debug_printf("\nCoop-turn: %s (pid %d id %d)%s\n", critter_name(a1), a1->pid, a1->id, a1 == obj_dude ? " = the player" : "");
     combat_turn_obj = a1;
 
     combat_ctd_init(&main_ctd, a1, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
@@ -2390,8 +2391,21 @@ static int combat_turn(Object* a1, bool a2)
                     intface_update_ac(false);
                     intface_update_move_points(a1->data.critter.combat.ap, 0);
                     intface_end_buttons_enable();
+                    if (combat_highlight != 0) {
+                        combat_outline_on();
+                    }
+                    {
+                        Object* weapon = inven_right_hand(a1);
+                        if (weapon == NULL) {
+                            weapon = inven_left_hand(a1);
+                        }
+                        debug_printf("\nCoop-party: %s: hp %d of %d, AP %d, weapon %s, %d item kinds carried\n", critter_name(a1),
+                            a1->data.critter.hp, stat_level(a1, STAT_MAXIMUM_HIT_POINTS), a1->data.critter.combat.ap,
+                            weapon != NULL ? item_name(weapon) : "none", a1->data.inventory.length);
+                    }
                     combat_input();
                     intface_end_buttons_disable();
+                    combat_outline_off();
                     obj_dude = combat_party_player;
                     combat_party_player = NULL;
                     inven_reset_dude();
@@ -3732,7 +3746,12 @@ static void check_for_death(Object* object, int damage, int* flags)
     if (object == NULL || object->pid != 16777224) {
         if (damage > 0) {
             if (critter_get_hits(object) - damage <= 0) {
-                *flags |= DAM_DEAD;
+                // Coop: a player with a teammate still standing goes down (knocked out) instead.
+                if (coopnet_downed_hold(object)) {
+                    *flags |= DAM_KNOCKED_OUT;
+                } else {
+                    *flags |= DAM_DEAD;
+                }
             }
         }
     }
@@ -3759,7 +3778,8 @@ static void set_new_results(Object* critter, int flags)
 
     if ((flags & DAM_DEAD) != 0) {
         queue_remove(critter);
-    } else if ((flags & DAM_KNOCKED_OUT) != 0) {
+    } else if ((flags & DAM_KNOCKED_OUT) != 0 && !coopnet_is_downed(critter)) {
+        // (Coop: a downed player wakes only when healed -- no timed wake-up.)
         // SFALL: Fix multiple knockout events.
         queue_remove_this(critter, EVENT_TYPE_KNOCKOUT);
 
@@ -4844,7 +4864,9 @@ void combat_outline_on()
         return;
     }
 
-    if (gmouse_3d_get_mode() != GAME_MOUSE_MODE_CROSSHAIR) {
+    // Coop: "On" shows the outlines all through combat (as in Fallout 2); only "Targeting only" waits for the
+    // attack cursor.
+    if (target_highlight == TARGET_HIGHLIGHT_TARGETING_ONLY && gmouse_3d_get_mode() != GAME_MOUSE_MODE_CROSSHAIR) {
         return;
     }
 
@@ -4891,10 +4913,8 @@ void combat_outline_on()
             if ((critters[index] != obj_dude || !excludeHostDude) && !coopnet_is_friend_character(critters[index]) && (critters[index]->data.critter.combat.results & DAM_DEAD) == 0) {
                 coopOutlined++;
                 outline_type = OUTLINE_TYPE_HOSTILE;
-                if (perk_level_any(PERK_FRIENDLY_FOE)) {
-                    if (critters[index]->data.critter.combat.team == obj_dude->data.critter.combat.team) {
-                        outline_type = OUTLINE_TYPE_FRIENDLY;
-                    }
+                if (critters[index]->data.critter.combat.team == obj_dude->data.critter.combat.team) {
+                    outline_type = OUTLINE_TYPE_FRIENDLY;
                 }
 
                 obj_outline_object(critters[index], outline_type, NULL);
@@ -4907,8 +4927,11 @@ void combat_outline_on()
         }
     }
 
-    if (coopnet_get_role() != CoopRole::None) {
-        debug_printf("\nCoop-outline: %d outlined as enemies, %d friends left without one\n", coopOutlined, coopFriends);
+    debug_printf("\nCoop-outline: %d outlined, %d friends left without one\n", coopOutlined, coopFriends);
+    if (isInCombat()) {
+        for (index = 0; index < list_total; index++) {
+            debug_printf("Coop-outline: %s outline 0x%x\n", critter_name(combat_list[index]), combat_list[index]->outline);
+        }
     }
 
     tile_refresh_display();

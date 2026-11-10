@@ -1,3 +1,4 @@
+#include "game/combat.h"
 #include "game/trait.h"
 
 #include <stdio.h>
@@ -357,7 +358,7 @@ int trait_level_of(Object* critter, int trait)
     if (trait < 0 || trait >= TRAIT_COUNT || critter == NULL) {
         return 0;
     }
-    if (critter == obj_dude) {
+    if (critter == obj_dude && !combat_party_controlling()) {
         return trait_level(trait);
     }
     if (coopnet_get_role() != CoopRole::None && coopnet_is_companion(critter)) {

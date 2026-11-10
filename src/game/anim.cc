@@ -1804,14 +1804,11 @@ static bool anim_can_use_door(Object* critter, Object* door)
     // scr_chk_spatials_in()) stays alongside this, unrelated -- that one
     // refuses the companion the door/trigger entirely, everywhere else this
     // just requires the same explicit click obj_dude itself needs.
-    if (coopnet_is_companion(critter)) {
-        return false;
-    }
-
     // Fallout Et Tu style (Improvements: auto doors): the player walks through unlocked doors too, opening
     // them on the way (and closing them behind, anim_auto_door_step). Locked doors still need a key or a
-    // lockpick.
-    if (critter == obj_dude && !game_improvement("auto_doors")) {
+    // lockpick. A friend's character follows the same setting (the host's): with it on, a friend could not
+    // path through any door at all (a lift behind its door was out of reach, found by the elevator test).
+    if ((critter == obj_dude || coopnet_is_companion(critter)) && !game_improvement("auto_doors")) {
         return false;
     }
 

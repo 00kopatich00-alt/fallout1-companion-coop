@@ -53,6 +53,9 @@ const char* npcs_editor_cycle(Object* critter);
 bool npcs_editor_set(Object* critter, const char* file);
 // The editor's Ctrl+T: a new NPC file from the template, tied to `critter`; returns its path.
 const char* npcs_editor_new(Object* critter);
+// The editor's NPC tool: the CHARACTER window for `critter` (its settings and, from there, the DIALOGUE
+// window), saved into its NPC file. `fresh`: a new character file straight away.
+void npcs_editor_form(Object* critter, bool fresh);
 // The editor's NPC tool with Shift: this critter's own pose, in turn: lying (alive, on the ground), dead (a body
 // to loot; no NPC file needed). Returns the new pose, or NULL when it is a body already.
 const char* npcs_editor_pose(Object* critter);

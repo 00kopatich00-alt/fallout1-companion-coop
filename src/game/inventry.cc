@@ -600,6 +600,34 @@ void handle_inventory()
 }
 
 // 0x462818
+// Coop: the first picture of an .FRM file that is not in the art lists (e.g. Fallout 2's TAKE ALL button),
+// read straight from the game's files. Kept for good (NULL when missing).
+static unsigned char* inven_load_frm_picture(const char* path, int* width, int* height)
+{
+    DB_FILE* stream = db_fopen(path, "rb");
+    if (stream == NULL) {
+        return NULL;
+    }
+    unsigned char header[0x3E + 12];
+    unsigned char* pixels = NULL;
+    if (db_fread(header, 1, sizeof(header), stream) == sizeof(header)) {
+        int w = (header[0x3E] << 8) | header[0x3F];
+        int h = (header[0x40] << 8) | header[0x41];
+        if (w > 0 && h > 0 && w <= 640 && h <= 480) {
+            pixels = (unsigned char*)malloc(w * h);
+            if (pixels != NULL && db_fread(pixels, 1, w * h, stream) == static_cast<size_t>(w * h)) {
+                *width = w;
+                *height = h;
+            } else {
+                free(pixels);
+                pixels = NULL;
+            }
+        }
+    }
+    db_fclose(stream);
+    return pixels;
+}
+
 bool setup_inventory(int inventoryWindowType)
 {
     dropped_explosive = 0;
@@ -930,31 +958,40 @@ bool setup_inventory(int inventoryWindowType)
                 buttonDownData,
                 NULL,
                 BUTTON_FLAG_TRANSPARENT);
-            // Coop: a Take All button, as in Fallout 2 (the same as the A key), above Done.
+            // Coop: Fallout 2's TAKE ALL button (its own pictures, art\intrface\INVMAUP/INVMADN.FRM), on the plate
+            // right of the vault emblem; the same as the A key.
             if (!gIsSteal) {
-                int takeAll = win_register_button(i_wid,
-                    288,
-                    306,
-                    15,
-                    16,
-                    -1,
-                    -1,
-                    -1,
-                    KEY_UPPERCASE_A,
-                    buttonUpData,
-                    buttonDownData,
-                    NULL,
-                    BUTTON_FLAG_TRANSPARENT);
-                if (takeAll != -1) {
-                    win_register_button_sound_func(takeAll, gsound_red_butt_press, gsound_red_butt_release);
+                static unsigned char* takeAllUp = NULL;
+                static unsigned char* takeAllDown = NULL;
+                static int takeAllWidth = 0;
+                static int takeAllHeight = 0;
+                if (takeAllUp == NULL) {
+                    takeAllUp = inven_load_frm_picture("art\\intrface\\INVMAUP.FRM", &takeAllWidth, &takeAllHeight);
+                    int width;
+                    int height;
+                    takeAllDown = inven_load_frm_picture("art\\intrface\\INVMADN.FRM", &width, &height);
+                    if (takeAllDown != NULL && (width != takeAllWidth || height != takeAllHeight)) {
+                        takeAllDown = NULL;
+                    }
                 }
-                unsigned char* windowBuffer = win_get_buf(i_wid);
-                int pitch = win_width(i_wid);
-                int oldFont = text_curr();
-                text_font(103);
-                const char* label = mod_text("TAKE ALL");
-                text_to_buf(windowBuffer + pitch * 309 + 307, label, 80, pitch, colorTable[21091]);
-                text_font(oldFont);
+                if (takeAllUp != NULL && takeAllDown != NULL) {
+                    int takeAll = win_register_button(i_wid,
+                        330,
+                        278,
+                        takeAllWidth,
+                        takeAllHeight,
+                        -1,
+                        -1,
+                        -1,
+                        KEY_UPPERCASE_A,
+                        takeAllUp,
+                        takeAllDown,
+                        NULL,
+                        BUTTON_FLAG_TRANSPARENT);
+                    if (takeAll != -1) {
+                        win_register_button_sound_func(takeAll, gsound_med_butt_press, gsound_med_butt_release);
+                    }
+                }
             }
             break;
         }
@@ -2339,7 +2376,14 @@ void adjust_fid()
             v0 = proto->fid & 0xFFF;
         }
 
-        if (i_worn != NULL) {
+        // Coop: a companion played in combat (Improvements: party control) keeps its own body (Ian stays Ian);
+        // only the player's body follows the vault suit / the armor worn. The weapon pose below applies to both.
+        bool companion = combat_party_controlling();
+        if (companion) {
+            v0 = inven_dude->fid & 0xFFF;
+        }
+
+        if (i_worn != NULL && !companion) {
             proto_ptr(i_worn->pid, &proto);
             if (stat_level(inven_dude, STAT_GENDER) == GENDER_FEMALE) {
                 v0 = proto->item.data.armor.femaleFid;
