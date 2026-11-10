@@ -1430,15 +1430,17 @@ static int game_init_databases()
         db_enable_hash_table();
     }
 
-    config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_DAT_KEY, &main_file_name);
-    if (*main_file_name == '\0') {
-        main_file_name = NULL;
-    }
-
+    // Coop: the other data set first (the demo swaps the master archive itself): reading the setting before
+    // left a pointer to the replaced text, and the demo's archive could not be opened.
     if (game_demo_version) {
         gconfig_use_demo();
     } else if (game_fixt_version) {
         gconfig_use_fixt();
+    }
+
+    config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_DAT_KEY, &main_file_name);
+    if (*main_file_name == '\0') {
+        main_file_name = NULL;
     }
 
     // Coop: Fallout Fixt's look and sound effects live in their own folders, read first when switched on

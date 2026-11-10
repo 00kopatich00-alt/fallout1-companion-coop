@@ -1894,6 +1894,35 @@ static int scr_read_ScriptSubNode(Script* scr, DB_FILE* stream)
     if (db_freadInt(stream, &(scr->scr_oid)) == -1) return -1;
     if (db_freadInt(stream, &(scr->scr_local_var_offset)) == -1) return -1;
     if (db_freadInt(stream, &(scr->scr_num_local_vars)) == -1) return -1;
+
+    // Coop: the 1997 demo's maps (version 16) keep 24 values after the script type's own ones, not 14:
+    // the same first six (flags, script, program, owner, local variables), then 18 the game sets up itself
+    // when the script runs (worked out from the demo's JUNKDEMO.MAP: 16-record blocks sized by script type).
+    if (map_data.version == 16) {
+        for (int index = 0; index < 18; index++) {
+            int unused;
+            if (db_freadInt(stream, &unused) == -1) return -1;
+        }
+        scr->field_28 = 0;
+        scr->action = 0;
+        scr->fixedParam = 0;
+        scr->actionBeingUsed = 0;
+        scr->scriptOverrides = 0;
+        scr->field_48 = 0;
+        scr->howMuch = 0;
+        scr->run_info_flags = 0;
+        scr->program = NULL;
+        scr->owner = NULL;
+        scr->source = NULL;
+        scr->target = NULL;
+        for (int index = 0; index < SCRIPT_PROC_COUNT; index++) {
+            scr->procs[index] = 0;
+        }
+        if (!(map_data.flags & 1)) {
+            scr->scr_num_local_vars = 0;
+        }
+        return 0;
+    }
     if (db_freadInt(stream, &(scr->field_28)) == -1) return -1;
     if (db_freadInt(stream, &(scr->action)) == -1) return -1;
     if (db_freadInt(stream, &(scr->fixedParam)) == -1) return -1;

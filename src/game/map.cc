@@ -942,9 +942,8 @@ int map_load_file(DB_FILE* stream)
         if (map_read_MapData(&map_data, stream) != 0) break;
 
         error = "Invalid map version";
-        // The 1997 demo's maps are version 16, laid out differently (reading one as 19 corrupts memory): not
-        // loaded until that format is understood.
-        if (map_data.version != 19) break;
+        // The 1997 demo's maps are version 16: only their script records differ (scr_read_ScriptSubNode).
+        if (map_data.version != 19 && map_data.version != 16) break;
 
         obj_remove_all();
 
