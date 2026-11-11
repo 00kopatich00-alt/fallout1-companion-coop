@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <SDL.h>
@@ -84,6 +85,7 @@ typedef int CoopSocket;
 #include "plib/gnw/button.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
+#include "plib/gnw/grbuf.h"
 #include "plib/gnw/input.h"
 #include "plib/gnw/kb.h"
 #include "plib/gnw/mouse.h"
@@ -183,6 +185,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_REMOTE_TILEZ = 69, // host -> client, a compressed 32x32 block
     COOP_MSG_REMOTE_PAUSE = 70, // host -> client, a cutscene is playing: stop showing the screen (1) / the screen is back (0)
     COOP_MSG_OBJ_ANIM = 66, // host -> client, a one-off animation of a mirrored character (ladder climb) -- see CoopObjAnim
+    COOP_MSG_CHAT = 80, // either way, a chat line (CoopChat): a friend's goes to the host, which shows it and passes it on to the others
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
 
@@ -3077,6 +3080,112 @@ static void coopnet_host_apply_combat_move(int targetTile)
 // Either way it also handles moving into range and weapon selection
 // automatically, so one press can consume the rest of the turn's AP on
 // whatever it decides, not a single precise attack.
+// ---- Text chat (T in co-op) ----
+typedef struct CoopChat {
+    char name[32];
+    char text[128];
+} CoopChat;
+
+static void coopnet_chat_show(const CoopChat& chat)
+{
+    char line[180];
+    snprintf(line, sizeof(line), "%s: %s", chat.name, chat.text);
+    debug_printf("\nCoop-chat: %s\n", line);
+    display_print(line);
+}
+
+// Host: a chat line to every friend but `exceptSlot` (-1: all of them).
+static void coopnet_chat_relay(const CoopChat& chat, int exceptSlot)
+{
+    CoopSlotScope scope;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (slot == exceptSlot || g_coopConnState_[slot] != CoopConnState::Connected) {
+            continue;
+        }
+        g_coopPeerIdx = slot;
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_CHAT, &chat, sizeof(chat));
+    }
+}
+
+void coopnet_chat_send(const char* text)
+{
+    if (text == NULL || text[0] == '\0' || g_coopRole == CoopRole::None) {
+        return;
+    }
+    CoopChat chat;
+    memset(&chat, 0, sizeof(chat));
+    snprintf(chat.name, sizeof(chat.name), "%s", obj_dude != NULL ? critter_name(obj_dude) : "Player");
+    snprintf(chat.text, sizeof(chat.text), "%s", text);
+    coopnet_chat_show(chat);
+    if (g_coopRole == CoopRole::Host) {
+        coopnet_chat_relay(chat, -1);
+    } else if (g_coopConnState == CoopConnState::Connected) {
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_CHAT, &chat, sizeof(chat));
+    }
+}
+
+// T: a line to type at the bottom of the screen; Enter sends it, Escape doesn't. The game (and the
+// connection) keeps running while typing.
+void coopnet_chat_open()
+{
+    if (g_coopRole == CoopRole::None) {
+        return;
+    }
+    const int width = std::min(screenGetWidth() - 20, 600);
+    const int height = 20;
+    int win = win_add((screenGetWidth() - width) / 2, screenGetHeight() - 140, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+    if (win == -1) {
+        return;
+    }
+    int oldFont = text_curr();
+    text_font(101);
+    std::string text;
+    unsigned int openedAt = get_time();
+    bool done = false;
+    bool send = false;
+    while (!done) {
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[992]);
+        std::string shown = "SAY: " + text + "_";
+        while (shown.size() > 6 && text_width(shown.c_str()) > width - 12) {
+            shown.erase(5, 1);
+        }
+        text_to_buf(buf + width * 6 + 6, shown.c_str(), width - 12, width, colorTable[992]);
+        win_draw(win);
+        for (;;) {
+            coopnet_poll();
+            int key = get_input();
+            if (key == -1 || key == -2) {
+                continue;
+            }
+            if (key == KEY_RETURN) {
+                if (elapsed_time(openedAt) < 250) {
+                    continue;
+                }
+                send = true;
+                done = true;
+            } else if (key == KEY_ESCAPE) {
+                done = true;
+            } else if (key == KEY_BACKSPACE) {
+                if (!text.empty()) {
+                    text.pop_back();
+                }
+            } else if (((key >= 32 && key < 127) || (key >= 0xA8 && key <= 0xFF)) && text.size() < 120) {
+                text += static_cast<char>(key);
+            } else {
+                continue;
+            }
+            break;
+        }
+    }
+    text_font(oldFont);
+    win_delete(win);
+    if (send) {
+        coopnet_chat_send(text.c_str());
+    }
+}
+
 // Tells the client why the companion's attack didn't happen, in the game's own
 // words (the same messages combat_attack_this() shows a normal player). The
 // Host: a line for the client's message box (what the host's own player would have been told).
@@ -6861,7 +6970,15 @@ static void coopnet_poll_host_slot()
         uint16_t payloadLen;
         while (coopnet_try_recv_message(g_coopPeerSocket, &type, payload, &payloadLen)) {
             g_coopLastRecvTimeMs = coopnet_now_ms();
-            if (type == COOP_MSG_MOVE_INTENT && payloadLen == sizeof(CoopMoveIntent)) {
+            if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
+                // A friend's chat line: shown here and passed on to the other friends.
+                CoopChat chat;
+                memcpy(&chat, payload, sizeof(chat));
+                chat.name[sizeof(chat.name) - 1] = '\0';
+                chat.text[sizeof(chat.text) - 1] = '\0';
+                coopnet_chat_show(chat);
+                coopnet_chat_relay(chat, g_coopPeerIdx);
+            } else if (type == COOP_MSG_MOVE_INTENT && payloadLen == sizeof(CoopMoveIntent)) {
                 CoopMoveIntent intent;
                 memcpy(&intent, payload, sizeof(intent));
                 debug_printf("\nCoop: received MOVE_INTENT targetTile=%d (companion=%p)\n", intent.targetTile, (void*)g_coopCompanion);
@@ -9168,6 +9285,12 @@ static void coopnet_poll_client()
                 g_coopRemotePalDirty = true;
             } else if (type == COOP_MSG_REMOTE_END) {
                 coopnet_remote_client_end();
+            } else if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
+                CoopChat chat;
+                memcpy(&chat, payload, sizeof(chat));
+                chat.name[sizeof(chat.name) - 1] = '\0';
+                chat.text[sizeof(chat.text) - 1] = '\0';
+                coopnet_chat_show(chat);
             } else if (type == COOP_MSG_FLOAT_TEXT && payloadLen == sizeof(CoopFloatText)) {
                 CoopFloatText floatText;
                 memcpy(&floatText, payload, sizeof(floatText));

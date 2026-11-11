@@ -842,6 +842,13 @@ int game_handle_input(int eventCode, bool isInCombatMode)
             }
         }
         break;
+    case KEY_UPPERCASE_T:
+    case KEY_LOWERCASE_T:
+        // Coop: text chat with the others.
+        if (coopnet_get_role() != CoopRole::None) {
+            coopnet_chat_open();
+        }
+        break;
     case KEY_UPPERCASE_Z:
     case KEY_LOWERCASE_Z:
         if (intface_is_enabled()) {

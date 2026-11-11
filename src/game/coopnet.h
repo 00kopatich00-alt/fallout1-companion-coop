@@ -486,6 +486,10 @@ void coopnet_notify_dialogue_end();
 // to its own input while the client drives.
 void coopnet_on_client_talk_click(Object* target);
 
+// Text chat in co-op: T opens a line to type (Enter sends); everyone sees "Name: text" in the message box.
+void coopnet_chat_open();
+void coopnet_chat_send(const char* text);
+
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
 

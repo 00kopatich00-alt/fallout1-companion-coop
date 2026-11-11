@@ -1430,6 +1430,10 @@ void execute_line(const std::string& rawLine, uint32_t now)
             action_use_an_object(obj_dude, door);
             check_passed("use_door at distance " + std::to_string(bestDistance));
         }
+    } else if (cmd == "chat" && w.size() >= 2) {
+        // chat <text>: a co-op chat line, as if typed after T.
+        coopnet_chat_send(rest_of_line(line, 1).c_str());
+        check_passed("chat");
     } else if (cmd == "count_objects") {
         // count_objects [expected]: scenery + walls + items on this floor (the map editor's undo / paste tests).
         int count = 0;
