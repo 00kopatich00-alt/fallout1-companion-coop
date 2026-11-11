@@ -1135,6 +1135,12 @@ int critter_read_data(DB_FILE* stream, CritterProtoData* critterData)
     if (db_freadIntCount(stream, critterData->bonusStats, SAVEABLE_STAT_COUNT) == -1) return -1;
     if (db_freadIntCount(stream, critterData->skills, SKILL_COUNT) == -1) return -1;
     if (db_freadInt(stream, &(critterData->bodyType)) == -1) return -1;
+    // Coop: the 1997 demo's critters end here (no experience or kill type: 404-byte protos, not 412).
+    if (game_demo_version) {
+        critterData->experience = 0;
+        critterData->killType = 0;
+        return 0;
+    }
     if (db_freadInt(stream, &(critterData->experience)) == -1) return -1;
     if (db_freadInt(stream, &(critterData->killType)) == -1) return -1;
 

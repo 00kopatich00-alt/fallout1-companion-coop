@@ -1280,6 +1280,24 @@ static int proto_read_item_data(ItemProtoData* item_data, int type, DB_FILE* str
 
         return 0;
     case ITEM_TYPE_DRUG:
+        // Coop: the 1997 demo's drugs are 9 values: three (stat, amount) pairs, then three more (taken as the
+        // duration; no delayed effects or addiction). E.g. its Stimpak: hit points +12.
+        if (game_demo_version) {
+            int values[9];
+            if (db_freadIntCount(stream, values, 9) == -1) return -1;
+            for (int index = 0; index < 3; index++) {
+                item_data->drug.stat[index] = (index > 0 && values[index * 2 + 1] == 0) ? -1 : values[index * 2];
+                item_data->drug.amount[index] = values[index * 2 + 1];
+                item_data->drug.amount1[index] = 0;
+                item_data->drug.amount2[index] = 0;
+            }
+            item_data->drug.duration1 = 0;
+            item_data->drug.duration2 = 0;
+            item_data->drug.addictionChance = 0;
+            item_data->drug.withdrawalEffect = 0;
+            item_data->drug.withdrawalOnset = 0;
+            return 0;
+        }
         if (db_freadInt32(stream, &(item_data->drug.stat[0])) == -1) return -1;
         if (db_freadInt32(stream, &(item_data->drug.stat[1])) == -1) return -1;
         if (db_freadInt32(stream, &(item_data->drug.stat[2])) == -1) return -1;
@@ -1391,7 +1409,9 @@ static int proto_read_protoSubNode(Proto* proto, DB_FILE* stream)
         if (db_freadInt32(stream, &(proto->item.weight)) == -1) return -1;
         if (db_freadInt32(stream, &(proto->item.cost)) == -1) return -1;
         if (db_freadInt32(stream, &(proto->item.inventoryFid)) == -1) return -1;
-        if (db_freadByte(stream, &(proto->item.field_80)) == -1) return -1;
+        // Coop: the 1997 demo's item protos have no sound byte here.
+        proto->item.field_80 = 0;
+        if (!game_demo_version && db_freadByte(stream, &(proto->item.field_80)) == -1) return -1;
         if (proto_read_item_data(&(proto->item.data), proto->item.type, stream) == -1) return -1;
 
         return 0;
@@ -1416,7 +1436,9 @@ static int proto_read_protoSubNode(Proto* proto, DB_FILE* stream)
         if (db_freadInt32(stream, &(proto->scenery.sid)) == -1) return -1;
         if (db_freadInt32(stream, &(proto->scenery.type)) == -1) return -1;
         if (db_freadInt32(stream, &(proto->scenery.material)) == -1) return -1;
-        if (db_freadByte(stream, &(proto->scenery.field_34)) == -1) return -1;
+        // Coop: nor its scenery protos.
+        proto->scenery.field_34 = 0;
+        if (!game_demo_version && db_freadByte(stream, &(proto->scenery.field_34)) == -1) return -1;
         if (proto_read_scenery_data(&(proto->scenery.data), proto->scenery.type, stream) == -1) return -1;
         return 0;
     case OBJ_TYPE_WALL:

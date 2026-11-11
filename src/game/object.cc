@@ -419,12 +419,20 @@ static int obj_read_obj(Object* obj, DB_FILE* stream)
     if (db_freadInt(stream, &(obj->lightIntensity)) == -1) return -1;
     if (db_freadInt(stream, &field_74) == -1) return -1;
     if (db_freadInt(stream, &(obj->sid)) == -1) return -1;
-    if (db_freadInt(stream, &(obj->field_80)) == -1) return -1;
+    // Coop: the 1997 demo's maps (version 16) have no script index here (worked out from JUNKDEMO.MAP: a
+    // wall is 21 values there, 22 in the game's maps); it is filled in from the script once loaded.
+    if (map_data.version == 16) {
+        obj->field_80 = -1;
+    } else if (db_freadInt(stream, &(obj->field_80)) == -1) {
+        return -1;
+    }
 
     obj->outline = 0;
     obj->owner = NULL;
 
     if (proto_read_protoUpdateData(obj, stream) != 0) {
+        debug_printf("\nobj_read_obj: object data unreadable (pid 0x%x, id %d, tile %d, map version %d)\n", obj->pid, obj->id,
+            obj->tile, map_data.version);
         return -1;
     }
 
