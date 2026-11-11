@@ -1,4 +1,5 @@
 #include "game/mainmenu.h"
+#include "game/achieve.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -420,10 +421,16 @@ static int main_menu_choice(const char* title, const char* const* labels, int co
 // chosen entry, or -1 for Back (or Escape).
 static int main_menu_mod_menu()
 {
-    const char* const labels[] = { "CO-OP", "MAP EDITOR", "PLAY THE DEMO", "BACK" };
-    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -1 };
-    int choice = main_menu_choice("MOD MENU", labels, 4);
-    return choice >= 0 ? results[choice] : -1;
+    const char* const labels[] = { "CO-OP", "MAP EDITOR", "PLAY THE DEMO", "ACHIEVEMENTS", "BACK" };
+    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -1 };
+    for (;;) {
+        int choice = main_menu_choice("MOD MENU", labels, 5);
+        if (choice >= 0 && results[choice] == -2) {
+            achieve_show_list();
+            continue;
+        }
+        return choice >= 0 ? results[choice] : -1;
+    }
 }
 
 int main_menu_pick_version(bool fixtNow)

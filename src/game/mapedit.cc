@@ -1,3 +1,4 @@
+#include "game/achieve.h"
 #include "game/mapedit.h"
 #include "game/mapcfg.h"
 
@@ -1617,6 +1618,9 @@ static void mapedit_save()
     char text[200];
     snprintf(text, sizeof(text), rc == 0 ? "Editor: saved DATA\\%s" : "Editor: could not save DATA\\%s", path.c_str());
     display_print(text);
+    if (rc == 0 && map_is_own()) {
+        achieve_unlock("editor_map");
+    }
     debug_printf("\nMapEdit: save %s rc=%d\n", path.c_str(), rc);
 }
 

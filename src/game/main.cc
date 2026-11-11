@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "game/achieve.h"
 #include "game/amutex.h"
 #include "game/coop_autotest.h"
 #include "platform_compat.h"

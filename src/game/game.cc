@@ -15,6 +15,7 @@
 #include "game/bmpdlog.h"
 #include "game/combat.h"
 #include "game/combatai.h"
+#include "game/achieve.h"
 #include "game/coopnet.h"
 #include "game/critter.h"
 #include "game/cycle.h"
@@ -285,6 +286,10 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
 
     debug_printf(">iso_init\t");
     startup_log("stage: map view ready");
+
+    // Coop: the mod's achievements, checked in the background (after the input system is up: it starts with
+    // an empty list of background tasks). Every start, the demo's and Fixt's too.
+    achieve_init();
 
     if (gmouse_init() != 0) {
         debug_printf("Failed on gmouse_init\n");

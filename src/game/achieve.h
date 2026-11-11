@@ -1,0 +1,18 @@
+#ifndef FALLOUT_GAME_ACHIEVE_H_
+#define FALLOUT_GAME_ACHIEVE_H_
+
+namespace fallout {
+
+// Coop: achievements of the mod (an in-game list and popups; not Steam's). Unlocked ones are kept for the
+// whole install in ACHIEVEMENTS.TXT next to the game. Most are noticed from the game's state every few
+// seconds (achieve_tick, a background process); a few are unlocked straight away where they happen.
+void achieve_init();
+void achieve_tick();
+// Unlocks one by its id ("editor_map", "npc_made", "ending"...); a popup shows the first time.
+void achieve_unlock(const char* id);
+// The list (main menu: MOD MENU > ACHIEVEMENTS).
+void achieve_show_list();
+
+} // namespace fallout
+
+#endif /* FALLOUT_GAME_ACHIEVE_H_ */

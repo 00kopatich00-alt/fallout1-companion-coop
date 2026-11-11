@@ -1,3 +1,4 @@
+#include "game/achieve.h"
 #include "game/npcs.h"
 
 #include <ctype.h>
@@ -2662,6 +2663,7 @@ void npcs_editor_form(Object* critter, bool fresh)
     if (save) {
         char text[220];
         if (npcs_write(file, def) && npcs_editor_set(critter, file.c_str())) {
+            achieve_unlock("npc_made");
             snprintf(text, sizeof(text), "Editor: character %s saved (EDITOR\\NPC\\%s.TXT) and dressed. PLAY to talk to it.",
                 def.name.c_str(), file.c_str());
         } else {

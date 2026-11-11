@@ -132,6 +132,8 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/modtext.h"
     "src/game/clues.cc"
     "src/game/clues.h"
+    "src/game/achieve.cc"
+    "src/game/achieve.h"
     "src/game/npcs.cc"
     "src/game/npcs.h"
     "src/game/places.cc"

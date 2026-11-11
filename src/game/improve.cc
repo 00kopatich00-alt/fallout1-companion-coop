@@ -1,3 +1,4 @@
+#include "game/achieve.h"
 #include "game/improve.h"
 #include "game/clues.h"
 #include "game/npcs.h"
@@ -320,6 +321,7 @@ bool improve_end_game_signal()
         return false;
     }
     improve_story_over = true;
+    achieve_unlock("ending");
     game_ui_enable();
     improve_say("The story is over, but the wasteland is still yours. The Vault stays shut.");
     debug_printf("\nCoop-improve: the ending played, the game goes on\n");
