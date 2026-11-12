@@ -1409,6 +1409,7 @@ static void npcs_hot(int x, int y, int w, int h, int id)
 // The next thing that happened: NPCS_UI_HOT + id for a left click on a hot spot, a key code, or -1.
 static int npcs_ui_input()
 {
+    renderPresent(); // (the screen shows these windows only when presented)
     int key = get_input();
     if (key == -2) {
         if ((mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) == 0) {

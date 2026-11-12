@@ -1912,6 +1912,7 @@ static void mapedit_overview()
             redraw = false;
         }
         int key = get_input();
+        renderPresent(); // (the screen shows the window only when presented)
         // A left click arrives as a plain mouse event (-2) here, not always as the area's button.
         if (key == -2 && (mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) != 0) {
             int mx;

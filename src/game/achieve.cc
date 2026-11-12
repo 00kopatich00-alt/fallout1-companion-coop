@@ -257,6 +257,7 @@ void achieve_show_list()
     bool pressedHere = false;
     for (;;) {
         int key = get_input();
+        renderPresent(); // (the screen shows the window only when presented)
         if (key == -1 || elapsed_time(openedAt) < 400) {
             continue;
         }

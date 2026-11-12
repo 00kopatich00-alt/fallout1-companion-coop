@@ -3156,6 +3156,7 @@ void coopnet_chat_open()
         for (;;) {
             coopnet_poll();
             int key = get_input();
+            renderPresent(); // (the screen shows the box only when presented)
             if (key == -1 || key == -2) {
                 continue;
             }
