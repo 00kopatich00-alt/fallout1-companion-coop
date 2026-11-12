@@ -60,6 +60,7 @@ typedef int CoopSocket;
 #include "game/gconfig.h"
 #include "platform_compat.h"
 #include "game/intface.h"
+#include "game/mapedit.h"
 #include "game/item.h"
 #include "game/main.h"
 #include "game/map.h"
@@ -185,6 +186,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_REMOTE_TILEZ = 69, // host -> client, a compressed 32x32 block
     COOP_MSG_REMOTE_PAUSE = 70, // host -> client, a cutscene is playing: stop showing the screen (1) / the screen is back (0)
     COOP_MSG_OBJ_ANIM = 66, // host -> client, a one-off animation of a mirrored character (ladder climb) -- see CoopObjAnim
+    COOP_MSG_PLAYER_LIST = 81, // host -> client, every second: each player's name, hit points, whose turn (CoopPlayerList)
     COOP_MSG_CHAT = 80, // either way, a chat line (CoopChat): a friend's goes to the host, which shows it and passes it on to the others
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
@@ -3080,6 +3082,121 @@ static void coopnet_host_apply_combat_move(int targetTile)
 // Either way it also handles moving into range and weapon selection
 // automatically, so one press can consume the rest of the turn's AP on
 // whatever it decides, not a single precise attack.
+// ---- The player list (top left, while in co-op): every player's name, hit points, and whose turn it is ----
+typedef struct CoopPlayerEntry {
+    char name[24];
+    int16_t hp;
+    int16_t maxHp;
+    uint8_t turn; // 1: this player's combat turn
+    uint8_t dead;
+} CoopPlayerEntry;
+
+typedef struct CoopPlayerList {
+    uint8_t count;
+    CoopPlayerEntry players[1 + kCoopMaxPeers];
+} CoopPlayerList;
+
+static CoopPlayerList g_coopPlayerList = {};
+static int g_coopPlayerListWindow = -1;
+static std::string g_coopPlayerListDrawn;
+
+static void coopnet_player_entry(CoopPlayerEntry* entry, Object* critter)
+{
+    memset(entry, 0, sizeof(*entry));
+    snprintf(entry->name, sizeof(entry->name), "%s", critter_name(critter));
+    entry->hp = static_cast<int16_t>(critter_get_hits(critter));
+    entry->maxHp = static_cast<int16_t>(stat_level(critter, STAT_MAXIMUM_HIT_POINTS));
+    entry->turn = isInCombat() && combat_whose_turn() == critter ? 1 : 0;
+    entry->dead = critter_is_dead(critter) ? 1 : 0;
+}
+
+// Host, once a second: the list, kept here and sent to every friend.
+static void coopnet_host_send_player_list()
+{
+    static unsigned int last = 0;
+    unsigned int now = get_time();
+    if (now - last < 1000 || obj_dude == NULL) {
+        return;
+    }
+    last = now;
+    CoopPlayerList list;
+    memset(&list, 0, sizeof(list));
+    coopnet_player_entry(&list.players[list.count++], obj_dude);
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        Object* companion = g_coopCompanion_[slot];
+        if (companion != NULL && g_coopConnState_[slot] == CoopConnState::Connected) {
+            coopnet_player_entry(&list.players[list.count++], companion);
+        }
+    }
+    g_coopPlayerList = list;
+    CoopSlotScope scope;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopConnState_[slot] == CoopConnState::Connected) {
+            g_coopPeerIdx = slot;
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_PLAYER_LIST, &list, sizeof(list));
+        }
+    }
+}
+
+static void coopnet_player_list_close()
+{
+    if (g_coopPlayerListWindow != -1) {
+        win_delete(g_coopPlayerListWindow);
+        g_coopPlayerListWindow = -1;
+    }
+    g_coopPlayerListDrawn.clear();
+}
+
+// Every poll: the panel shown (redrawn only when something in it changed), or taken away outside co-op,
+// in the editor, or while a full screen (dialogue, inventory, Pip-Boy...) hides the interface.
+static void coopnet_player_list_update()
+{
+    bool show = g_coopRole != CoopRole::None && g_coopPlayerList.count > 0 && obj_dude != NULL && obj_dude->tile != -1
+        && !mapedit_is_on() && !intface_is_hidden();
+    if (!show) {
+        coopnet_player_list_close();
+        return;
+    }
+    std::string text;
+    for (int index = 0; index < g_coopPlayerList.count; index++) {
+        const CoopPlayerEntry& entry = g_coopPlayerList.players[index];
+        char line[64];
+        snprintf(line, sizeof(line), "%s%s %d/%d%s|", entry.turn ? "> " : "  ", entry.name, entry.hp, entry.maxHp, entry.dead ? " dead" : "");
+        text += line;
+    }
+    if (text == g_coopPlayerListDrawn && g_coopPlayerListWindow != -1) {
+        return;
+    }
+    coopnet_player_list_close();
+    g_coopPlayerListDrawn = text;
+    const int width = 170;
+    const int height = 8 + 12 * g_coopPlayerList.count;
+    g_coopPlayerListWindow = win_add(6, 6, width, height, colorTable[0], WINDOW_MOVE_ON_TOP);
+    if (g_coopPlayerListWindow == -1) {
+        return;
+    }
+    int oldFont = text_curr();
+    text_font(101);
+    unsigned char* buf = win_get_buf(g_coopPlayerListWindow);
+    buf_fill(buf, width, height, width, colorTable[0]);
+    draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[10570]);
+    for (int index = 0; index < g_coopPlayerList.count; index++) {
+        const CoopPlayerEntry& entry = g_coopPlayerList.players[index];
+        int y = 4 + index * 12;
+        // Green when healthy, yellow when hurt, red when low or down.
+        int color = entry.dead || entry.hp * 4 <= entry.maxHp ? colorTable[31744]
+                                                                : (entry.hp * 2 <= entry.maxHp ? colorTable[32747] : colorTable[992]);
+        char name[40];
+        snprintf(name, sizeof(name), "%s%s", entry.turn ? "> " : "", entry.name);
+        text_to_buf(buf + width * y + 5, name, 110, width, entry.turn ? colorTable[32767] : colorTable[992]);
+        char hp[24];
+        snprintf(hp, sizeof(hp), entry.dead ? "dead" : "%d/%d", entry.hp, entry.maxHp);
+        text_to_buf(buf + width * y + width - 5 - text_width(hp), hp, 60, width, color);
+    }
+    text_font(oldFont);
+    win_draw(g_coopPlayerListWindow);
+}
+
 // ---- Text chat (T in co-op) ----
 typedef struct CoopChat {
     char name[32];
@@ -9292,6 +9409,19 @@ static void coopnet_poll_client()
                 chat.name[sizeof(chat.name) - 1] = '\0';
                 chat.text[sizeof(chat.text) - 1] = '\0';
                 coopnet_chat_show(chat);
+            } else if (type == COOP_MSG_PLAYER_LIST && payloadLen == sizeof(CoopPlayerList)) {
+                CoopPlayerList list;
+                memcpy(&list, payload, sizeof(list));
+                if (list.count > 1 + kCoopMaxPeers) {
+                    list.count = 1 + kCoopMaxPeers;
+                }
+                for (int index = 0; index < list.count; index++) {
+                    list.players[index].name[sizeof(list.players[index].name) - 1] = '\0';
+                }
+                if (list.count != g_coopPlayerList.count) {
+                    debug_printf("\nCoop-players: %d in the player list\n", list.count);
+                }
+                g_coopPlayerList = list;
             } else if (type == COOP_MSG_FLOAT_TEXT && payloadLen == sizeof(CoopFloatText)) {
                 CoopFloatText floatText;
                 memcpy(&floatText, payload, sizeof(floatText));
@@ -9958,8 +10088,16 @@ void coopnet_poll()
         coopnet_poll_client();
         break;
     case CoopRole::None:
+        // No session: no player list (and none left over for the next one).
+        g_coopPlayerList.count = 0;
         break;
     }
+    if (g_coopRole == CoopRole::Host && coopnet_is_connected()) {
+        coopnet_host_send_player_list();
+    } else if (g_coopRole == CoopRole::Host) {
+        g_coopPlayerList.count = 0;
+    }
+    coopnet_player_list_update();
 }
 
 // Host-side only, called from combat.cc's combat_turn() when a1 is the
