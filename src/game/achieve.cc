@@ -251,13 +251,23 @@ void achieve_show_list()
     text_to_buf(buf + width * (height - 16) + 12, "Any key or click: close.", width - 24, width, colorTable[10570]);
     win_draw(win);
     text_font(oldFont);
+    // The click that chose ACHIEVEMENTS is still being released: only a new press, after a moment, closes it
+    // (before, that same release closed the list at once and the button seemed to do nothing).
+    unsigned int openedAt = get_time();
+    bool pressedHere = false;
     for (;;) {
         int key = get_input();
-        if (key == -1) {
+        if (key == -1 || elapsed_time(openedAt) < 400) {
             continue;
         }
-        if (key == -2 && (mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) == 0) {
-            continue;
+        if (key == -2) {
+            int buttons = mouse_get_buttons();
+            if ((buttons & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
+                pressedHere = true;
+            }
+            if (!pressedHere || (buttons & MOUSE_EVENT_LEFT_BUTTON_UP) == 0) {
+                continue;
+            }
         }
         break;
     }

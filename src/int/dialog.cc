@@ -169,6 +169,12 @@ static STRUCT_56DAE0_FIELD_4* getReply()
     STRUCT_56DAE0_FIELD_4* v0;
     STRUCT_56DAE0_FIELD_4_FIELD_C* v1;
 
+    // Coop: an option given before any reply (the 1997 demo's scripts do it) crashed here: there is no reply
+    // to add it to, so the option is left out instead.
+    if (tods < 0 || dialog[tods].field_4 == NULL || dialog[tods].field_C < 0) {
+        return NULL;
+    }
+
     v0 = &(dialog[tods].field_4[dialog[tods].field_C]);
     if (v0->field_C == NULL) {
         v0->field_14 = 1;
@@ -191,6 +197,9 @@ static void replyAddOption(const char* a1, const char* a2, int a3)
     char* v15;
 
     v18 = getReply();
+    if (v18 == NULL) {
+        return;
+    }
     v17 = v18->field_14 - 1;
     v18->field_C[v17].kind = 2;
 
@@ -223,6 +232,9 @@ static void replyAddOptionProc(const char* a1, int a2, int a3)
     char* v11;
 
     v5 = getReply();
+    if (v5 == NULL) {
+        return;
+    }
     v13 = v5->field_14 - 1;
 
     v5->field_C[v13].kind = 1;
