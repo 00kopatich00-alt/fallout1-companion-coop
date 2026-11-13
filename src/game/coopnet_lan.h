@@ -17,6 +17,8 @@ void coopnet_lan_host_tick(const char* name, int freeSeats, int maxSeats);
 const char* coopnet_lan_take_message();
 // The internet address found by UPnP ("" while unknown).
 const char* coopnet_lan_external_ip();
+// 0 asking the router (or not hosting), 1 the router opened the port, 2 it did not.
+int coopnet_lan_upnp_state();
 
 // Join page: listens for hosts (call every frame while the page is open), and the games heard lately.
 typedef struct CoopLanGame {

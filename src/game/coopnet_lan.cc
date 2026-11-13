@@ -117,6 +117,12 @@ static std::string lan_home_address()
 }
 
 static std::atomic<int> lan_upnp_port { 0 };
+static std::atomic<int> lan_upnp_state { 0 }; // 0 asking (or not hosting), 1 the router opened the port, 2 it did not
+
+int coopnet_lan_upnp_state()
+{
+    return lan_upnp_state;
+}
 
 static void lan_upnp_work(int port, bool open)
 {
@@ -130,6 +136,7 @@ static void lan_upnp_work(int port, bool open)
     }
     if (mappings == NULL) {
         if (open) {
+            lan_upnp_state = 2;
             lan_post("The router did not answer (UPnP off or not supported): friends outside your home network need Radmin, or port "
                 + std::to_string(port) + " opened by hand.");
         }
@@ -145,6 +152,7 @@ static void lan_upnp_work(int port, bool open)
         HRESULT rc = mappings->Add(port, protocol, port, client, VARIANT_TRUE, description, &mapping);
         if (SUCCEEDED(rc) && mapping != NULL) {
             lan_upnp_port = port;
+            lan_upnp_state = 1;
             BSTR external = NULL;
             std::string externalText;
             if (SUCCEEDED(mapping->get_ExternalIPAddress(&external)) && external != NULL) {
@@ -165,6 +173,7 @@ static void lan_upnp_work(int port, bool open)
         } else {
             char hex[16];
             snprintf(hex, sizeof(hex), "%08lx", static_cast<unsigned long>(rc));
+            lan_upnp_state = 2;
             lan_post(std::string("The router refused to open the port (UPnP error ") + hex + "): use Radmin, or open port "
                 + std::to_string(port) + " by hand.");
         }
@@ -198,6 +207,7 @@ void coopnet_lan_host_begin(int port)
         lan_external.clear();
     }
 #ifdef _WIN32
+    lan_upnp_state = 0;
     std::thread(lan_upnp_work, port, true).detach();
 #endif
     lan_beacon = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -352,3 +362,13 @@ int coopnet_lan_games(CoopLanGame* out, int max)
 }
 
 } // namespace fallout
+
+#ifndef _WIN32
+namespace fallout {
+// No UPnP outside Windows (yet): the router is never asked.
+int coopnet_lan_upnp_state()
+{
+    return 2;
+}
+} // namespace fallout
+#endif

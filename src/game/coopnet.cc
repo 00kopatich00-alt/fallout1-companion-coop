@@ -11963,6 +11963,30 @@ static void coopnet_menu_load_last_ip(char* out, size_t outSize)
     fclose(f);
 }
 
+// A character a host's address may have: digits and dots (an IP), letters and '-' (a name, e.g. a tunnel
+// service's "something.ply.gg"), ':' before a port.
+static bool coopnet_address_char(int c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == ':';
+}
+
+// Joins "address" or "address:port" (a tunnel service gives a port of its own; without one: the game's port).
+static void coopnet_join_address(const char* text)
+{
+    char host[64];
+    snprintf(host, sizeof(host), "%s", text);
+    int port = kCoopDefaultPort;
+    char* colon = strrchr(host, ':');
+    if (colon != NULL) {
+        int given = atoi(colon + 1);
+        *colon = '\0';
+        if (given > 0 && given < 65536) {
+            port = given;
+        }
+    }
+    coopnet_start_client(host, port);
+}
+
 static void coopnet_menu_save_last_ip(const char* ip)
 {
     FILE* f = fopen("coop_last_ip.txt", "w");
@@ -12045,7 +12069,7 @@ void coopnet_open_menu()
         // Launched with an explicit --coop-connect address (the test setup):
         // F9 connects straight away, as it always did.
         coopnet_menu_save_last_ip(ip);
-        coopnet_start_client(ip, kCoopDefaultPort);
+        coopnet_join_address(ip);
     }
 
     char hostIps[6][64];
@@ -12185,7 +12209,7 @@ void coopnet_open_menu()
             } else if (key == COOP_MENU_KEY_TAB_GLITCHES) {
                 page = 1;
                 needRedraw = true;
-            } else if (lower == 'r' || (key == COOP_MENU_KEY_MIDDLE && mode != COOP_MENU_PICK)) {
+            } else if ((lower == 'r' && !joinIdle) || (key == COOP_MENU_KEY_MIDDLE && mode != COOP_MENU_PICK)) {
                 reportSaved = coopnet_write_report();
                 if (reportSaved) {
                     coopnet_status(COOP_STATUS_GOOD, "Report saved to coop_report.txt (next to the game) - send it to the mod author.");
@@ -12218,7 +12242,7 @@ void coopnet_open_menu()
                     coopnet_status(COOP_STATUS_WARN, "Type the host's address first (the numbers your friend gives you).");
                 } else {
                     coopnet_menu_save_last_ip(ip);
-                    coopnet_start_client(ip, kCoopDefaultPort);
+                    coopnet_join_address(ip);
                 }
                 needRedraw = true;
             } else if (joinIdle && key == KEY_BACKSPACE) {
@@ -12232,7 +12256,7 @@ void coopnet_open_menu()
                 if (clip != NULL) {
                     size_t len = strlen(ip);
                     for (const char* p = clip; *p != '\0' && len < 40; p++) {
-                        if ((*p >= '0' && *p <= '9') || *p == '.') {
+                        if (coopnet_address_char(*p)) {
                             ip[len++] = *p;
                         }
                     }
@@ -12240,7 +12264,7 @@ void coopnet_open_menu()
                     SDL_free(clip);
                 }
                 needRedraw = true;
-            } else if (joinIdle && ((key >= '0' && key <= '9') || key == '.')) {
+            } else if (joinIdle && key < 128 && coopnet_address_char(key)) {
                 size_t len = strlen(ip);
                 if (len < 40) {
                     ip[len] = static_cast<char>(key);
@@ -12335,18 +12359,31 @@ void coopnet_open_menu()
                             coopnet_menu_push_line(header, line, colGreen);
                         }
                     }
+                    // Every way a friend can get in, and whether each works here.
+                    coopnet_menu_push_line(header, "", colWhite);
+                    coopnet_menu_push_line(header, "WAYS TO JOIN:", colWhite);
+                    coopnet_menu_wrap("   Same home network: your friend opens Join and presses F1 (no address to type).", textWidthMax, colGreen, header);
                     const char* external = coopnet_lan_external_ip();
-                    if (external[0] != '\0') {
-                        snprintf(line, sizeof(line), "      %s  (over the internet: the router opened the port, no Radmin needed)", external);
-                        coopnet_menu_push_line(header, line, colGreen);
+                    int router = coopnet_lan_upnp_state();
+                    if (router == 1 && external[0] != '\0') {
+                        snprintf(line, sizeof(line), "   Internet, no Radmin: the router opened the port - your friend types %s", external);
+                        coopnet_menu_wrap(line, textWidthMax, colGreen, header);
+                    } else if (router == 1) {
+                        coopnet_menu_wrap("   Internet, no Radmin: the router opened the port (your address: see whatismyip.com).", textWidthMax, colGreen, header);
+                    } else if (router == 0) {
+                        coopnet_menu_wrap("   Internet, no Radmin: asking your router to open the port (UPnP)...", textWidthMax, colYellow, header);
+                    } else {
+                        coopnet_menu_wrap("   Internet, no Radmin: your router did not open the port (switch UPnP on in its settings),", textWidthMax, colDim, header);
+                        coopnet_menu_wrap("      or use a free tunnel such as playit.gg: run it on this PC, your friend types its address (name:port).", textWidthMax, colDim, header);
                     }
+                    coopnet_menu_wrap("   Radmin / Hamachi: your friend types the 26.x / 25.x address above.", textWidthMax, colGreen, header);
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;
                     if (!active) {
                         snprintf(line, sizeof(line), "Host address:   %s%s", ip, cursorOn ? "_" : " ");
                         coopnet_menu_push_line(header, line, colGreen);
-                        coopnet_menu_push_line(header, "Type the numbers your friend gave you (Ctrl+V pastes), then press Enter.", colDim);
+                        coopnet_menu_push_line(header, "Type the address your friend gave you: numbers, or a name:port from a tunnel (Ctrl+V pastes), then Enter.", colDim);
                         // Games on the home network: one key each.
                         CoopLanGame lanGames[4];
                         int lanCount = coopnet_lan_games(lanGames, 4);
@@ -12704,7 +12741,7 @@ bool coopnet_main_menu_join()
                 if (clip != NULL) {
                     size_t len = strlen(ip);
                     for (const char* p = clip; *p != '\0' && len < 40; p++) {
-                        if ((*p >= '0' && *p <= '9') || *p == '.') {
+                        if (coopnet_address_char(*p)) {
                             ip[len++] = *p;
                         }
                     }
@@ -12712,7 +12749,7 @@ bool coopnet_main_menu_join()
                     SDL_free(clip);
                 }
                 needRedraw = true;
-            } else if ((key >= '0' && key <= '9') || key == '.') {
+            } else if (key < 128 && coopnet_address_char(key)) {
                 size_t len = strlen(ip);
                 if (len < 40) {
                     ip[len] = static_cast<char>(key);
@@ -12761,7 +12798,7 @@ bool coopnet_main_menu_join()
             char addressLine[120];
             snprintf(addressLine, sizeof(addressLine), "Host address:   %s%s", ip, (lastBlink % 2) == 0 ? "_" : " ");
             text_to_buf(buf + W * addressY + pad, addressLine, W - pad, W, colGreen);
-            text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the numbers your friend gave you (Ctrl+V pastes), then press Enter.", W - pad, W, colDim);
+            text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the address your friend gave you: numbers, or a name:port from a tunnel (Ctrl+V pastes), then Enter.", W - pad, W, colDim);
 
             if (message[0] != '\0') {
                 int color = messageColor == 1 ? colGreen : (messageColor == 3 ? colRed : colYellow);
@@ -12810,7 +12847,7 @@ void coopnet_main_menu_join_begin()
     snprintf(ip, sizeof(ip), "%s", g_coopPendingJoinIp);
     g_coopPendingJoinIp[0] = '\0';
 
-    coopnet_start_client(ip, kCoopDefaultPort);
+    coopnet_join_address(ip);
 
     // Show the connection progress straight away; it closes by itself once
     // connected.
