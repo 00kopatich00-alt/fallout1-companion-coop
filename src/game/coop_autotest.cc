@@ -1851,7 +1851,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
         int total = 0;
         int dead = 0;
         for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
-            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o->tile == -1) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o->tile == -1 || (o->flags & OBJECT_HIDDEN) != 0) {
                 continue;
             }
             total++;

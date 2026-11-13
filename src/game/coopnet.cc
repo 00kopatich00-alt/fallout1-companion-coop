@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -7717,6 +7718,56 @@ static int32_t coopnet_find_participant_id(Object* localObject)
     return -1;
 }
 
+// ---- Thin client, stage 1: the friend's game shows only the characters the host has ----
+// The friend's game builds a map from its own files, so characters the host's world no longer has (killed
+// and removed, or not there in that save) stayed on the friend's side -- 7 of 31 in a measured Junktown
+// session. The host streams every character within kCoopWorldRadius of the players, and each is paired with
+// a local copy (participants). A local character near the players that nothing from the host has claimed
+// for 6 seconds is one the host does not have: it is hidden. Paired later (the host streams one there), it
+// is shown again (coopnet_apply_combat_participant).
+static std::set<Object*> g_coopHiddenUnstreamed;
+
+static void coopnet_client_hide_unstreamed()
+{
+    static unsigned int last = 0;
+    static std::map<Object*, unsigned int> unclaimedSince;
+    unsigned int now = get_time();
+    if (now - last < 2000 || g_coopClientMapLoading || g_coopRemoteClientActive || obj_dude == NULL || obj_dude->tile == -1) {
+        return;
+    }
+    last = now;
+    int hidden = 0;
+    std::map<Object*, unsigned int> stillUnclaimed;
+    for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+        if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || o->tile == -1 || (o->flags & OBJECT_HIDDEN) != 0
+            || coopnet_is_mirror_pid(o->pid) || coopnet_is_companion(o) || coopnet_find_participant_id(o) != -1
+            || tile_dist(o->tile, obj_dude->tile) > kCoopWorldRadius - 5) {
+            continue;
+        }
+        auto found = unclaimedSince.find(o);
+        unsigned int since = found != unclaimedSince.end() ? found->second : now;
+        if (now - since >= 6000) {
+            Rect rect;
+            obj_turn_off(o, &rect);
+            tile_refresh_rect(&rect, o->elevation);
+            g_coopHiddenUnstreamed.insert(o);
+            hidden++;
+        } else {
+            stillUnclaimed[o] = since;
+        }
+    }
+    unclaimedSince.swap(stillUnclaimed);
+    if (hidden > 0) {
+        debug_printf("\nCoop-thin: %d characters the host does not have hidden\n", hidden);
+    }
+}
+
+// A map change: the hidden ones belonged to the old map.
+static void coopnet_client_forget_unstreamed()
+{
+    g_coopHiddenUnstreamed.clear();
+}
+
 // Client-side only: compares a CoopStateCheck with this client's copy of the world (see its
 // comment). A difference seen on two checks in a row is not a walk still catching up: the
 // character is put on the host's tile.
@@ -8093,7 +8144,9 @@ static void coopnet_apply_combat_participant(const CoopCombatParticipant& p)
         Object* bestCandidate = NULL;
         int bestDist = kCoopParticipantAdoptDistance + 1;
         for (Object* candidate = obj_find_first_at(p.elevation); candidate != NULL; candidate = obj_find_next_at()) {
-            if (candidate->pid != p.pid || FID_TYPE(candidate->fid) != OBJ_TYPE_CRITTER || (candidate->flags & OBJECT_HIDDEN) != 0) {
+            // (one hidden as "not on the host" counts: the host has it after all)
+            if (candidate->pid != p.pid || FID_TYPE(candidate->fid) != OBJ_TYPE_CRITTER
+                || ((candidate->flags & OBJECT_HIDDEN) != 0 && g_coopHiddenUnstreamed.count(candidate) == 0)) {
                 continue;
             }
             if (candidate == obj_dude || candidate == g_coopCompanion) {
@@ -8114,6 +8167,11 @@ static void coopnet_apply_combat_participant(const CoopCombatParticipant& p)
             }
         }
         object = bestCandidate;
+        if (object != NULL && g_coopHiddenUnstreamed.erase(object) != 0) {
+            Rect shownRect;
+            obj_turn_on(object, &shownRect);
+            tile_refresh_rect(&shownRect, object->elevation);
+        }
 
         // The client's own save can hold this NPC as a corpse (it was killed in
         // an earlier session on the client's side) while the host's one is
@@ -8714,6 +8772,7 @@ static void coopnet_client_apply_map_transition(const CoopMapTransition& transit
     map_reset_transition_state();
 
     g_coopClientMapLoading = true;
+    coopnet_client_forget_unstreamed();
     if (transition.rngValid) {
         int state[34];
         for (int i = 0; i < 34; i++) {
@@ -9067,6 +9126,9 @@ static void coopnet_poll_client()
 {
     coopnet_protect_companion_item_scripts();
     coopnet_client_idle_visual_sweep();
+    if (g_coopConnState == CoopConnState::Connected) {
+        coopnet_client_hide_unstreamed();
+    }
 
     // The host started a cutscene: play the same one here. It is started from this
     // spot, not from inside the message handler, because the movie runs its own loop
