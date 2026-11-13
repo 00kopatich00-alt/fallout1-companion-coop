@@ -1257,7 +1257,19 @@ static int world_map_impl(WorldMapContext ctx)
                 done = 1;
                 is_entering_townmap = 1;
             } else if ((mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_UP) != 0) {
-                if (mouse_x > 22 && mouse_x < 472 && mouse_y > 21 && mouse_y < 463) {
+                if (places_pick_active() && mouse_x > 22 && mouse_x < 472 && mouse_y > 21 && mouse_y < 463) {
+                    // Coop: the map editor's WORLD: a click on the map puts your location on that spot (no need
+                    // to travel there). A map placed before just moves; town squares are not taken.
+                    int pickX = viewport_x + mouse_x - 22;
+                    int pickY = viewport_y + mouse_y - 21;
+                    if (InCity(pickX, pickY) == -1 && places_pick_take(pickX, pickY)) {
+                        gsound_play_sfx_file("ib1p1xx1");
+                        is_entering_random_terrain = 0;
+                        is_entering_random_encounter = 0;
+                        is_entering_city = 0;
+                        done = 1;
+                    }
+                } else if (mouse_x > 22 && mouse_x < 472 && mouse_y > 21 && mouse_y < 463) {
                     if (dropbtn && hover) {
                         is_entering_city = 0;
                         gsound_play_sfx_file("ib2p1xx1");

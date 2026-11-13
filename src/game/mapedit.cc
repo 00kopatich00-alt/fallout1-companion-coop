@@ -558,7 +558,7 @@ static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "NEW: a new empty map of your own.",
     "SAVE: saves the map (also Ctrl+S).",
     "PLAY: play-test the map (the world runs); the EDIT button brings the editor back.",
-    "WORLD: put this map on the world map: travel there and click your party marker. Ctrl+WORLD: take it off.",
+    "WORLD: put this map on the world map: click the spot on the world map (again: it moves there). Ctrl+WORLD: take it off.",
     "ROOF: floors or roofs: the FLOOR tab's pictures paint the roof while this is on (yellow). Click again: floors.",
 };
 
@@ -1283,7 +1283,7 @@ static void mapedit_put_on_world_map()
     char text[200];
     snprintf(text, sizeof(text), placed
             ? "Editor: %s is on the world map now (DATA\\EDITOR\\PLACES.TXT: rename it there). Exits set to the world map lead back to it."
-            : "Editor: %s was not placed (the party marker was not clicked on an empty spot).",
+            : "Editor: %s was not placed (click an empty spot on the world map - not a town - to place it).",
         name);
     display_print(text);
 }
