@@ -63,6 +63,8 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/config.cc"
     "src/game/config.h"
     "src/game/coopnet.cc"
+    "src/game/coopnet_lan.cc"
+    "src/game/coopnet_lan.h"
     "src/game/coop_autotest.cc"
     "src/game/coop_autotest.h"
     "src/game/coopnet.h"

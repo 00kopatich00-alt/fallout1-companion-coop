@@ -1,4 +1,5 @@
 #include "game/coopnet.h"
+#include "game/coopnet_lan.h"
 
 #include "game/coop_autotest.h"
 #include <cstdarg>
@@ -2680,6 +2681,10 @@ bool coopnet_start_host(int port)
     }
     coopnet_status(COOP_STATUS_INFO, "If he can't connect, the firewall may be blocking the game:");
     coopnet_status(COOP_STATUS_INFO, "run Allow_Firewall.bat once (it asks permission first).");
+    // The router is asked to open the port (UPnP, in the background), and the game is announced on the
+    // home network (the friend's join page lists it).
+    coopnet_status(COOP_STATUS_INFO, "Asking the router to open the port (UPnP)...");
+    coopnet_lan_host_begin(port);
 
     return true;
 }
@@ -2857,6 +2862,8 @@ static void coopnet_client_attempt_failed(int errCode, const char* detail)
 
 bool coopnet_start_client(const char* ip, int port)
 {
+    // Joining: the join page's listening for home-network games is over.
+    coopnet_lan_listen_stop();
     if (g_coopRole == CoopRole::Client && g_coopConnState != CoopConnState::Idle) {
         coopnet_status(COOP_STATUS_INFO, "Already connecting/connected.");
         return true;
@@ -2947,6 +2954,8 @@ void coopnet_restore_own_settings()
 void coopnet_shutdown()
 {
     coopnet_restore_own_settings();
+    // The router's port closed again and the LAN announcement stopped (nothing when not hosting).
+    coopnet_lan_host_end();
     if (g_coopRole != CoopRole::None || g_coopConnState != CoopConnState::Idle) {
         coopnet_stage("co-op session ended (role %d, state %d)", static_cast<int>(g_coopRole), static_cast<int>(g_coopConnState));
     }
@@ -10097,6 +10106,18 @@ void coopnet_poll()
     } else if (g_coopRole == CoopRole::Host) {
         g_coopPlayerList.count = 0;
     }
+    if (g_coopRole == CoopRole::Host) {
+        // The LAN announcement (free seats), and what the router said (UPnP) into the log.
+        int freeSeats = 0;
+        for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+            freeSeats += g_coopConnState_[slot] == CoopConnState::Idle || g_coopConnState_[slot] == CoopConnState::Listening ? 1 : 0;
+        }
+        coopnet_lan_host_tick(obj_dude != NULL ? critter_name(obj_dude) : "Host", freeSeats, kCoopMaxPeers);
+        const char* routerLine = coopnet_lan_take_message();
+        if (routerLine != NULL) {
+            coopnet_status(COOP_STATUS_INFO, "%s", routerLine);
+        }
+    }
     coopnet_player_list_update();
 }
 
@@ -12059,6 +12080,17 @@ void coopnet_open_menu()
             connectedSince = 0;
         }
 
+        // The join page lists the games heard on the home network (redrawn when that list changes).
+        if (mode == COOP_MENU_JOIN && !active) {
+            CoopLanGame before[4];
+            int beforeCount = coopnet_lan_games(before, 4);
+            coopnet_lan_listen_tick();
+            CoopLanGame after[4];
+            if (coopnet_lan_games(after, 4) != beforeCount) {
+                needRedraw = true;
+            }
+        }
+
         int key = get_input();
         if (key != -1 && key != -2) {
             int lower = key;
@@ -12067,6 +12099,18 @@ void coopnet_open_menu()
             }
 
             bool joinIdle = mode == COOP_MENU_JOIN && !active;
+
+            // F1-F4: join a game from the home-network list.
+            CoopLanGame lanGames[4];
+            int lanCount = joinIdle ? coopnet_lan_games(lanGames, 4) : 0;
+            int lanPick = key == KEY_F1 ? 0 : (key == KEY_F2 ? 1 : (key == KEY_F3 ? 2 : (key == KEY_F4 ? 3 : -1)));
+            if (lanPick >= 0 && lanPick < lanCount) {
+                snprintf(ip, sizeof(ip), "%s", lanGames[lanPick].ip);
+                coopnet_menu_save_last_ip(ip);
+                coopnet_start_client(ip, lanGames[lanPick].port);
+                needRedraw = true;
+                continue;
+            }
 
             if (key == KEY_ESCAPE) {
                 done = true;
@@ -12229,6 +12273,11 @@ void coopnet_open_menu()
                             coopnet_menu_push_line(header, line, colGreen);
                         }
                     }
+                    const char* external = coopnet_lan_external_ip();
+                    if (external[0] != '\0') {
+                        snprintf(line, sizeof(line), "      %s  (over the internet: the router opened the port, no Radmin needed)", external);
+                        coopnet_menu_push_line(header, line, colGreen);
+                    }
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;
@@ -12236,6 +12285,20 @@ void coopnet_open_menu()
                         snprintf(line, sizeof(line), "Host address:   %s%s", ip, cursorOn ? "_" : " ");
                         coopnet_menu_push_line(header, line, colGreen);
                         coopnet_menu_push_line(header, "Type the numbers your friend gave you (Ctrl+V pastes), then press Enter.", colDim);
+                        // Games on the home network: one key each.
+                        CoopLanGame lanGames[4];
+                        int lanCount = coopnet_lan_games(lanGames, 4);
+                        coopnet_menu_push_line(header, "", colWhite);
+                        if (lanCount == 0) {
+                            coopnet_menu_push_line(header, "Games on your home network: none heard yet (a host on the same network shows up here).", colDim);
+                        } else {
+                            coopnet_menu_push_line(header, "Games on your home network - press the key to join:", colWhite);
+                            for (int i = 0; i < lanCount; i++) {
+                                snprintf(line, sizeof(line), "   F%d  -  %s  (%s, %d of %d seats free)", i + 1, lanGames[i].name, lanGames[i].ip,
+                                    lanGames[i].freeSeats, lanGames[i].maxSeats);
+                                coopnet_menu_push_line(header, line, colGreen);
+                            }
+                        }
                     } else if (connected) {
                         coopnet_menu_push_line(header, "Status: CONNECTED to the host", colGreen);
                     } else {
