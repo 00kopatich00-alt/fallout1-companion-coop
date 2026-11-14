@@ -1434,6 +1434,19 @@ void execute_line(const std::string& rawLine, uint32_t now)
         // chat <text>: a co-op chat line, as if typed after T.
         coopnet_chat_send(rest_of_line(line, 1).c_str());
         check_passed("chat");
+    } else if (cmd == "list_walls" && w.size() >= 3) {
+        // list_walls <first> <last>: the tile of every wall numbered first..last on this floor (cutting kits).
+        int first = atoi(w[1].c_str());
+        int last = atoi(w[2].c_str());
+        int count = 0;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            int number = o->pid & 0xFFFFFF;
+            if (FID_TYPE(o->fid) == OBJ_TYPE_WALL && o->tile >= 0 && number >= first && number <= last) {
+                result_line("NOTE wall %d tile %d x %d y %d", number, o->tile, o->tile % 200, o->tile / 200);
+                count++;
+            }
+        }
+        check_passed("list_walls " + std::to_string(count));
     } else if (cmd == "count_objects") {
         // count_objects [expected]: scenery + walls + items on this floor (the map editor's undo / paste tests).
         int count = 0;
