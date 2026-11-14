@@ -43,6 +43,19 @@ namespace fallout {
 #define LAN_PORT 29998
 #define LAN_MAGIC "FOCOOP1"
 
+// Windows networking must be started before the first socket: the main menu's join screen listens for
+// home-network games before any connection has started it.
+static void lan_network_start()
+{
+#ifdef _WIN32
+    static bool started = false;
+    if (!started) {
+        WSADATA data;
+        started = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }
+#endif
+}
+
 static void lan_nonblocking(LanSocket sock)
 {
 #ifdef _WIN32
@@ -210,6 +223,7 @@ void coopnet_lan_host_begin(int port)
     lan_upnp_state = 0;
     std::thread(lan_upnp_work, port, true).detach();
 #endif
+    lan_network_start();
     lan_beacon = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (lan_beacon != LAN_INVALID) {
         int on = 1;
@@ -264,6 +278,7 @@ static std::vector<LanHeard> lan_heard;
 void coopnet_lan_listen_tick()
 {
     if (lan_listen == LAN_INVALID) {
+        lan_network_start();
         lan_listen = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (lan_listen == LAN_INVALID) {
             return;

@@ -12649,11 +12649,31 @@ bool coopnet_main_menu_join()
     while (!done) {
         sharedFpsLimiter.mark();
 
+        // Games heard on the home network (listed below the address; F1-F4 joins one).
+        {
+            CoopLanGame before[4];
+            int beforeCount = coopnet_lan_games(before, 4);
+            coopnet_lan_listen_tick();
+            CoopLanGame after[4];
+            if (coopnet_lan_games(after, 4) != beforeCount) {
+                needRedraw = true;
+            }
+        }
+
         int key = get_input();
         if (key != -1 && key != -2) {
             int lower = key;
             if (lower >= 'A' && lower <= 'Z') {
                 lower += 'a' - 'A';
+            }
+
+            // F1-F4: that home-network game's address, then the same as Enter (CONNECT).
+            CoopLanGame lanGames[4];
+            int lanCount = coopnet_lan_games(lanGames, 4);
+            int lanPick = key == KEY_F1 ? 0 : (key == KEY_F2 ? 1 : (key == KEY_F3 ? 2 : (key == KEY_F4 ? 3 : -1)));
+            if (lanPick >= 0 && lanPick < lanCount) {
+                snprintf(ip, sizeof(ip), "%s:%d", lanGames[lanPick].ip, lanGames[lanPick].port);
+                key = KEY_RETURN;
             }
 
             if (key == KEY_ESCAPE) {
@@ -12798,11 +12818,27 @@ bool coopnet_main_menu_join()
             char addressLine[120];
             snprintf(addressLine, sizeof(addressLine), "Host address:   %s%s", ip, (lastBlink % 2) == 0 ? "_" : " ");
             text_to_buf(buf + W * addressY + pad, addressLine, W - pad, W, colGreen);
-            text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the address your friend gave you: numbers, or a name:port from a tunnel (Ctrl+V pastes), then Enter.", W - pad, W, colDim);
+            text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the address your friend gave you (numbers, or name:port", W - pad, W, colDim);
+            text_to_buf(buf + W * (addressY + 2 * lineHeight) + pad, "from a tunnel such as playit.gg), then Enter. Ctrl+V pastes.", W - pad, W, colDim);
 
             if (message[0] != '\0') {
                 int color = messageColor == 1 ? colGreen : (messageColor == 3 ? colRed : colYellow);
-                text_to_buf(buf + W * (addressY + 3 * lineHeight) + pad, message, W - pad, W, color);
+                text_to_buf(buf + W * (addressY + 3 * lineHeight + 4) + pad, message, W - pad, W, color);
+            }
+
+            // Games on the home network: no address needed.
+            CoopLanGame lanGames[4];
+            int lanCount = coopnet_lan_games(lanGames, 4);
+            int lanY = addressY + 5 * lineHeight;
+            if (lanCount == 0) {
+                text_to_buf(buf + W * lanY + pad, "Games on your home network: none heard yet.", W - pad, W, colDim);
+            } else {
+                text_to_buf(buf + W * lanY + pad, "Games on your home network - press the key to join:", W - pad, W, colGreen);
+                for (int i = 0; i < lanCount; i++) {
+                    char lanLine[120];
+                    snprintf(lanLine, sizeof(lanLine), "   F%d  -  %s  (%s)", i + 1, lanGames[i].name, lanGames[i].ip);
+                    text_to_buf(buf + W * (lanY + (i + 1) * lineHeight) + pad, lanLine, W - pad, W, colGreen);
+                }
             }
 
             const char* labels[3] = { "CONNECT  (Enter)", "NEW CHARACTER  (N)", "BACK  (Esc)" };
