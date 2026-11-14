@@ -12000,7 +12000,19 @@ enum CoopMenuMode {
     COOP_MENU_PICK = 0,
     COOP_MENU_HOST = 1,
     COOP_MENU_JOIN = 2,
+    COOP_MENU_HOST_TYPE = 3, // before hosting: how will the friend connect?
 };
+
+// The connection the host chose (its own steps are shown; every way works anyway).
+enum CoopConnType {
+    COOP_CONN_HOME = 1, // same home network: the friend picks the game from a list
+    COOP_CONN_RADMIN = 2, // Radmin / Hamachi: both run it, the friend types the 26.x / 25.x address
+    COOP_CONN_ROUTER = 3, // internet: the router opens the port (UPnP), the friend types the internet address
+    COOP_CONN_TUNNEL = 4, // internet: a tunnel such as playit.gg on the host, the friend types its name:port
+};
+static int g_coopConnType = COOP_CONN_HOME;
+static const char* const kCoopConnTypeNames[] = { "", "SAME HOME NETWORK", "RADMIN / HAMACHI", "INTERNET - ROUTER (UPnP)",
+    "INTERNET - TUNNEL (playit.gg)" };
 
 enum CoopMenuKey {
     COOP_MENU_KEY_LEFT = 4001,
@@ -12209,7 +12221,7 @@ void coopnet_open_menu()
             } else if (key == COOP_MENU_KEY_TAB_GLITCHES) {
                 page = 1;
                 needRedraw = true;
-            } else if ((lower == 'r' && !joinIdle) || (key == COOP_MENU_KEY_MIDDLE && mode != COOP_MENU_PICK)) {
+            } else if ((lower == 'r' && !joinIdle) || (key == COOP_MENU_KEY_MIDDLE && mode != COOP_MENU_PICK && mode != COOP_MENU_HOST_TYPE)) {
                 reportSaved = coopnet_write_report();
                 if (reportSaved) {
                     coopnet_status(COOP_STATUS_GOOD, "Report saved to coop_report.txt (next to the game) - send it to the mod author.");
@@ -12218,11 +12230,24 @@ void coopnet_open_menu()
                 }
                 needRedraw = true;
             } else if (mode == COOP_MENU_PICK && (lower == 'h' || key == COOP_MENU_KEY_LEFT)) {
+                // First: how will the friend connect? (hosting starts once that is picked)
+                mode = g_coopRole == CoopRole::Host ? COOP_MENU_HOST : COOP_MENU_HOST_TYPE;
+                page = 0;
+                needRedraw = true;
+            } else if (mode == COOP_MENU_HOST_TYPE && key >= '1' && key <= '4') {
+                g_coopConnType = key - '0';
                 mode = COOP_MENU_HOST;
                 page = 0;
                 if (g_coopRole == CoopRole::None) {
                     coopnet_start_host(kCoopDefaultPort);
                 }
+                needRedraw = true;
+            } else if (mode == COOP_MENU_HOST_TYPE && (lower == 'b' || key == COOP_MENU_KEY_LEFT)) {
+                mode = g_coopRole == CoopRole::Host ? COOP_MENU_HOST : COOP_MENU_PICK;
+                needRedraw = true;
+            } else if (mode == COOP_MENU_HOST && lower == 'c') {
+                // Another connection type (hosting goes on).
+                mode = COOP_MENU_HOST_TYPE;
                 needRedraw = true;
             } else if (mode == COOP_MENU_PICK && (lower == 'j' || key == COOP_MENU_KEY_MIDDLE)) {
                 mode = COOP_MENU_JOIN;
@@ -12332,6 +12357,15 @@ void coopnet_open_menu()
                     coopnet_menu_push_line(header, "", colWhite);
                     coopnet_menu_push_line(header, "   H  -  host a game", colGreen);
                     coopnet_menu_push_line(header, "   J  -  join a friend's game", colGreen);
+                } else if (mode == COOP_MENU_HOST_TYPE) {
+                    coopnet_menu_push_line(header, "HOW WILL YOUR FRIEND CONNECT?  (press the number)", colWhite);
+                    coopnet_menu_push_line(header, "", colWhite);
+                    coopnet_menu_wrap("   1  -  SAME HOME NETWORK: you both use the same router (same house). Your friend just picks your game from a list.", textWidthMax, colGreen, header);
+                    coopnet_menu_wrap("   2  -  RADMIN / HAMACHI: you both run Radmin VPN (or Hamachi) in the same network. Your friend types your 26.x address.", textWidthMax, colGreen, header);
+                    coopnet_menu_wrap("   3  -  INTERNET THROUGH YOUR ROUTER: the game asks your router to open its port (UPnP must be on in the router). Your friend types your internet address.", textWidthMax, colGreen, header);
+                    coopnet_menu_wrap("   4  -  INTERNET THROUGH A TUNNEL: you run a free tunnel such as playit.gg; nothing to set up on the router, your friend installs nothing. Your friend types the tunnel's address.", textWidthMax, colGreen, header);
+                    coopnet_menu_push_line(header, "", colWhite);
+                    coopnet_menu_wrap("Not sure? Same house: 1. Over the internet: 2 if you both have Radmin, otherwise 4.", textWidthMax, colDim, header);
                 } else if (mode == COOP_MENU_HOST) {
                     char line[160];
                     if (g_coopRole == CoopRole::Host) {
@@ -12359,24 +12393,41 @@ void coopnet_open_menu()
                             coopnet_menu_push_line(header, line, colGreen);
                         }
                     }
-                    // Every way a friend can get in, and whether each works here.
+                    // The chosen connection's own steps (every way works anyway; C picks another).
                     coopnet_menu_push_line(header, "", colWhite);
-                    coopnet_menu_push_line(header, "WAYS TO JOIN:", colWhite);
-                    coopnet_menu_wrap("   Same home network: your friend opens Join and presses F1 (no address to type).", textWidthMax, colGreen, header);
+                    snprintf(line, sizeof(line), "CONNECTION: %s      (C: change)", kCoopConnTypeNames[g_coopConnType]);
+                    coopnet_menu_push_line(header, line, colWhite);
                     const char* external = coopnet_lan_external_ip();
                     int router = coopnet_lan_upnp_state();
-                    if (router == 1 && external[0] != '\0') {
-                        snprintf(line, sizeof(line), "   Internet, no Radmin: the router opened the port - your friend types %s", external);
-                        coopnet_menu_wrap(line, textWidthMax, colGreen, header);
-                    } else if (router == 1) {
-                        coopnet_menu_wrap("   Internet, no Radmin: the router opened the port (your address: see whatismyip.com).", textWidthMax, colGreen, header);
-                    } else if (router == 0) {
-                        coopnet_menu_wrap("   Internet, no Radmin: asking your router to open the port (UPnP)...", textWidthMax, colYellow, header);
+                    if (g_coopConnType == COOP_CONN_HOME) {
+                        coopnet_menu_wrap("   Your friend opens CO-OP > Join and presses F1 on your game in the list. Nothing to type.", textWidthMax, colGreen, header);
+                    } else if (g_coopConnType == COOP_CONN_RADMIN) {
+                        const char* radmin = NULL;
+                        for (int i = 0; i < hostIpCount; i++) {
+                            if (strstr(hostIps[i], "Radmin") != NULL || strstr(hostIps[i], "Hamachi") != NULL) {
+                                radmin = hostIps[i];
+                            }
+                        }
+                        coopnet_menu_wrap("   1. You both start Radmin VPN (or Hamachi) and are in the same network there.", textWidthMax, colGreen, header);
+                        snprintf(line, sizeof(line), "   2. Your friend types in Join: %s", radmin != NULL ? radmin : "your 26.x address (start Radmin first: none is up yet)");
+                        coopnet_menu_wrap(line, textWidthMax, radmin != NULL ? colGreen : colYellow, header);
+                    } else if (g_coopConnType == COOP_CONN_ROUTER) {
+                        if (router == 1 && external[0] != '\0') {
+                            snprintf(line, sizeof(line), "   The router opened the port. Your friend types in Join: %s", external);
+                            coopnet_menu_wrap(line, textWidthMax, colGreen, header);
+                        } else if (router == 1) {
+                            coopnet_menu_wrap("   The router opened the port. Your friend types your internet address (see whatismyip.com).", textWidthMax, colGreen, header);
+                        } else if (router == 0) {
+                            coopnet_menu_wrap("   Asking your router to open the port (UPnP)... a few seconds.", textWidthMax, colYellow, header);
+                        } else {
+                            coopnet_menu_wrap("   Your router did not open the port. Switch UPnP on in the router's settings and host again - or press C and choose 4 (tunnel): it needs no router.", textWidthMax, colYellow, header);
+                        }
                     } else {
-                        coopnet_menu_wrap("   Internet, no Radmin: your router did not open the port (switch UPnP on in its settings),", textWidthMax, colDim, header);
-                        coopnet_menu_wrap("      or use a free tunnel such as playit.gg: run it on this PC, your friend types its address (name:port).", textWidthMax, colDim, header);
+                        coopnet_menu_wrap("   1. Get playit.gg (free) on this PC and start it; it shows a link to set it up once.", textWidthMax, colGreen, header);
+                        coopnet_menu_wrap("   2. Add a tunnel there: TCP, local port 29999.", textWidthMax, colGreen, header);
+                        coopnet_menu_wrap("   3. playit shows an address like name.ply.gg:12345 - your friend types exactly that in Join.", textWidthMax, colGreen, header);
                     }
-                    coopnet_menu_wrap("   Radmin / Hamachi: your friend types the 26.x / 25.x address above.", textWidthMax, colGreen, header);
+                    coopnet_menu_wrap("   (The other ways work at the same time: the home-network list, a Radmin address.)", textWidthMax, colDim, header);
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;
@@ -12464,6 +12515,9 @@ void coopnet_open_menu()
             if (mode == COOP_MENU_PICK) {
                 leftLabel = "HOST  (H)";
                 middleLabel = "JOIN  (J)";
+            } else if (mode == COOP_MENU_HOST_TYPE) {
+                leftLabel = "BACK  (B)";
+                middleLabel = "";
             } else if (mode == COOP_MENU_HOST) {
                 leftLabel = "STOP HOSTING  (S)";
                 middleLabel = "SAVE REPORT  (R)";
@@ -12817,6 +12871,9 @@ bool coopnet_main_menu_join()
             int addressY = listTop + maxRows * lineHeight + 16;
             char addressLine[120];
             snprintf(addressLine, sizeof(addressLine), "Host address:   %s%s", ip, (lastBlink % 2) == 0 ? "_" : " ");
+            // How to connect: the two ways, side by side.
+            text_to_buf(buf + W * (addressY - lineHeight - 4) + pad,
+                "HOW TO CONNECT:  home network - F1 below;  otherwise type the address.", W - pad, W, colWhite);
             text_to_buf(buf + W * addressY + pad, addressLine, W - pad, W, colGreen);
             text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the address your friend gave you (numbers, or name:port", W - pad, W, colDim);
             text_to_buf(buf + W * (addressY + 2 * lineHeight) + pad, "from a tunnel such as playit.gg), then Enter. Ctrl+V pastes.", W - pad, W, colDim);
