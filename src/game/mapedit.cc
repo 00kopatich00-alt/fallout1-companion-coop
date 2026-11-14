@@ -69,7 +69,9 @@ enum {
     VIEW_FAVS,
     VIEW_COUNT,
 };
-static const char* const mapedit_view_labels[VIEW_COUNT] = { "FLOOR", "WALL", "SCEN", "ITEM", "CRIT", "MISC", "SETS", "FAVS" };
+static const char* const mapedit_view_labels[VIEW_COUNT] = { "GROUND", "WALLS", "THINGS", "ITEMS", "PEOPLE", "EXITS", "KITS", "FAVS" };
+// The tabs: two rows of four.
+#define MAPEDIT_TAB_COLUMNS 4
 static const int mapedit_view_types[VIEW_COUNT] = { OBJ_TYPE_TILE, OBJ_TYPE_WALL, OBJ_TYPE_SCENERY, OBJ_TYPE_ITEM, OBJ_TYPE_CRITTER,
     OBJ_TYPE_MISC, -1, -1 };
 
@@ -342,6 +344,93 @@ static std::vector<std::string> mapedit_set_names()
     return names;
 }
 
+// ---- SHOW: things and items by kind (no hunting through a thousand pictures) ----
+// A kind is a list of word parts its names contain, English and Russian (the game's names follow its language).
+typedef struct MapeditCategory {
+    const char* name;
+    const char* words; // English and Russian (UTF-8) word parts, separated by '|'
+} MapeditCategory;
+
+static const MapeditCategory mapedit_categories[] = {
+    { "ALL", "" },
+    { "TENTS & CAMP", "tent|yurt|camp|bedroll|sleeping|\xEF\xE0\xEB\xE0\xF2|\xFE\xF0\xF2|\xEB\xE0\xE3\xE5\xF0|\xF1\xEF\xE0\xEB\xFC\xED" },
+    { "ROCKS & CAVES", "rock|stone|boulder|stalag|cave|cliff|crag|mound|\xEA\xE0\xEC\xE5\xED|\xEA\xE0\xEC\xED|\xE2\xE0\xEB\xF3\xED|\xF1\xF2\xE0\xEB\xE0\xE3|\xF1\xF2\xE0\xEB\xE0\xEA|\xEF\xE5\xF9\xE5\xF0|\xF1\xEA\xE0\xEB|\xF3\xF2\xE5\xF1|\xF5\xEE\xEB\xEC" },
+    { "PLANTS", "tree|bush|cactus|plant|grass|weed|shrub|stump|\xE4\xE5\xF0\xE5\xE2|\xEA\xF3\xF1\xF2|\xEA\xE0\xEA\xF2\xF3\xF1|\xF0\xE0\xF1\xF2\xE5\xED|\xF2\xF0\xE0\xE2|\xEF\xE5\xED\xFC|\xF1\xEE\xF0\xED\xFF\xEA" },
+    { "FURNITURE", "table|chair|bed|desk|shelf|couch|stool|bench|cabinet|dresser|sofa|\xF1\xF2\xEE\xEB|\xF1\xF2\xF3\xEB|\xEA\xF0\xEE\xE2\xE0\xF2|\xEF\xEE\xEB\xEA|\xE4\xE8\xE2\xE0\xED|\xF2\xE0\xE1\xF3\xF0\xE5\xF2|\xF1\xEA\xE0\xEC\xFC|\xF8\xEA\xE0\xF4|\xEA\xEE\xEC\xEE\xE4" },
+    { "CONTAINERS", "box|crate|chest|locker|bag|safe|bookcase|refrigerator|fridge|\xFF\xF9\xE8\xEA|\xF1\xF3\xED\xE4\xF3\xEA|\xF1\xF3\xEC\xEA|\xF1\xE5\xE9\xF4|\xF5\xEE\xEB\xEE\xE4\xE8\xEB\xFC\xED|\xEA\xEE\xED\xF2\xE5\xE9\xED\xE5\xF0" },
+    { "BARRELS & JUNK", "barrel|junk|scrap|tire|debris|trash|can|garbage|pipe|\xE1\xEE\xF7\xEA|\xE1\xEE\xF7\xEE\xED|\xF5\xEB\xE0\xEC|\xEC\xF3\xF1\xEE\xF0|\xEF\xEE\xEA\xF0\xFB\xF8|\xF8\xE8\xED|\xEE\xE1\xEB\xEE\xEC\xEA|\xF2\xF0\xF3\xE1" },
+    { "LIGHTS & FIRE", "light|lamp|fire|torch|flare|candle|lantern|\xEB\xE0\xEC\xEF|\xF1\xE2\xE5\xF2|\xEE\xE3\xEE\xED|\xEE\xE3\xED|\xF4\xE0\xEA\xE5\xEB|\xF1\xE2\xE5\xF7|\xF4\xEE\xED\xE0\xF0|\xEA\xEE\xF1\xF2\xE5\xF0|\xEA\xEE\xF1\xF2\xB8\xF0" },
+    { "DOORS & GATES", "door|gate|hatch|\xE4\xE2\xE5\xF0|\xE2\xEE\xF0\xEE\xF2|\xEB\xFE\xEA" },
+    { "MACHINES", "computer|terminal|machine|console|generator|pump|robot|panel|reactor|\xEA\xEE\xEC\xEF\xFC\xFE\xF2|\xF2\xE5\xF0\xEC\xE8\xED\xE0\xEB|\xEC\xE0\xF8\xE8\xED|\xEA\xEE\xED\xF1\xEE\xEB|\xE3\xE5\xED\xE5\xF0\xE0\xF2\xEE\xF0|\xED\xE0\xF1\xEE\xF1|\xF0\xEE\xE1\xEE\xF2|\xEF\xE0\xED\xE5\xEB|\xF0\xE5\xE0\xEA\xF2\xEE\xF0" },
+    { "VEHICLES & WRECKS", "car|truck|bus|wreck|vehicle|motorcycle|\xE0\xE2\xF2\xEE\xEC\xEE\xE1|\xE3\xF0\xF3\xE7\xEE\xE2|\xE0\xE2\xF2\xEE\xE1\xF3\xF1|\xEE\xE1\xEB\xEE\xEC\xEA\xE8 \xEC\xE0\xF8|\xEC\xEE\xF2\xEE\xF6\xE8\xEA\xEB|\xEC\xE0\xF8\xE8\xED" },
+    { "BONES & BODIES", "bone|skull|skeleton|body|corpse|\xEA\xEE\xF1\xF2|\xF7\xE5\xF0\xE5\xEF|\xF1\xEA\xE5\xEB\xE5\xF2|\xF2\xF0\xF3\xEF|\xF2\xE5\xEB\xEE" },
+};
+static const int mapedit_category_count = sizeof(mapedit_categories) / sizeof(mapedit_categories[0]);
+static int mapedit_category = 0;
+
+// The keywords above are already in the game's letters (the Russian ones as cp1251 byte codes: the compiler
+// reads this file in the Windows codepage, so UTF-8 Russian in the source came out garbled).
+static std::string mapedit_game_letters(const char* text)
+{
+    return text;
+}
+
+// Small letters, Russian ones too (cp1251: capitals 0xC0-0xDF, then 0xE0-0xFF; 0xA8 / 0xB8).
+static std::string mapedit_lower_all(const std::string& text)
+{
+    std::string out = text;
+    for (char& ch : out) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (c >= 'A' && c <= 'Z') {
+            ch = static_cast<char>(c + 32);
+        } else if (c >= 0xC0 && c <= 0xDF) {
+            ch = static_cast<char>(c + 32);
+        } else if (c == 0xA8) {
+            ch = static_cast<char>(0xB8);
+        }
+    }
+    return out;
+}
+
+static bool mapedit_category_applies()
+{
+    return mapedit_view == VIEW_SCENERY || mapedit_view == VIEW_ITEM;
+}
+
+static bool mapedit_in_category(const std::string& name)
+{
+    if (mapedit_category <= 0 || mapedit_category >= mapedit_category_count) {
+        return true;
+    }
+    static std::vector<std::vector<std::string>> words;
+    if (words.empty()) {
+        for (int index = 0; index < mapedit_category_count; index++) {
+            std::vector<std::string> parts;
+            std::string all = mapedit_game_letters(mapedit_categories[index].words);
+            size_t start = 0;
+            while (start <= all.size()) {
+                size_t bar = all.find('|', start);
+                std::string part = all.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+                if (!part.empty()) {
+                    parts.push_back(part);
+                }
+                if (bar == std::string::npos) {
+                    break;
+                }
+                start = bar + 1;
+            }
+            words.push_back(parts);
+        }
+    }
+    std::string lower = mapedit_lower_all(name);
+    for (const std::string& word : words[mapedit_category]) {
+        if (lower.find(word) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void mapedit_build_entries()
 {
     mapedit_entries.clear();
@@ -404,7 +493,7 @@ static void mapedit_build_entries()
     int type = mapedit_view_types[mapedit_view];
     int count = mapedit_count_of(type);
     for (int index = 1; index <= count; index++) {
-        if (matches(type, index)) {
+        if (matches(type, index) && (!mapedit_category_applies() || mapedit_in_category(mapedit_name_of(type, index)))) {
             MapeditEntry entry;
             entry.type = type;
             entry.index = index;
@@ -459,16 +548,18 @@ static std::string mapedit_picked_name()
 #define MAPEDIT_PANEL_MARGIN 16
 #define MAPEDIT_TAB_Y 2
 #define MAPEDIT_TAB_HEIGHT 15
-#define MAPEDIT_FIND_Y 20
-#define MAPEDIT_INFO_Y 38
-#define MAPEDIT_GRID_Y 66
+#define MAPEDIT_FIND_Y 36
+// The SHOW: line (things and items by kind) under FIND.
+#define MAPEDIT_CATEGORY_Y 54
+#define MAPEDIT_INFO_Y 72
+#define MAPEDIT_GRID_Y 98
 #define MAPEDIT_CELL_WIDTH 70
 #define MAPEDIT_CELL_HEIGHT 58
 #define MAPEDIT_CELL_GAP 2
 #define MAPEDIT_CELL_COLUMNS 3
 #define MAPEDIT_MAX_CELLS 48
 #define MAPEDIT_BUTTON_HEIGHT 17
-#define MAPEDIT_BUTTON_ROWS 5
+#define MAPEDIT_BUTTON_ROWS 4
 #define MAPEDIT_BUTTON_COLUMNS 3
 
 #define MAPEDIT_CELL_EVENT 0x6000
@@ -481,6 +572,8 @@ static std::string mapedit_picked_name()
 #define MAPEDIT_BACK_EVENT 0x6403
 // The mouse over a picture: its full name in the info line (0x6780: the mouse left it).
 #define MAPEDIT_CELL_HOVER_EVENT 0x6700
+// The SHOW: line clicked: the next kind of things / items.
+#define MAPEDIT_CATEGORY_EVENT 0x6404
 
 enum {
     BUTTON_PLACE,
@@ -522,16 +615,16 @@ static const char* const mapedit_button_labels[BUTTON_COUNT] = {
 #define MAPEDIT_BUTTON_SLOTS (MAPEDIT_BUTTON_ROWS * MAPEDIT_BUTTON_COLUMNS)
 #define BUTTON_PAGE BUTTON_COUNT
 static const int mapedit_button_pages[2][MAPEDIT_BUTTON_SLOTS] = {
+    // The everyday ones.
     { BUTTON_PLACE, BUTTON_ERASE, BUTTON_MOVE,
         BUTTON_TURN, BUTTON_SELECT, BUTTON_NPC,
         BUTTON_UNDO, BUTTON_SAVE, BUTTON_PLAY,
-        BUTTON_MAPS, BUTTON_NEW, BUTTON_WORLD,
-        BUTTON_FILL, BUTTON_BRUSH, BUTTON_PAGE },
-    { BUTTON_START, BUTTON_EXIT, BUTTON_ROPE,
-        BUTTON_FIND, BUTTON_FAV, BUTTON_SET,
-        BUTTON_DELETE, BUTTON_LIGHT, BUTTON_MUSIC,
-        BUTTON_ROOF, -1, -1,
-        -1, -1, BUTTON_PAGE },
+        BUTTON_MAPS, BUTTON_NEW, BUTTON_PAGE },
+    // MORE... (ROPE and FIND are gone from the panel: too rarely needed to cost a button)
+    { BUTTON_START, BUTTON_EXIT, BUTTON_WORLD,
+        BUTTON_FILL, BUTTON_BRUSH, BUTTON_ROOF,
+        BUTTON_LIGHT, BUTTON_MUSIC, BUTTON_DELETE,
+        BUTTON_FAV, BUTTON_SET, BUTTON_PAGE },
 };
 static int mapedit_button_page = 0;
 
@@ -671,17 +764,24 @@ static void mapedit_panel_draw()
     int oldFont = text_curr();
     text_font(101);
 
-    // The tabs.
-    int tabWidth = (MAPEDIT_PANEL_WIDTH - 4) / VIEW_COUNT;
+    // The tabs: two rows of four, full words.
+    int tabWidth = (MAPEDIT_PANEL_WIDTH - 4) / MAPEDIT_TAB_COLUMNS;
     for (int view = 0; view < VIEW_COUNT; view++) {
-        int tabX = 2 + view * tabWidth;
+        int tabX = 2 + (view % MAPEDIT_TAB_COLUMNS) * tabWidth;
+        int tabY = MAPEDIT_TAB_Y + (view / MAPEDIT_TAB_COLUMNS) * (MAPEDIT_TAB_HEIGHT + 1);
         bool picked = view == mapedit_view;
-        if (picked) {
-            draw_box(buf, pitch, tabX, MAPEDIT_TAB_Y, tabX + tabWidth - 2, MAPEDIT_TAB_Y + MAPEDIT_TAB_HEIGHT - 1, green);
-        }
+        draw_box(buf, pitch, tabX, tabY, tabX + tabWidth - 2, tabY + MAPEDIT_TAB_HEIGHT - 1, picked ? green : grey);
         std::string label = mapedit_fit(mapedit_view_labels[view], tabWidth - 3);
-        text_to_buf(buf + pitch * (MAPEDIT_TAB_Y + 4) + tabX + (tabWidth - text_width(label.c_str())) / 2, label.c_str(), tabWidth, pitch,
+        text_to_buf(buf + pitch * (tabY + 4) + tabX + (tabWidth - text_width(label.c_str())) / 2, label.c_str(), tabWidth, pitch,
             picked ? green : grey);
+    }
+
+    // SHOW: (things and items) one kind at a time -- click to go through them.
+    if (mapedit_category_applies()) {
+        std::string show = std::string("SHOW: ") + mapedit_categories[mapedit_category].name + "   (click: next kind)";
+        draw_box(buf, pitch, 2, MAPEDIT_CATEGORY_Y, MAPEDIT_PANEL_WIDTH - 3, MAPEDIT_CATEGORY_Y + 14, mapedit_category != 0 ? yellow : grey);
+        text_to_buf(buf + pitch * (MAPEDIT_CATEGORY_Y + 3) + 5, mapedit_fit(show, MAPEDIT_PANEL_WIDTH - 12).c_str(), MAPEDIT_PANEL_WIDTH - 10,
+            pitch, mapedit_category != 0 ? yellow : grey);
     }
 
     // FIND.
@@ -815,10 +915,12 @@ static void mapedit_panel_open()
         win_register_button(mapedit_panel, x, y, MAPEDIT_CELL_WIDTH, MAPEDIT_CELL_HEIGHT, MAPEDIT_CELL_HOVER_EVENT + cell,
             MAPEDIT_CELL_HOVER_EVENT + 0x80, -1, MAPEDIT_CELL_EVENT + cell, NULL, NULL, NULL, 0);
     }
-    int tabWidth = (MAPEDIT_PANEL_WIDTH - 4) / VIEW_COUNT;
+    int tabWidth = (MAPEDIT_PANEL_WIDTH - 4) / MAPEDIT_TAB_COLUMNS;
+    win_register_button(mapedit_panel, 2, MAPEDIT_CATEGORY_Y, MAPEDIT_PANEL_WIDTH - 4, 15, -1, -1, -1, MAPEDIT_CATEGORY_EVENT, NULL, NULL, NULL, 0);
     for (int view = 0; view < VIEW_COUNT; view++) {
-        win_register_button(mapedit_panel, 2 + view * tabWidth, MAPEDIT_TAB_Y, tabWidth - 1, MAPEDIT_TAB_HEIGHT, -1, -1, -1, MAPEDIT_TAB_EVENT + view,
-            NULL, NULL, NULL, 0);
+        win_register_button(mapedit_panel, 2 + (view % MAPEDIT_TAB_COLUMNS) * tabWidth,
+            MAPEDIT_TAB_Y + (view / MAPEDIT_TAB_COLUMNS) * (MAPEDIT_TAB_HEIGHT + 1), tabWidth - 1, MAPEDIT_TAB_HEIGHT, -1, -1, -1,
+            MAPEDIT_TAB_EVENT + view, NULL, NULL, NULL, 0);
     }
     win_register_button(mapedit_panel, 2, MAPEDIT_FIND_Y, MAPEDIT_PANEL_WIDTH - 4, 16, -1, -1, -1, MAPEDIT_FIND_EVENT, NULL, NULL, NULL, 0);
     int pageY = mapedit_buttons_y - 14;
@@ -2523,6 +2625,12 @@ bool mapedit_handle_key(int eventCode)
     }
 
     switch (eventCode) {
+    case MAPEDIT_CATEGORY_EVENT:
+        if (mapedit_category_applies()) {
+            mapedit_category = (mapedit_category + 1) % mapedit_category_count;
+            mapedit_refresh_list(false);
+        }
+        return true;
     case MAPEDIT_FIND_EVENT:
         mapedit_search.clear();
         mapedit_refresh_list(false);
