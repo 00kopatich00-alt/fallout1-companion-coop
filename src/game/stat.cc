@@ -208,6 +208,12 @@ int stat_level(Object* critter, int stat)
         case STAT_AGE:
             value += game_time() / GAME_TIME_TICKS_PER_YEAR;
             break;
+        case STAT_MAXIMUM_HIT_POINTS:
+            // Coop: Improvements > TOUGH NPCS (Fallout Fixt): everyone but the players and their party.
+            if (game_tough_npc(critter)) {
+                value *= 2;
+            }
+            break;
         }
 
         value = std::clamp(value, stat_data[stat].minimumValue, stat_data[stat].maximumValue);

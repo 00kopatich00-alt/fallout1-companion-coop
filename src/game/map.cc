@@ -16,6 +16,7 @@
 #include "game/cycle.h"
 #include "game/editor.h"
 #include "game/game.h"
+#include "game/stat.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
 #include "game/gmovie.h"
@@ -1118,6 +1119,17 @@ static int map_age_dead_critters()
     // if (!wmMapDeadBodiesAge()) {
     //     return 0;
     // }
+
+    // Coop: Improvements > TOUGH NPCS -- the map's critters still at their normal full hit points get
+    // the doubled ones (new critters get them anyway; a wounded one heals up to them).
+    for (Object* obj = obj_find_first(); obj != NULL; obj = obj_find_next()) {
+        if (game_tough_npc(obj) && !critter_is_dead(obj)) {
+            int maximum = stat_level(obj, STAT_MAXIMUM_HIT_POINTS);
+            if (obj->data.critter.hp * 2 == maximum) {
+                obj->data.critter.hp = maximum;
+            }
+        }
+    }
 
     int hoursSinceLastVisit = (game_time() - map_data.lastVisitTime) / GAME_TIME_TICKS_PER_HOUR;
     if (hoursSinceLastVisit == 0) {

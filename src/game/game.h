@@ -3,6 +3,7 @@
 
 #include "game/game_vars.h"
 #include "game/message.h"
+#include "game/object_types.h"
 #include "plib/db/db.h"
 
 namespace fallout {
@@ -30,6 +31,7 @@ extern DB_DATABASE* critter_db_handle;
 extern bool game_fixt_version;
 // Autotest only: the Fixt extras' options work on the Original data too (the test rigs have no DATA_FIXT).
 extern bool game_test_extras;
+bool game_tough_npc(Object* critter);
 
 // Coop: the game runs the 1997 Fallout demo (mod menu: PLAY THE DEMO) instead of the full game.
 extern bool game_demo_version;

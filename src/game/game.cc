@@ -127,6 +127,16 @@ int game_user_wants_to_quit = 0;
 bool game_fixt_version = false;
 bool game_test_extras = false;
 
+// Improvements > TOUGH NPCS: does this critter get twice the hit points?
+bool game_tough_npc(Object* critter)
+{
+    if (critter == NULL || critter == obj_dude || PID_TYPE(critter->pid) != OBJ_TYPE_CRITTER
+        || coopnet_is_companion(critter) || isPartyMember(critter)) {
+        return false;
+    }
+    return game_improvement("tough_npcs", false);
+}
+
 bool game_demo_version = false;
 
 bool game_cheated = false;
