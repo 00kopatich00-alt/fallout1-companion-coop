@@ -476,16 +476,17 @@ static bool improvement_setting(const char* key, bool fallback)
 static bool main_menu_improvements()
 {
     static const char* const keys[] = { "auto_doors", "push", "restock", "companion_levels", "after_ending", "take_all",
-        "item_highlight", "party_control", "coop_revive", "tough_npcs", "fixt_ui", "fixt_sfx", "fixt_smoking" };
+        "item_highlight", "party_control", "coop_revive", "tough_npcs", "survival", "fixt_ui", "fixt_sfx", "fixt_smoking" };
     static const char* const names[] = { "DOORS", "PUSH", "RESTOCK", "PARTY LEVELS", "AFTER ENDING", "TAKE ALL",
-        "HIGHLIGHT", "PARTY CONTROL", "CO-OP REVIVE", "TOUGH NPCS (2X HP)", "FIXT LOOK", "FIXT SOUNDS", "FIXT SMOKING" };
+        "HIGHLIGHT", "PARTY CONTROL", "CO-OP REVIVE", "TOUGH NPCS (2X HP)", "SURVIVAL (HUNGER/THIRST)", "FIXT LOOK", "FIXT SOUNDS", "FIXT SMOKING" };
     // PARTY CONTROL is off unless switched on: it is to be redone the Fallout 2 way.
     // CO-OP REVIVE (off unless switched on; the host's setting counts): in a co-op fight a fallen player is
     // knocked out instead of dying while a teammate stands, and gets up when healed.
     // TOUGH NPCS (off unless switched on; for co-op with more guns on the enemy): everyone but the players
     // and their party has twice the hit points.
-    static const bool defaults[] = { true, true, true, true, true, true, true, false, false, false, true, true, false };
-    const int count = 13;
+    // SURVIVAL (off unless switched on): a mild New Vegas-style hunger and thirst (survival.cc).
+    static const bool defaults[] = { true, true, true, true, true, true, true, false, false, false, false, true, true, false };
+    const int count = 14;
     bool rebuild = false;
     // The hero's looks (Fallout Et Tu's Hero Appearance packs, DATA_LOOKS): cycled, the game rebuilt with them.
     static const char* const maleLooks[] = { "DEFAULT", "BALD", "LONG HAIR", "DARK SKIN" };

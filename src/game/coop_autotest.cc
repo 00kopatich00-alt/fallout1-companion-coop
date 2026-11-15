@@ -22,6 +22,7 @@
 #include "game/actions.h"
 #include "game/anim.h"
 #include "game/game.h"
+#include "game/survival.h"
 #include "game/gdialog.h"
 #include "game/npcs.h"
 #include "game/places.h"
@@ -1329,6 +1330,19 @@ void execute_line(const std::string& rawLine, uint32_t now)
     } else if (cmd == "cursor" && w.size() >= 2) {
         gmouse_3d_set_mode(w[1] == "attack" ? GAME_MOUSE_MODE_CROSSHAIR : GAME_MOUSE_MODE_MOVE);
         check_passed("cursor " + w[1]);
+    } else if (cmd == "survival_road") {
+        // survival_road: the game time since the needs' last update counts as spent on the road (no town water).
+        survival_map_leaving();
+        check_passed("survival_road");
+    } else if (cmd == "survival" && w.size() >= 3) {
+        // survival <hunger> <thirst>: set the needs (-1 keeps one); the result line shows them.
+        int hunger = atoi(w[1].c_str());
+        int thirst = atoi(w[2].c_str());
+        survival_debug_set(hunger < 0 ? survival_hunger_value() : hunger, thirst < 0 ? survival_thirst_value() : thirst);
+        result_line("NOTE survival hunger %d thirst %d ST %d PE %d EN %d AG %d", survival_hunger_value(), survival_thirst_value(),
+            stat_level(obj_dude, STAT_STRENGTH), stat_level(obj_dude, STAT_PERCEPTION), stat_level(obj_dude, STAT_ENDURANCE),
+            stat_level(obj_dude, STAT_AGILITY));
+        check_passed("survival " + w[1] + " " + w[2]);
     } else if (cmd == "extras" && w.size() >= 2) {
         // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.
         game_test_extras = w[1] == "on";

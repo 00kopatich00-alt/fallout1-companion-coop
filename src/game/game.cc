@@ -1,4 +1,5 @@
 #include "game/game.h"
+#include "game/survival.h"
 
 #include <ctype.h>
 #include <filesystem>
@@ -301,6 +302,8 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
     // Coop: the mod's achievements, checked in the background (after the input system is up: it starts with
     // an empty list of background tasks). Every start, the demo's and Fixt's too.
     achieve_init();
+    // Coop: Improvements > SURVIVAL (hunger and thirst), checked in the background too.
+    survival_init();
 
     if (gmouse_init() != 0) {
         debug_printf("Failed on gmouse_init\n");

@@ -17,6 +17,7 @@
 #include "game/editor.h"
 #include "game/game.h"
 #include "game/stat.h"
+#include "game/survival.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
 #include "game/gmovie.h"
@@ -840,6 +841,8 @@ int map_load(char* file_name)
     MapLoadingOwnScope ownScope(map_is_own_name(file_name));
     CoopMapLoadScope coopScope;
     coopnet_note_map_load_begin();
+    // Coop: Improvements > SURVIVAL -- the time since the last update was spent on the road.
+    survival_map_leaving();
     int rc;
     DB_FILE* stream;
     char* extension;
@@ -882,6 +885,8 @@ int map_load(char* file_name)
     // Coop: merchants restock, companions get their levels (improve.cc).
     if (rc == 0) {
         improve_map_entered();
+        // Coop: Improvements > SURVIVAL -- a town has water.
+        survival_map_entered();
         // Coop: maps of your own -- the name is the file's by now: characters lying sick or dead (npcs.h),
         // the light of dark caves and rope holes (mapcfg.h).
         npcs_map_entered();

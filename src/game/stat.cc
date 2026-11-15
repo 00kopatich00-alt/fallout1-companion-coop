@@ -1,5 +1,6 @@
 #include "game/improve.h"
 #include "game/stat.h"
+#include "game/survival.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -215,6 +216,9 @@ int stat_level(Object* critter, int stat)
             }
             break;
         }
+
+        // Coop: Improvements > SURVIVAL -- hunger and thirst (survival.cc).
+        value -= survival_penalty(critter, stat);
 
         value = std::clamp(value, stat_data[stat].minimumValue, stat_data[stat].maximumValue);
     } else {

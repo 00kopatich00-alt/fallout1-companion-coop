@@ -135,6 +135,7 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/clues.cc"
     "src/game/clues.h"
     "src/game/achieve.cc"
+    "src/game/survival.cc"
     "src/game/achieve.h"
     "src/game/npcs.cc"
     "src/game/npcs.h"

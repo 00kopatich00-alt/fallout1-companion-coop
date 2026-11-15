@@ -1,4 +1,5 @@
 #include "game/item.h"
+#include "game/survival.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -2268,6 +2269,9 @@ int item_d_take_drug(Object* critter, Object* item)
     }
 
     proto_ptr(item->pid, &proto);
+
+    // Coop: Improvements > SURVIVAL -- food and drink feed the player (survival.cc).
+    survival_consumed(critter, item->pid);
 
     wd_obj = critter;
     wd_gvar = pid_to_gvar(item->pid);
