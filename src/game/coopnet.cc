@@ -5676,6 +5676,17 @@ static void coopnet_host_check_downed()
 // all), same as obj_dude's own death already is (see main.cc). Ends the
 // host's own game exactly the same way -- game_user_wants_to_quit, checked
 // by main_game_loop()'s own while condition -- and tells the client first.
+// Co-op death mode (host's F9 screen, key D; Fallout Fixt only): shared death
+// (anyone dies -> everyone's game is over) or permadeath (a friend who dies is
+// gone for good and the rest play on; the host dying still ends it for all).
+static bool coopnet_permadeath()
+{
+    return game_improvement("coop_permadeath", false);
+}
+
+static void coopnet_host_permadeath_forget();
+static void coopnet_client_bury_character();
+
 static void coopnet_host_check_companion_death()
 {
     if (g_coopCompanionGameOverSent || g_coopCompanion == NULL) {
@@ -5687,6 +5698,21 @@ static void coopnet_host_check_companion_death()
     }
 
     g_coopCompanionGameOverSent = true;
+
+    if (coopnet_permadeath()) {
+        debug_printf("\nCoop: companion died (permadeath), the game goes on\n");
+        if (g_coopConnState == CoopConnState::Connected) {
+            CoopGameOver gameOver;
+            gameOver.reason = COOP_GAME_OVER_PERMADEATH;
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_GAME_OVER, &gameOver, sizeof(gameOver));
+        }
+        coopnet_host_permadeath_forget();
+        char text[120];
+        snprintf(text, sizeof(text), "%s has died for good.", critter_name(g_coopCompanion));
+        coopnet_downed_say(text);
+        return;
+    }
+
     debug_printf("\nCoop: companion died, ending shared game\n");
     coopnet_notify_game_over(COOP_GAME_OVER_COMPANION_DIED);
 
@@ -9810,6 +9836,9 @@ static void coopnet_poll_client()
 
                 debug_printf("\nCoop: received GAME_OVER (reason=%d)\n", gameOver.reason);
                 coopnet_remote_client_abort();
+                if (gameOver.reason == COOP_GAME_OVER_PERMADEATH) {
+                    coopnet_client_bury_character();
+                }
 
                 // Same real death cutscene/narration obj_dude's own death
                 // triggers on the host -- requested directly: both players
@@ -10813,6 +10842,54 @@ static bool coopnet_host_read_profile(const char* path)
 // no COOP.DAT of its own (a slot's own file always wins, so loading an older
 // save rolls the client back with the host, like single player).
 static const char* const kCoopAutosavePath = "SAVEGAME\\COOP_AUTO.DAT";
+
+// The real file behind a game path (one in the patches folder: saves, COOPCHARS).
+static void coopnet_game_file_path(const char* path, char* out, size_t outSize)
+{
+    char* patches = NULL;
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches) && patches != NULL) {
+        snprintf(out, outSize, "%s\\%s", patches, path);
+    } else {
+        snprintf(out, outSize, "%s", path);
+    }
+}
+
+// Host, permadeath: the seat's character is gone -- nothing of it is brought back
+// when that friend joins again (the autosaved copy, the record in memory).
+static void coopnet_host_permadeath_forget()
+{
+    char slotPath[96];
+    coopnet_slot_profile_path(kCoopAutosavePath, slotPath, sizeof(slotPath));
+    char file[COMPAT_MAX_PATH];
+    coopnet_game_file_path(slotPath, file, sizeof(file));
+    remove(file);
+    memset(&g_coopHostCharRecord, 0, sizeof(g_coopHostCharRecord));
+    memset(&g_coopHostJoinBaseline, 0, sizeof(g_coopHostJoinBaseline));
+    g_coopHostProfileValid = false;
+}
+
+// Client, permadeath: the character file is renamed to .DED -- the join screen no
+// longer lists it (kept on disk, not deleted, in case of a mistake).
+static void coopnet_client_bury_character()
+{
+    if (g_coopActiveCharPath[0] == '\0') {
+        return;
+    }
+    char from[COMPAT_MAX_PATH];
+    coopnet_game_file_path(g_coopActiveCharPath, from, sizeof(from));
+    char to[COMPAT_MAX_PATH];
+    snprintf(to, sizeof(to), "%s", from);
+    char* dot = strrchr(to, '.');
+    if (dot != NULL) {
+        snprintf(dot, sizeof(to) - (dot - to), ".DED");
+    }
+    remove(to);
+    if (rename(from, to) != 0) {
+        coopnet_report_glitch("Couldn't mark the dead character file %s", from);
+    }
+    debug_printf("\nCoop: permadeath, character file %s -> %s\n", from, to);
+    g_coopActiveCharPath[0] = '\0';
+}
 
 static void coopnet_host_load_profile_slot(const char* path)
 {
@@ -12245,6 +12322,11 @@ void coopnet_open_menu()
             } else if (mode == COOP_MENU_HOST_TYPE && (lower == 'b' || key == COOP_MENU_KEY_LEFT)) {
                 mode = g_coopRole == CoopRole::Host ? COOP_MENU_HOST : COOP_MENU_PICK;
                 needRedraw = true;
+            } else if (mode == COOP_MENU_HOST && lower == 'd' && game_fixt_version) {
+                config_set_value(&game_config, "improvements", "coop_permadeath", coopnet_permadeath() ? 0 : 1);
+                gconfig_save();
+                coopnet_status(COOP_STATUS_INFO, coopnet_permadeath() ? "Death mode: permadeath." : "Death mode: shared.");
+                needRedraw = true;
             } else if (mode == COOP_MENU_HOST && lower == 'c') {
                 // Another connection type (hosting goes on).
                 mode = COOP_MENU_HOST_TYPE;
@@ -12428,6 +12510,14 @@ void coopnet_open_menu()
                         coopnet_menu_wrap("   3. playit shows an address like name.ply.gg:12345 - your friend types exactly that in Join.", textWidthMax, colGreen, header);
                     }
                     coopnet_menu_wrap("   (The other ways work at the same time: the home-network list, a Radmin address.)", textWidthMax, colDim, header);
+                    coopnet_menu_push_line(header, "", colWhite);
+                    if (!game_fixt_version) {
+                        coopnet_menu_push_line(header, "DEATH: SHARED - anyone dies, the game is over for all  (permadeath: Fallout Fixt only)", colDim);
+                    } else if (coopnet_permadeath()) {
+                        coopnet_menu_push_line(header, "DEATH: PERMADEATH - a friend who dies is gone for good, the rest play on      (D: change)", colWhite);
+                    } else {
+                        coopnet_menu_push_line(header, "DEATH: SHARED - anyone dies, the game is over for all      (D: change)", colWhite);
+                    }
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;

@@ -610,6 +610,8 @@ void coopnet_notify_worldmap_state(int terrain, bool isMoving);
 enum CoopGameOverReason : uint8_t {
     COOP_GAME_OVER_HOST_DIED = 0,
     COOP_GAME_OVER_COMPANION_DIED = 1,
+    // Permadeath: only the friend who died -- their character is gone for good, the game goes on.
+    COOP_GAME_OVER_PERMADEATH = 2,
 };
 
 // Host-side only, called from main.cc's own death check (when obj_dude --

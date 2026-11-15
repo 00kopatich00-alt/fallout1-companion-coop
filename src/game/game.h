@@ -28,6 +28,8 @@ extern DB_DATABASE* critter_db_handle;
 // Coop: started with -fixt -- the game reads DATA_FIXT (the original's data with Fallout Fixt on top)
 // instead of the configured patches folder. Never written to fallout.cfg.
 extern bool game_fixt_version;
+// Autotest only: the Fixt extras' options work on the Original data too (the test rigs have no DATA_FIXT).
+extern bool game_test_extras;
 
 // Coop: the game runs the 1997 Fallout demo (mod menu: PLAY THE DEMO) instead of the full game.
 extern bool game_demo_version;

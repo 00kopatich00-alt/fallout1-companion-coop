@@ -1329,6 +1329,10 @@ void execute_line(const std::string& rawLine, uint32_t now)
     } else if (cmd == "cursor" && w.size() >= 2) {
         gmouse_3d_set_mode(w[1] == "attack" ? GAME_MOUSE_MODE_CROSSHAIR : GAME_MOUSE_MODE_MOVE);
         check_passed("cursor " + w[1]);
+    } else if (cmd == "extras" && w.size() >= 2) {
+        // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.
+        game_test_extras = w[1] == "on";
+        check_passed("extras " + w[1]);
     } else if (cmd == "improvement" && w.size() >= 3) {
         // improvement <key> <0|1>: one of the main menu's Improvements for this run (fallout.cfg is put back
         // by run_one.ps1).

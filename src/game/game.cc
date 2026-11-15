@@ -125,6 +125,7 @@ const char* msg_path = "game\\";
 int game_user_wants_to_quit = 0;
 
 bool game_fixt_version = false;
+bool game_test_extras = false;
 
 bool game_demo_version = false;
 
@@ -404,7 +405,7 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
 bool game_improvement(const char* key, bool fallback)
 {
     // The mod's extras are Fallout Fixt's: the Original version plays as the original game (bug fixes aside).
-    if (!game_fixt_version) {
+    if (!game_fixt_version && !game_test_extras) {
         return false;
     }
     int value = fallback ? 1 : 0;
