@@ -403,6 +403,10 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
 
 bool game_improvement(const char* key, bool fallback)
 {
+    // The mod's extras are Fallout Fixt's: the Original version plays as the original game (bug fixes aside).
+    if (!game_fixt_version) {
+        return false;
+    }
     int value = fallback ? 1 : 0;
     config_get_value(&game_config, "improvements", key, &value);
     return value != 0;
@@ -1475,10 +1479,11 @@ static int game_init_databases()
     int femaleLook = 0;
     config_get_value(&game_config, "improvements", "hero_male", &maleLook);
     config_get_value(&game_config, "improvements", "hero_female", &femaleLook);
-    if (maleLook > 0 && maleLook < 4) {
+    // (an extra of the mod: Fallout Fixt only, the Original keeps the original hero)
+    if (game_fixt_version && maleLook > 0 && maleLook < 4) {
         overlays[overlayCount++] = maleLooks[maleLook];
     }
-    if (femaleLook > 0 && femaleLook < 2) {
+    if (game_fixt_version && femaleLook > 0 && femaleLook < 2) {
         overlays[overlayCount++] = femaleLooks[femaleLook];
     }
     if (game_fixt_version && game_improvement("fixt_ui")) {

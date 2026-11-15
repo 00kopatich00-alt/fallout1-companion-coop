@@ -465,6 +465,14 @@ int main_menu_editor_start()
 // Coop: the Improvements (settings): Fallout Et Tu style changes and Fallout Fixt's own look and sound
 // effects, each on or off -- fallout.cfg [improvements]. True when Fixt's look or sounds changed while
 // playing Fixt: the game rebuilds to load them (pictures and sounds are cached at the start).
+// A setting as saved, whichever version is running (game_improvement() is always off in the Original).
+static bool improvement_setting(const char* key, bool fallback)
+{
+    int value = fallback ? 1 : 0;
+    config_get_value(&game_config, "improvements", key, &value);
+    return value != 0;
+}
+
 static bool main_menu_improvements()
 {
     static const char* const keys[] = { "auto_doors", "push", "restock", "companion_levels", "after_ending", "take_all",
@@ -491,7 +499,7 @@ static bool main_menu_improvements()
         char rows[count + 2][48];
         const char* labels[count + 3];
         for (int index = 0; index < count; index++) {
-            snprintf(rows[index], sizeof(rows[index]), "%s: %s", names[index], game_improvement(keys[index], defaults[index]) ? "ON" : "OFF");
+            snprintf(rows[index], sizeof(rows[index]), "%s: %s", names[index], improvement_setting(keys[index], defaults[index]) ? "ON" : "OFF");
             labels[index] = rows[index];
         }
         snprintf(rows[count], sizeof(rows[count]), "HERO (MALE): %s", maleLooks[maleLook]);
@@ -499,7 +507,7 @@ static bool main_menu_improvements()
         labels[count] = rows[count];
         labels[count + 1] = rows[count + 1];
         labels[count + 2] = "BACK";
-        int choice = main_menu_choice("IMPROVEMENTS", labels, count + 3);
+        int choice = main_menu_choice(game_fixt_version ? "IMPROVEMENTS" : "IMPROVEMENTS (IN FALLOUT FIXT)", labels, count + 3);
         if (choice == count || choice == count + 1) {
             if (choice == count) {
                 config_set_value(&game_config, "improvements", "hero_male", (maleLook + 1) % 4);
@@ -513,7 +521,7 @@ static bool main_menu_improvements()
         if (choice < 0 || choice >= count) {
             return rebuild;
         }
-        config_set_value(&game_config, "improvements", keys[choice], game_improvement(keys[choice], defaults[choice]) ? 0 : 1);
+        config_set_value(&game_config, "improvements", keys[choice], improvement_setting(keys[choice], defaults[choice]) ? 0 : 1);
         gconfig_save();
         if (strncmp(keys[choice], "fixt_", 5) == 0 && game_fixt_version) {
             rebuild = true;
