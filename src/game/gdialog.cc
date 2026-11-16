@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <string>
+#include <vector>
+
 #include "game/actions.h"
 #include "game/combat.h"
 #include "game/combatai.h"
@@ -744,7 +747,7 @@ void gdialog_enter(Object* target, int a2)
         debug_printf("\nCoop-talk: talker pid %d, charisma %d, speech %d, NPC reaction %d\n", obj_dude->pid,
             stat_level(obj_dude, STAT_CHARISMA), skill_level(obj_dude, SKILL_SPEECH), reaction_get(target));
         Script* traceScript = NULL;
-        if (coopnet_get_role() == CoopRole::Host && scr_ptr(target->sid, &traceScript) != -1 && traceScript->program != NULL) {
+        if ((coopnet_get_role() == CoopRole::Host || game_demo_version) && scr_ptr(target->sid, &traceScript) != -1 && traceScript->program != NULL) {
             interpretTraceProgram(traceScript->program);
             debug_printf("\nCoop-op trace: talk of pid %d (script idx %d)\n", target->pid, traceScript->scr_script_idx);
         }
@@ -1283,6 +1286,121 @@ int gDialogReplyStr(Program* program, int messageListId, const char* text)
     gdNumOptions = 0;
 
     return 0;
+}
+
+// Coop: the demo's dialogue tree (see gdialog_demo_say_start()). An answer that goes to another reply of the
+// tree has the proc (kDemoGotoBase - reply index).
+struct DemoSayOption {
+    std::string text;
+    std::string target;
+    int proc;
+};
+
+struct DemoSayReply {
+    std::string name;
+    std::string text;
+    std::vector<DemoSayOption> options;
+};
+
+static const int kDemoGotoBase = -1000;
+static std::vector<DemoSayReply> demo_say_replies;
+static Program* demo_say_program = NULL;
+
+static int demo_say_find(const char* name)
+{
+    if (name == NULL) {
+        return -1;
+    }
+    for (size_t index = 0; index < demo_say_replies.size(); index++) {
+        if (compat_stricmp(demo_say_replies[index].name.c_str(), name) == 0) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+// The reply on the screen, with its answers (an answer to nowhere ends the conversation).
+static void demo_say_load(int index)
+{
+    if (index < 0 || index >= static_cast<int>(demo_say_replies.size())) {
+        gdNumOptions = 0;
+        return;
+    }
+    const DemoSayReply& reply = demo_say_replies[index];
+    gDialogReplyStr(demo_say_program, -1, reply.text.c_str());
+    for (const DemoSayOption& option : reply.options) {
+        // An answer the script left without words (a condition not met) is not offered.
+        if (option.text.empty()) {
+            continue;
+        }
+        int proc = option.proc;
+        if (proc == 0 && !option.target.empty()) {
+            int target = demo_say_find(option.target.c_str());
+            proc = target != -1 ? kDemoGotoBase - target : 0;
+        }
+        gDialogOptionProcStr(-1, option.text.c_str(), proc, 50);
+    }
+    if (gdNumOptions == 0) {
+        gDialogOptionProcStr(-1, "...", 0, 50);
+    }
+}
+
+void gdialog_demo_say_start()
+{
+    demo_say_replies.clear();
+}
+
+void gdialog_demo_say_reply(Program* program, const char* name, const char* text)
+{
+    demo_say_program = program;
+    DemoSayReply reply;
+    reply.name = name != NULL ? name : "";
+    reply.text = text != NULL ? text : "";
+    demo_say_replies.push_back(reply);
+}
+
+void gdialog_demo_say_option(const char* text, const char* target, int proc)
+{
+    if (demo_say_replies.empty()) {
+        demo_say_replies.push_back(DemoSayReply());
+    }
+    DemoSayOption option;
+    option.text = text != NULL ? text : "";
+    option.target = target != NULL ? target : "";
+    option.proc = proc;
+    demo_say_replies.back().options.push_back(option);
+}
+
+void gdialog_demo_say_goto(const char* name)
+{
+    demo_say_load(demo_say_find(name));
+}
+
+void gdialog_demo_say_message(Program* program, const char* text)
+{
+    demo_say_program = program;
+    gDialogReplyStr(program, -1, text != NULL ? text : "");
+    gDialogOption(-2, -2, NULL, 50);
+    gDialogSayMessage();
+}
+
+void gdialog_demo_say_end(Program* program, int start)
+{
+    demo_say_program = program;
+    debug_printf("\nCoop-demo: a conversation of %d replies\n", static_cast<int>(demo_say_replies.size()));
+    if (gdReenterLevel > 0) {
+        // Inside a conversation (an answer's procedure built the next part): shown as its next reply.
+        demo_say_load(start >= 0 && start < static_cast<int>(demo_say_replies.size()) ? start : 0);
+        return;
+    }
+    gDialogStart();
+    demo_say_load(start >= 0 && start < static_cast<int>(demo_say_replies.size()) ? start : 0);
+    gDialogGo();
+}
+
+void gdialog_demo_say_quit()
+{
+    gdNumOptions = 0;
 }
 
 // 0x43E878
@@ -1951,12 +2069,21 @@ static int gDialogProcessChoice(int a1)
     gdNumOptions = 0;
 
     if (gdReenterLevel < 2) {
-        if (dialogOptionEntry->proc != 0) {
+        if (dialogOptionEntry->proc <= kDemoGotoBase) {
+            // Coop: the demo's answer that goes to another reply of its tree.
+            demo_say_load(kDemoGotoBase - dialogOptionEntry->proc);
+        } else if (dialogOptionEntry->proc != 0) {
             // Coop: a conversation of a character of your own has no script: its answers go to npcs.cc.
             if (dialogBlock.program == NULL) {
                 npcs_answer(dialogOptionEntry->proc);
             } else {
+                size_t demoRepliesBefore = demo_say_replies.size();
                 executeProcedure(dialogBlock.program, dialogOptionEntry->proc);
+                // Coop: a demo answer's procedure that added a reply (sayReply/sayOption with no sayEnd):
+                // the old dialogue system went on with it.
+                if (game_demo_version && gdNumOptions == 0 && demo_say_replies.size() > demoRepliesBefore) {
+                    demo_say_load(static_cast<int>(demoRepliesBefore));
+                }
             }
         }
     }

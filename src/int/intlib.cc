@@ -11,6 +11,8 @@
 #include "int/sound.h"
 #include "int/support/intextra.h"
 #include "int/window.h"
+#include "game/game.h"
+#include "game/gdialog.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/input.h"
@@ -765,6 +767,12 @@ static void op_saystart(Program* program)
 {
     sayStartingPosition = 0;
 
+    // Coop: the 1997 demo's conversations, on the game's conversation screen (gdialog.h).
+    if (game_demo_version) {
+        gdialog_demo_say_start();
+        return;
+    }
+
     program->flags |= PROGRAM_FLAG_0x20;
     int rc = dialogStart(program);
     program->flags &= ~PROGRAM_FLAG_0x20;
@@ -813,6 +821,11 @@ static void op_saygotoreply(Program* program)
         string = interpretGetString(program, value.opcode, value.integerValue);
     }
 
+    if (game_demo_version) {
+        gdialog_demo_say_goto(string);
+        return;
+    }
+
     if (dialogGotoReply(string) != 0) {
         interpretError("Error during goto, couldn't find reply target %s", string);
     }
@@ -832,6 +845,16 @@ static void op_sayoption(Program* program)
     } else {
         v1 = NULL;
     }
+    if (game_demo_version) {
+        if ((v3.opcode & VALUE_TYPE_MASK) == VALUE_TYPE_STRING) {
+            gdialog_demo_say_option(v1, interpretGetString(program, v3.opcode, v3.integerValue), 0);
+        } else {
+            gdialog_demo_say_option(v1, NULL, v3.integerValue);
+        }
+        program->flags &= ~PROGRAM_FLAG_0x20;
+        return;
+    }
+
     if ((v3.opcode & VALUE_TYPE_MASK) == VALUE_TYPE_STRING) {
         const char* v2 = interpretGetString(program, v3.opcode, v3.integerValue);
         if (dialogOption(v1, v2) != 0) {
@@ -872,6 +895,12 @@ static void op_sayreply(Program* program)
         v2 = NULL;
     }
 
+    if (game_demo_version) {
+        gdialog_demo_say_reply(program, v1, v2);
+        program->flags &= ~PROGRAM_FLAG_0x20;
+        return;
+    }
+
     if (dialogReply(v1, v2) != 0) {
         program->flags &= ~PROGRAM_FLAG_0x20;
         interpretError("Error setting option.");
@@ -890,6 +919,13 @@ static int checkDialog(Program* program)
 // 0x4585F4
 static void op_sayend(Program* program)
 {
+    if (game_demo_version) {
+        program->flags |= PROGRAM_FLAG_0x20;
+        gdialog_demo_say_end(program, sayStartingPosition);
+        program->flags &= ~PROGRAM_FLAG_0x20;
+        return;
+    }
+
     program->flags |= PROGRAM_FLAG_0x20;
     int rc = dialogGo(sayStartingPosition);
     program->flags &= ~PROGRAM_FLAG_0x20;
@@ -910,6 +946,11 @@ static void op_saygetlastpos(Program* program)
 // 0x458660
 static void op_sayquit(Program* program)
 {
+    if (game_demo_version) {
+        gdialog_demo_say_quit();
+        return;
+    }
+
     if (dialogQuit() != 0) {
         interpretError("Error quitting option.");
     }

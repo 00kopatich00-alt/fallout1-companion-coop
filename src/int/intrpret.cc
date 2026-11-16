@@ -2644,7 +2644,7 @@ void interpret(Program* program, int a2)
         }
 
         // Coop: game opcodes of one traced script (see interpretTraceProgram()).
-        if (program == g_coopTraceProgram && opcodeIndex >= 0xA0 && g_coopTraceCount < 400) {
+        if (program == g_coopTraceProgram && (opcodeIndex >= 0xA0 || (opcodeIndex >= 0x4C && opcodeIndex <= 0x60)) && g_coopTraceCount < 400) {
             g_coopTraceCount++;
             debug_printf("Coop-op %x\n", opcode);
         }

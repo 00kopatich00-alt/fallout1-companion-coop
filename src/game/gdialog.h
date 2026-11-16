@@ -41,6 +41,17 @@ int gDialogOptionProcStr(int messageListId, const char* text, int proc, int reac
 int gDialogReply(Program* program, int messageListId, int messageId);
 int gDialogReplyStr(Program* program, int messageListId, const char* text);
 int gDialogGo();
+
+// Coop: the 1997 demo's scripts talk with the interpreter's older dialogue commands (sayStart, sayReply,
+// sayOption, sayEnd...: a whole tree of named replies built first, then run). They are shown on the
+// game's own conversation screen (gdialog.cc).
+void gdialog_demo_say_start();
+void gdialog_demo_say_reply(Program* program, const char* name, const char* text);
+void gdialog_demo_say_option(const char* text, const char* target, int proc);
+void gdialog_demo_say_goto(const char* name);
+void gdialog_demo_say_message(Program* program, const char* text);
+void gdialog_demo_say_end(Program* program, int start);
+void gdialog_demo_say_quit();
 void talk_to_critter_reacts(int a1);
 void gdialogSetBarterMod(int modifier);
 int gdActivateBarter(int modifier);
