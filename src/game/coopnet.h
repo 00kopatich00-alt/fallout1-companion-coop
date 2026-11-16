@@ -68,6 +68,11 @@ bool coopnet_main_menu_join();
 void coopnet_main_menu_join_begin();
 void coopnet_new_game_lobby();
 
+// Main menu CO-OP > HOST: how friends will connect (1..4, 0 none); hosting starts with the game
+// (coopnet_new_game_lobby() for a new game, coopnet_host_after_load() after loading a save).
+void coopnet_set_pending_host(int connectionType);
+void coopnet_host_after_load();
+
 // Ends whatever session/retry the player started (back at the main menu).
 void coopnet_end_session();
 

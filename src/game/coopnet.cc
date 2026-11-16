@@ -1,4 +1,5 @@
 #include "game/coopnet.h"
+#include "game/mainmenu.h"
 #include "game/coopnet_lan.h"
 
 #include "game/coop_autotest.h"
@@ -12217,6 +12218,8 @@ void coopnet_open_menu()
     win_register_button(win, pad + 2 * (footerW + footerGap), footerY, footerW, footerH, -1, -1, -1, KEY_ESCAPE, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
     win_register_button(win, pad, tabsY - 2, 190, lineHeight + 4, -1, -1, -1, COOP_MENU_KEY_TAB_CONNECTION, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
     win_register_button(win, pad + 200, tabsY - 2, 220, lineHeight + 4, -1, -1, -1, COOP_MENU_KEY_TAB_GLITCHES, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
+    // HELP (F5): how co-op works and the ways to connect (the main menu's HELP).
+    win_register_button(win, W - pad - 110, tabsY - 2, 110, lineHeight + 4, -1, -1, -1, KEY_F5, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
 
     g_coopMenuOpen = true;
 
@@ -12302,6 +12305,9 @@ void coopnet_open_menu()
                 needRedraw = true;
             } else if (key == COOP_MENU_KEY_TAB_CONNECTION) {
                 page = 0;
+                needRedraw = true;
+            } else if (key == KEY_F5) {
+                main_menu_help_open(1);
                 needRedraw = true;
             } else if (key == COOP_MENU_KEY_TAB_GLITCHES) {
                 page = 1;
@@ -12436,6 +12442,7 @@ void coopnet_open_menu()
             snprintf(tab1, sizeof(tab1), "[ GLITCHES (%d) ]", g_coopGlitchTotal);
             text_to_buf(buf + W * tabsY + pad, tab0, W - pad, W, page == 0 ? colGreen : colDim);
             text_to_buf(buf + W * tabsY + pad + 200, tab1, W - pad - 200, W, page == 1 ? colGreen : colDim);
+            text_to_buf(buf + W * tabsY + W - pad - text_width("HELP (F5)"), "HELP (F5)", 110, W, colWhite);
             win_line(win, pad, tabsY + lineHeight + 3, W - pad, tabsY + lineHeight + 3, colDim);
 
             std::vector<CoopMenuLine> header;
@@ -13066,8 +13073,36 @@ static void coopnet_give_coop_tape(Object* critter)
 // Host, a new game: after the character is made and the map loaded, but before the Overseer's intro,
 // the co-op screen opens so friends can join first (H hosts; Escape alone starts a normal game). Then
 // everyone gets their tape, and the intro the host plays next is shown to every friend too.
+static int g_coopPendingHostType = 0;
+
+void coopnet_set_pending_host(int connectionType)
+{
+    g_coopPendingHostType = connectionType;
+}
+
+static bool coopnet_start_pending_host()
+{
+    int type = g_coopPendingHostType;
+    g_coopPendingHostType = 0;
+    if (type < 1 || type > 4 || g_coopRole != CoopRole::None) {
+        return false;
+    }
+    g_coopConnType = type;
+    coopnet_start_host(kCoopDefaultPort);
+    return true;
+}
+
+void coopnet_host_after_load()
+{
+    if (coopnet_start_pending_host()) {
+        coopnet_status(COOP_STATUS_INFO, "Hosting: the steps for your friends are above. Escape to play.");
+        coopnet_open_menu();
+    }
+}
+
 void coopnet_new_game_lobby()
 {
+    coopnet_start_pending_host();
     coopnet_status(COOP_STATUS_INFO, "New game: press H to wait for friends, then Escape to start together.");
     coopnet_open_menu();
 

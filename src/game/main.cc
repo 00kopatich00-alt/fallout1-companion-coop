@@ -313,6 +313,11 @@ int gnw_main(int argc, char** argv)
             gsound_background_play_level_music("07desert", 11);
             main_menu_show(1);
 
+            // Coop: the very first start explains what the mod is (once; F9 > HELP has it later).
+            mouse_show();
+            main_menu_first_start_welcome();
+            mouse_hide();
+
             mouse_show();
             // Coop: rebuilt into the other version from New Game -- go on with the new game.
             int mainMenuRc = autoNewGame ? MAIN_MENU_NEW_GAME : main_menu_loop();
@@ -362,6 +367,23 @@ int gnw_main(int argc, char** argv)
                     continue;
                 }
                 mainMenuRc = MAIN_MENU_INTRO;
+            }
+
+            // Coop: CO-OP on the main menu -- host (a new game or a save, after picking how friends connect) or
+            // join. Hosting starts once the game is up and the co-op screen shows that way's steps.
+            coopnet_set_pending_host(0);
+            if (mainMenuRc == MAIN_MENU_COOP) {
+                mouse_show();
+                int coopChoice = main_menu_coop();
+                int connection = coopChoice == 0 || coopChoice == 1 ? main_menu_coop_connection() : 0;
+                mouse_hide();
+                if (coopChoice == -1 || connection == -1) {
+                    continue;
+                }
+                if (coopChoice != 2) {
+                    coopnet_set_pending_host(connection);
+                    mainMenuRc = coopChoice == 0 ? MAIN_MENU_NEW_GAME : MAIN_MENU_LOAD_GAME;
+                }
             }
 
             switch (mainMenuRc) {
@@ -530,6 +552,8 @@ int gnw_main(int argc, char** argv)
                     } else if (loadGameRc != 0) {
                         win_delete(win);
                         win = -1;
+                        // Coop: hosting picked on the main menu's CO-OP: it starts now, its steps on screen.
+                        coopnet_host_after_load();
                         main_game_loop();
                     }
                     palette_fade_to(white_palette);

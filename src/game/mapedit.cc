@@ -1,5 +1,6 @@
 #include "game/achieve.h"
 #include "game/mapedit.h"
+#include "game/mainmenu.h"
 #include "game/mapcfg.h"
 
 #include <ctype.h>
@@ -2164,7 +2165,7 @@ static void mapedit_set_on(bool on)
         mapedit_back_close();
         mapedit_refreeze();
         mapedit_panel_open();
-        mapedit_say("Editor: pick a tab and a picture, then click the map (the tool buttons say what a click does: hover them). Right click erases. Type to FIND.");
+        mapedit_say("Editor: pick a tab and a picture, then click the map (the tool buttons say what a click does: hover them). Right click erases. Type to FIND. F1: help.");
         mapedit_show_brush();
     } else {
         mapedit_panel_close();
@@ -2547,6 +2548,13 @@ bool mapedit_handle_key(int eventCode)
     }
     if (!mapedit_on) {
         return false;
+    }
+
+    // F1: the editor's help (HELP > MAP EDITOR).
+    if (eventCode == KEY_F1) {
+        main_menu_help_open(7);
+        tile_refresh_display();
+        return true;
     }
 
     // -1 (nothing happened) too: a drag whose release was missed still has to end.

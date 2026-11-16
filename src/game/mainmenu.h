@@ -43,6 +43,13 @@ int main_menu_pick_version(bool fixtNow);
 // Returns 1 after a language change, 3 after a window or interface size change (rebuild), 2 to play the
 // intro, 0 for Back.
 int main_menu_settings();
+// Coop: CO-OP on the main menu (host or join), then how friends connect (mainmenu.cc).
+int main_menu_coop();
+int main_menu_coop_connection();
+// Coop: HELP at a topic (0 what the mod is, 1 co-op, 2..5 the ways to connect, 6 co-op keys, 7 the map
+// editor, 8 improvements); the first start's welcome (once).
+void main_menu_help_open(int topic);
+void main_menu_first_start_welcome();
 
 // Coop: the map editor's start: 0 a new empty map, 1 your own maps, 2 the game's maps, -1 Back.
 int main_menu_editor_start();

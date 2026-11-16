@@ -7,6 +7,7 @@
 
 #include "game/art.h"
 #include "game/config.h"
+#include "game/coop_autotest.h"
 #include "game/game.h"
 #include "game/gconfig.h"
 #include "game/gsound.h"
@@ -355,78 +356,267 @@ unsigned int main_menu_get_timeout()
     return main_menu_timeout / 1000 / 60;
 }
 
-// Coop: a small window of choices drawn with the main menu's buttons (the mod menu, the version picker).
-// Returns the chosen entry's index (keys 1, 2...), or -1 for Escape.
-static int main_menu_choice(const char* title, const char* const* labels, int count)
+// Coop: draws `text` wrapped by words into the lines that fit `maxWidth`, from y down to `bottom`.
+// "\n" starts a new line. Returns the y after the last line.
+static int main_menu_wrap(unsigned char* buf, int pitch, int x, int y, int maxWidth, int bottom, const char* text, int color)
 {
-    const int width = 320;
-    // (14 and more rows: 28 apart, so the window still fits a 640x480 screen.)
-    const int rowHeight = count > 13 ? 28 : (count > 7 ? 30 : 41);
-    const int top = 40;
-    const int height = top + count * rowHeight + 8;
-    int win = win_add((screenGetWidth() - width) / 2, (screenGetHeight() - height) / 2, width, height,
-        colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+    char line[256];
+    const char* p = text;
+    while (p != NULL && *p != '\0' && y + text_height() <= bottom) {
+        if (*p == '\n') {
+            y += text_height() / 2 + 2;
+            p++;
+            continue;
+        }
+        int length = 0;
+        int lastSpace = -1;
+        while (p[length] != '\0' && p[length] != '\n' && length < 255) {
+            memcpy(line, p, length + 1);
+            line[length + 1] = '\0';
+            if (text_width(line) > maxWidth) {
+                break;
+            }
+            if (p[length] == ' ') {
+                lastSpace = length;
+            }
+            length++;
+        }
+        if (p[length] != '\0' && p[length] != '\n' && lastSpace > 0) {
+            length = lastSpace;
+        }
+        memcpy(line, p, length);
+        line[length] = '\0';
+        text_to_buf(buf + pitch * y + x, line, maxWidth, pitch, color);
+        y += text_height() + 2;
+        p += length;
+        while (*p == ' ') {
+            p++;
+        }
+        if (*p == '\n') {
+            p++;
+        }
+    }
+    return y;
+}
+
+// Coop: the mod's list screen (the Improvements look): a title, the rows (keys 1, 2..., the arrows and Enter,
+// or the mouse), and under them what the row the mouse or the arrows are on is about (`abouts`, may be NULL).
+// Returns the chosen row, or -1 for Escape. `selected`: the row first chosen.
+static int main_menu_list(const char* title, const char* const* labels, const char* const* abouts, int count, int selected)
+{
+    const bool russian = main_menu_russian();
+    const int width = 600;
+    const int height = 460;
+    const bool big = count <= 10;
+    const int rowHeight = count <= 7 ? 30 : (big ? 24 : 17);
+    const int listTop = 46;
+    const int x0 = (screenGetWidth() - width) / 2;
+    const int y0 = (screenGetHeight() - height) / 2;
+    int win = win_add(x0, y0, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
     if (win == -1) {
         return -1;
     }
     unsigned char* buf = win_get_buf(win);
-    int yellow = colorTable[21091];
-    draw_box(buf, width, 0, 0, width - 1, height - 1, yellow);
-    draw_box(buf, width, 2, 2, width - 3, height - 3, yellow);
+    const int yellow = colorTable[21091];
+    const int grey = colorTable[10570];
+    const int white = colorTable[32767];
+    const int dark = colorTable[4228];
+    selected = selected >= 0 && selected < count ? selected : 0;
 
     int oldFont = text_curr();
-    text_font(103);
-    text_to_buf(buf + width * 12 + (width - text_width(title)) / 2, title, width - 20, width, yellow);
-    text_font(104);
-    for (int index = 0; index < count; index++) {
-        int rowY = top + index * rowHeight;
-        int button = win_register_button(win, 24, rowY, 26, 26, -1, -1, 1111, '1' + index,
-            button_up_data, button_down_data, NULL, BUTTON_FLAG_TRANSPARENT);
-        if (button != -1) {
-            win_register_button_mask(button, button_up_data);
-        }
-        text_to_buf(buf + width * (rowY + 1) + 64, labels[index], width - 72, width, yellow);
-    }
-    text_font(oldFont);
-    win_draw(win);
-
+    int lastMouseX = -1;
+    int lastMouseY = -1;
+    mouse_get_position(&lastMouseX, &lastMouseY);
+    bool redraw = true;
     int rc = -2;
     while (rc == -2) {
-        sharedFpsLimiter.mark();
+        if (redraw) {
+            redraw = false;
+            buf_fill(buf, width, height, width, colorTable[0]);
+            draw_box(buf, width, 0, 0, width - 1, height - 1, yellow);
+            draw_box(buf, width, 2, 2, width - 3, height - 3, yellow);
+            text_font(103);
+            text_to_buf(buf + width * 12 + (width - text_width(title)) / 2, title, width - 20, width, yellow);
+            text_font(big ? 103 : 101);
+            for (int index = 0; index < count; index++) {
+                int y = listTop + index * rowHeight;
+                if (index == selected) {
+                    buf_fill(buf + width * y + 30, width - 60, rowHeight - 2, width, dark);
+                }
+                char numbered[200];
+                if (index < 9) {
+                    snprintf(numbered, sizeof(numbered), "%d.  %s", index + 1, labels[index]);
+                } else {
+                    snprintf(numbered, sizeof(numbered), "     %s", labels[index]);
+                }
+                int textY = y + (rowHeight - 2 - text_height()) / 2;
+                text_to_buf(buf + width * textY + 40, numbered, width - 80, width, index == selected ? white : yellow);
+            }
+            int aboutTop = listTop + count * rowHeight + 10;
+            draw_line(buf, width, 20, aboutTop - 5, width - 20, aboutTop - 5, yellow);
+            text_font(101);
+            if (abouts != NULL && abouts[selected] != NULL) {
+                main_menu_wrap(buf, width, 25, aboutTop, width - 50, height - 22, abouts[selected], white);
+            }
+            const char* help = russian ? "\xD9\xE5\xEB\xF7\xEE\xEA, Enter \xE8\xEB\xE8 \xF6\xE8\xF4\xF0\xE0 - \xE2\xFB\xE1\xF0\xE0\xF2\xFC.   Esc - \xED\xE0\xE7\xE0\xE4." : "Click, Enter or the number: choose.   Esc: back.";
+            text_to_buf(buf + width * (height - 16) + (width - text_width(help)) / 2, help, width - 20, width, grey);
+            win_draw(win);
+        }
 
+        sharedFpsLimiter.mark();
         int keyCode = get_input();
-        if (keyCode >= '1' && keyCode < '1' + count) {
-            main_menu_play_sound("nmselec1");
+        if (keyCode >= '1' && keyCode <= '9' && keyCode < '1' + count) {
             rc = keyCode - '1';
         } else if (keyCode == KEY_ESCAPE || keyCode == KEY_F9) {
-            main_menu_play_sound("nmselec1");
             rc = -1;
-        } else if (keyCode == 1111) {
-            if (!(mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_REPEAT)) {
-                main_menu_play_sound("nmselec0");
-            }
+        } else if (keyCode == KEY_RETURN || keyCode == ' ') {
+            rc = selected;
+        } else if (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN) {
+            selected = (selected + (keyCode == KEY_ARROW_UP ? -1 : 1) + count) % count;
+            redraw = true;
         } else if (game_user_wants_to_quit != 0) {
             rc = -1;
+        }
+
+        int mouseX;
+        int mouseY;
+        mouse_get_position(&mouseX, &mouseY);
+        int rowUnder = (mouseY - y0 - listTop) / rowHeight;
+        bool overRow = mouseX >= x0 + 30 && mouseX < x0 + width - 30 && mouseY >= y0 + listTop && rowUnder >= 0 && rowUnder < count;
+        bool mouseMoved = mouseX != lastMouseX || mouseY != lastMouseY;
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
+        if (overRow && rowUnder != selected && mouseMoved) {
+            selected = rowUnder;
+            redraw = true;
+        }
+        if (rc == -2 && overRow && (mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
+            rc = rowUnder;
         }
 
         renderPresent();
         sharedFpsLimiter.throttle();
     }
-
+    main_menu_play_sound(rc == -1 ? "nmselec1" : "nmselec0");
+    text_font(oldFont);
     win_delete(win);
     return rc;
+}
+
+// Coop: the four ways friends reach the host's game -- the same words on the HELP screen and in the
+// "how will friends connect?" choice.
+static const char* main_menu_connection_about(int type, bool russian)
+{
+    switch (type) {
+    case 1:
+        return russian
+            ? "\xC2\xFB \xEE\xE1\xE0 \xE2 \xEE\xE4\xED\xEE\xE9 \xE4\xEE\xEC\xE0\xF8\xED\xE5\xE9 \xF1\xE5\xF2\xE8 (\xEE\xE4\xE8\xED \xF0\xEE\xF3\xF2\xE5\xF0, Wi-Fi \xE8\xEB\xE8 \xEA\xE0\xE1\xE5\xEB\xFC). \xCD\xE8\xF7\xE5\xE3\xEE \xED\xE0\xF1\xF2\xF0\xE0\xE8\xE2\xE0\xF2\xFC \xED\xE5 \xED\xF3\xE6\xED\xEE: \xE4\xF0\xF3\xE3 \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xE5\xF2 \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2 > \xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF, \xE2\xE0\xF8\xE0 \xE8\xE3\xF0\xE0 \xF1\xE0\xEC\xE0 \xEF\xEE\xFF\xE2\xEB\xFF\xE5\xF2\xF1\xFF \xE2 \xF1\xEF\xE8\xF1\xEA\xE5, \xEE\xED \xE6\xEC\xB8\xF2 F1."
+            : "You are both on the same home network (one router, Wi-Fi or cable). Nothing to set up: your friend opens CO-OP > JOIN, your game shows up in the list by itself, and they press F1.";
+    case 2:
+        return russian
+            ? "\xC4\xEB\xFF \xE8\xE3\xF0\xFB \xF7\xE5\xF0\xE5\xE7 \xE8\xED\xF2\xE5\xF0\xED\xE5\xF2 \xE1\xE5\xE7 \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE8 \xF0\xEE\xF3\xF2\xE5\xF0\xE0. \xC2\xFB \xEE\xE1\xE0 \xF1\xF2\xE0\xE2\xE8\xF2\xE5 Radmin VPN (\xE1\xE5\xF1\xEF\xEB\xE0\xF2\xED\xEE) \xE8\xEB\xE8 Hamachi \xE8 \xE7\xE0\xF5\xEE\xE4\xE8\xF2\xE5 \xE2 \xEE\xE4\xED\xF3 \xF1\xE5\xF2\xFC \xF2\xE0\xEC. \xC4\xF0\xF3\xE3 \xE2\xE2\xEE\xE4\xE8\xF2 \xE2\xE0\xF8 \xE0\xE4\xF0\xE5\xF1 \xE8\xE7 Radmin (26.x.x.x) - \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0 \xE5\xE3\xEE \xEF\xEE\xEA\xE0\xE7\xFB\xE2\xE0\xE5\xF2."
+            : "For playing over the internet without touching the router. You both install Radmin VPN (free) or Hamachi and join the same network in it. Your friend types your Radmin address (26.x.x.x) - the co-op screen shows it.";
+    case 3:
+        return russian
+            ? "\xC8\xE3\xF0\xE0 \xEF\xF0\xEE\xF1\xE8\xF2 \xF0\xEE\xF3\xF2\xE5\xF0 \xEE\xF2\xEA\xF0\xFB\xF2\xFC \xEF\xEE\xF0\xF2 29999 (UPnP). \xC5\xF1\xEB\xE8 \xEF\xEE\xEB\xF3\xF7\xE8\xEB\xEE\xF1\xFC, \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0 \xEF\xEE\xEA\xE0\xE7\xFB\xE2\xE0\xE5\xF2 \xE2\xE0\xF8 \xE8\xED\xF2\xE5\xF0\xED\xE5\xF2-\xE0\xE4\xF0\xE5\xF1 - \xE4\xF0\xF3\xE3 \xE2\xE2\xEE\xE4\xE8\xF2 \xE5\xE3\xEE. \xC5\xF1\xEB\xE8 \xED\xE5\xF2 - \xE2\xEA\xEB\xFE\xF7\xE8\xF2\xE5 UPnP \xE2 \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE0\xF5 \xF0\xEE\xF3\xF2\xE5\xF0\xE0 \xE8\xEB\xE8 \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xF2\xF3\xED\xED\xE5\xEB\xFC."
+            : "The game asks your router to open port 29999 (UPnP). If it works, the co-op screen shows your internet address - your friend types that. If not, switch UPnP on in the router's settings, or use a tunnel.";
+    case 4:
+        return russian
+            ? "\xD0\xE0\xE1\xEE\xF2\xE0\xE5\xF2 \xEF\xEE\xF7\xF2\xE8 \xE2\xF1\xE5\xE3\xE4\xE0, \xE4\xE0\xE6\xE5 \xEA\xEE\xE3\xE4\xE0 \xF0\xEE\xF3\xF2\xE5\xF0 \xED\xE5 \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xE5\xF2 \xEF\xEE\xF0\xF2. \xCF\xEE\xF1\xF2\xE0\xE2\xFC\xF2\xE5 playit.gg (\xE1\xE5\xF1\xEF\xEB\xE0\xF2\xED\xEE), \xE4\xEE\xE1\xE0\xE2\xFC\xF2\xE5 \xF2\xF3\xED\xED\xE5\xEB\xFC TCP \xED\xE0 \xEF\xEE\xF0\xF2 29999. \xCE\xED \xE4\xE0\xB8\xF2 \xE0\xE4\xF0\xE5\xF1 \xE2\xE8\xE4\xE0 name.ply.gg:12345 - \xE4\xF0\xF3\xE3 \xE2\xE2\xEE\xE4\xE8\xF2 \xE5\xE3\xEE \xF6\xE5\xEB\xE8\xEA\xEE\xEC."
+            : "Works almost always, even when the router won't open a port. Get playit.gg (free) and add a TCP tunnel to port 29999. It gives an address like name.ply.gg:12345 - your friend types exactly that.";
+    }
+    return "";
+}
+
+// Coop: HELP (the mod menu, F1 in the map editor, F5 on the co-op screen, and once on the very first start):
+// what the mod is, how co-op works, the ways to connect, the keys, the editor, the options.
+void main_menu_help_open(int topic)
+{
+    const bool russian = main_menu_russian();
+    const char* const labels[] = {
+        russian ? "\xD7\xD2\xCE \xDD\xD2\xCE \xC7\xC0 \xCC\xCE\xC4" : "WHAT THIS MOD IS",
+        russian ? "\xCA\xC0\xCA \xC8\xC3\xD0\xC0\xD2\xDC \xC2\xCC\xC5\xD1\xD2\xC5" : "HOW TO PLAY TOGETHER",
+        russian ? "\xCE\xC4\xCD\xC0 \xC4\xCE\xCC\xC0\xD8\xCD\xDF\xDF \xD1\xC5\xD2\xDC (LAN)" : "SAME HOME NETWORK (LAN)",
+        russian ? "RADMIN VPN \xC8\xCB\xC8 HAMACHI" : "RADMIN VPN OR HAMACHI",
+        russian ? "\xD7\xC5\xD0\xC5\xC7 \xD0\xCE\xD3\xD2\xC5\xD0 (UPNP)" : "THROUGH THE ROUTER (UPNP)",
+        russian ? "\xD2\xD3\xCD\xCD\xC5\xCB\xDC (PLAYIT.GG)" : "TUNNEL (PLAYIT.GG)",
+        russian ? "\xCA\xCB\xC0\xC2\xC8\xD8\xC8 \xC2 \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2\xC5" : "CO-OP KEYS",
+        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR",
+        russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF \xC8 \xD0\xC5\xC6\xC8\xCC\xDB" : "IMPROVEMENTS AND MODES",
+        russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+    };
+    const char* const abouts[] = {
+        russian
+            ? "Fallout 1 \xE2\xE4\xE2\xEE\xB8\xEC \xE8 \xE1\xEE\xEB\xFC\xF8\xE5: \xE4\xEE 8 \xE8\xE3\xF0\xEE\xEA\xEE\xE2 \xEF\xF0\xEE\xF5\xEE\xE4\xFF\xF2 \xE8\xE3\xF0\xF3 \xE2\xEC\xE5\xF1\xF2\xE5, \xEA\xE0\xE6\xE4\xFB\xE9 \xF1\xE2\xEE\xE8\xEC \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE5\xEC, \xE2 \xEC\xE8\xF0\xE5 \xF5\xEE\xF1\xF2\xE0.\\n\xC4\xE2\xE5 \xE2\xE5\xF0\xF1\xE8\xE8 \xED\xE0 \xE2\xFB\xE1\xEE\xF0: \xEE\xF0\xE8\xE3\xE8\xED\xE0\xEB (\xEA\xE0\xEA \xE2 1997) \xE8 Fallout Fixt (\xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF \xE8 \xE4\xEE\xEF\xEE\xEB\xED\xE5\xED\xE8\xFF). \xC2\xF1\xE5 \xED\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 - \xE2 Fixt, \xE8 \xEA\xE0\xE6\xE4\xEE\xE5 \xEC\xEE\xE6\xED\xEE \xE2\xFB\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xE2 \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF\xD5.\\n\xC5\xF9\xB8: \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0 \xEA\xE0\xF0\xF2 (\xF1\xE2\xEE\xE8 \xEB\xEE\xEA\xE0\xF6\xE8\xE8 \xE8 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE8), \xE4\xE5\xEC\xEE 1997 \xE3\xEE\xE4\xE0, \xE4\xEE\xF1\xF2\xE8\xE6\xE5\xED\xE8\xFF.\\nF9 \xE2 \xE3\xEB\xE0\xE2\xED\xEE\xEC \xEC\xE5\xED\xFE - \xEC\xE5\xED\xFE \xEC\xEE\xE4\xE0; \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC \xE2\xF1\xE5\xE3\xE4\xE0 \xF2\xE0\xEC."
+            : "Fallout 1 for two and more: up to 8 players go through the game together, each with their own character, in the host's world.\nTwo versions to choose from: the Original (as in 1997) and Fallout Fixt (fixes and additions). All of the mod's extras are in Fixt, and each can be switched off in IMPROVEMENTS.\nAlso: a map editor (your own places and characters), the 1997 demo, achievements.\nF9 on the main menu: the mod menu - this help is always there.",
+        russian
+            ? "\xD5\xEE\xF1\xF2: \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2 > \xD1\xCE\xC7\xC4\xC0\xD2\xDC (\xED\xEE\xE2\xE0\xFF \xE8\xE3\xF0\xE0 \xE8\xEB\xE8 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE5), \xE7\xE0\xF2\xE5\xEC \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5, \xEA\xE0\xEA \xE4\xF0\xF3\xE7\xFC\xFF \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE0\xF2\xF1\xFF. \xC4\xF0\xF3\xE3: \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2 > \xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF, \xF1\xEE\xE7\xE4\xE0\xE9\xF2\xE5 \xE8\xEB\xE8 \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE0 \xE8 \xE2\xE2\xE5\xE4\xE8\xF2\xE5 \xE0\xE4\xF0\xE5\xF1 \xF5\xEE\xF1\xF2\xE0 (\xE8\xEB\xE8 F1 \xE2 \xF1\xEF\xE8\xF1\xEA\xE5 \xE4\xEE\xEC\xE0\xF8\xED\xE5\xE9 \xF1\xE5\xF2\xE8).\\n\xCC\xE8\xF0, \xF1\xFE\xE6\xE5\xF2 \xE8 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xFF - \xF3 \xF5\xEE\xF1\xF2\xE0. \xD5\xEE\xF1\xF2 \xEC\xEE\xE6\xE5\xF2 \xF3\xE6\xE5 \xE8\xE3\xF0\xE0\xF2\xFC: F9 \xE2 \xE8\xE3\xF0\xE5 \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xE5\xF2 \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0 \xE2 \xEB\xFE\xE1\xEE\xE9 \xEC\xEE\xEC\xE5\xED\xF2."
+            : "Host: CO-OP > HOST (a new game or a save), then pick how friends will connect. Friend: CO-OP > JOIN, make or pick a character and type the host's address (or press F1 on a game in the home network list).\nThe world, story and saves are the host's. The host can already be playing: F9 in the game opens the co-op screen at any time.",
+        main_menu_connection_about(1, russian),
+        main_menu_connection_about(2, russian),
+        main_menu_connection_about(3, russian),
+        main_menu_connection_about(4, russian),
+        russian
+            ? "F9 - \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0: \xF1\xEE\xF1\xF2\xEE\xFF\xED\xE8\xE5, \xE0\xE4\xF0\xE5\xF1\xE0, \xE4\xF0\xF3\xE3\xEE\xE9 \xF1\xEF\xEE\xF1\xEE\xE1 \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF (C), \xF0\xE5\xE6\xE8\xEC \xF1\xEC\xE5\xF0\xF2\xE8 (D), \xEF\xEE\xEC\xEE\xF9\xFC (F5).\\nT - \xF7\xE0\xF2 \xF1 \xE4\xF0\xF3\xE7\xFC\xFF\xEC\xE8 (Enter - \xEE\xF2\xEF\xF0\xE0\xE2\xE8\xF2\xFC).\\n\xD1\xEF\xE8\xF1\xEE\xEA \xE8\xE3\xF0\xEE\xEA\xEE\xE2 - \xE2 \xEB\xE5\xE2\xEE\xEC \xE2\xE5\xF0\xF5\xED\xE5\xEC \xF3\xE3\xEB\xF3.\\n\xD1\xEC\xE5\xF0\xF2\xFC: \xEF\xEE \xF3\xEC\xEE\xEB\xF7\xE0\xED\xE8\xFE \xEF\xEE\xE3\xE8\xE1 \xEE\xE4\xE8\xED - \xEA\xEE\xED\xE5\xF6 \xE4\xEB\xFF \xE2\xF1\xE5\xF5; \xEC\xEE\xE6\xED\xEE \xE2\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xEE\xEA\xEE\xED\xF7\xE0\xF2\xE5\xEB\xFC\xED\xF3\xFE \xF1\xEC\xE5\xF0\xF2\xFC \xE4\xF0\xF3\xE7\xE5\xE9 (D) \xE8 \xEF\xEE\xE4\xFA\xB8\xEC \xEF\xE0\xE2\xF8\xE8\xF5 (\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF)."
+            : "F9: the co-op screen - status, addresses, another way to connect (C), death mode (D), help (F5).\nT: chat with your friends (Enter sends).\nThe player list: top left.\nDeath: by default one dies, it is over for all; permadeath for friends (D) and reviving the fallen (IMPROVEMENTS) can be switched on.",
+        russian
+            ? "\xCC\xCE\xC4 > \xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2. \xC2\xEA\xEB\xE0\xE4\xEA\xE8 \xF1\xE2\xE5\xF0\xF5\xF3 (\xC7\xC5\xCC\xCB\xDF, \xD1\xD2\xC5\xCD\xDB, \xC2\xC5\xD9\xC8, \xCF\xD0\xC5\xC4\xCC\xC5\xD2\xDB, \xCB\xDE\xC4\xC8, \xC2\xDB\xD5\xCE\xC4\xDB, \xCD\xC0\xC1\xCE\xD0\xDB) - \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xEA\xE0\xF0\xF2\xE8\xED\xEA\xF3 \xE8 \xF9\xB8\xEB\xEA\xE0\xE9\xF2\xE5 \xEF\xEE \xEA\xE0\xF0\xF2\xE5. \xCF\xF0\xE0\xE2\xE0\xFF \xEA\xED\xEE\xEF\xEA\xE0 \xF1\xF2\xE8\xF0\xE0\xE5\xF2. \xCD\xC0\xC1\xCE\xD0\xDB - \xE3\xEE\xF2\xEE\xE2\xFB\xE5 \xEF\xE0\xEB\xE0\xF2\xEA\xE8, \xEA\xEE\xF1\xF2\xF0\xFB, \xEA\xE0\xEC\xED\xE8 \xE8 \xF2.\xEF.\\n\xCA\xED\xEE\xEF\xEA\xE8: \xCF\xCE\xD1\xD2\xC0\xC2\xC8\xD2\xDC, \xD1\xD2\xC5\xD0\xC5\xD2\xDC, \xC4\xC2\xC8\xC3\xC0\xD2\xDC, \xCF\xCE\xC2\xC5\xD0\xCD\xD3\xD2\xDC, NPC (\xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6 \xE8 \xE4\xE8\xE0\xEB\xEE\xE3), \xCE\xD2\xCC\xC5\xCD\xC0, \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC, \xC8\xC3\xD0\xC0\xD2\xDC (\xEF\xF0\xEE\xE2\xE5\xF0\xEA\xE0), \xC5\xD9\xA8 (\xF1\xF2\xE0\xF0\xF2, \xE2\xFB\xF5\xEE\xE4\xFB, \xEC\xE5\xF1\xF2\xEE \xED\xE0 \xEA\xE0\xF0\xF2\xE5 \xEC\xE8\xF0\xE0).\\nTab - \xE2\xF1\xFF \xEA\xE0\xF0\xF2\xE0. Ctrl+Z / Ctrl+Y - \xEE\xF2\xEC\xE5\xED\xE0 / \xEF\xEE\xE2\xF2\xEE\xF0. F1 - \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC."
+            : "MOD MENU > MAP EDITOR. The tabs on top (GROUND, WALLS, THINGS, ITEMS, PEOPLE, EXITS, KITS): pick a picture and click the map. Right click erases. KITS: ready-made tents, campfires, rocks and more.\nButtons: PLACE, ERASE, MOVE, TURN, NPC (a character and their dialogue), UNDO, SAVE, PLAY (try it out), MORE (start, exits, your place on the world map).\nTab: the whole map. Ctrl+Z / Ctrl+Y: undo / redo. F1: this help.",
+        russian
+            ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8 > \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF (\xF0\xE0\xE1\xEE\xF2\xE0\xFE\xF2 \xE2 Fallout Fixt): \xE4\xE2\xE5\xF0\xE8, \xEE\xF2\xF2\xE0\xEB\xEA\xE8\xE2\xE0\xED\xE8\xE5, \xEF\xEE\xEF\xEE\xEB\xED\xE5\xED\xE8\xE5 \xF2\xEE\xF0\xE3\xEE\xE2\xF6\xE5\xE2, \xF0\xEE\xF1\xF2 \xF1\xEF\xF3\xF2\xED\xE8\xEA\xEE\xE2, \xE8\xE3\xF0\xE0 \xEF\xEE\xF1\xEB\xE5 \xEA\xEE\xED\xF6\xEE\xE2\xEA\xE8, \\\"\xE2\xE7\xFF\xF2\xFC \xE2\xF1\xB8\\\", \xEF\xEE\xE4\xF1\xE2\xE5\xF2\xEA\xE0 \xEF\xF0\xE5\xE4\xEC\xE5\xF2\xEE\xE2.\\n\xD0\xE5\xE6\xE8\xEC\xFB: \xEA\xF0\xE5\xEF\xEA\xE8\xE5 \xE2\xF0\xE0\xE3\xE8 (2x \xE7\xE4\xEE\xF0\xEE\xE2\xFC\xFF), \xE2\xFB\xE6\xE8\xE2\xE0\xED\xE8\xE5 (\xE3\xEE\xEB\xEE\xE4 \xE8 \xE6\xE0\xE6\xE4\xE0, \xEC\xFF\xE3\xEA\xEE), \xEF\xEE\xE4\xFA\xB8\xEC \xEF\xE0\xE2\xF8\xE8\xF5 \xE8 \xEE\xEA\xEE\xED\xF7\xE0\xF2\xE5\xEB\xFC\xED\xE0\xFF \xF1\xEC\xE5\xF0\xF2\xFC \xE2 \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE5.\\n\xCD\xE0\xE2\xE5\xE4\xE8\xF2\xE5 \xED\xE0 \xF1\xF2\xF0\xEE\xEA\xF3 - \xE2\xED\xE8\xE7\xF3 \xED\xE0\xEF\xE8\xF1\xE0\xED\xEE, \xF7\xF2\xEE \xEE\xED\xE0 \xE4\xE5\xEB\xE0\xE5\xF2."
+            : "SETTINGS > IMPROVEMENTS (they work in Fallout Fixt): doors, push, merchants restocking, companions levelling, playing on after the ending, Take All, item highlight.\nModes: tough enemies (2x hit points), survival (hunger and thirst, mild), reviving the fallen and permadeath in co-op.\nPoint at a row: the bottom of the screen says what it does.",
+        NULL,
+    };
+    const int count = 10;
+    int selected = topic >= 0 && topic < count - 1 ? topic : 0;
+    for (;;) {
+        int choice = main_menu_list(russian ? "\xCF\xCE\xCC\xCE\xD9\xDC" : "HELP", labels, abouts, count, selected);
+        if (choice < 0 || choice == count - 1) {
+            return;
+        }
+        selected = choice;
+    }
+}
+
+static void main_menu_help()
+{
+    main_menu_help_open(0);
+}
+
+// Coop: the very first start shows what the mod is (HELP's first page; F9 > HELP has it later).
+void main_menu_first_start_welcome()
+{
+    int seen = 0;
+    config_get_value(&game_config, "improvements", "welcome_seen", &seen);
+    if (seen != 0 || autotest_active()) {
+        return;
+    }
+    config_set_value(&game_config, "improvements", "welcome_seen", 1);
+    gconfig_save();
+    main_menu_help_open(0);
+}
+
+// Coop: a choice of a few entries (the mod menu, the version picker...), in the list look.
+// Returns the chosen entry's index (keys 1, 2...), or -1 for Escape.
+static int main_menu_choice(const char* title, const char* const* labels, int count)
+{
+    return main_menu_list(title, labels, NULL, count, 0);
 }
 
 // Coop: the mod menu (F9): co-op and the map editor now, more later. Returns the main menu result of the
 // chosen entry, or -1 for Back (or Escape).
 static int main_menu_mod_menu()
 {
-    const char* const labels[] = { "CO-OP", "MAP EDITOR", "PLAY THE DEMO", "ACHIEVEMENTS", "BACK" };
-    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -1 };
+    const char* const labels[] = { "CO-OP", "MAP EDITOR", "PLAY THE DEMO", "ACHIEVEMENTS", "HELP", "BACK" };
+    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -3, -1 };
     for (;;) {
-        int choice = main_menu_choice("MOD MENU", labels, 5);
+        int choice = main_menu_choice("MOD MENU", labels, 6);
         if (choice >= 0 && results[choice] == -2) {
             achieve_show_list();
+            continue;
+        }
+        if (choice >= 0 && results[choice] == -3) {
+            main_menu_help();
             continue;
         }
         return choice >= 0 ? results[choice] : -1;
@@ -473,63 +663,300 @@ static bool improvement_setting(const char* key, bool fallback)
     return value != 0;
 }
 
+// One row of the Improvements screen: an option (ON/OFF), a hero look (cycled) or a section's title.
+struct ImprovementRow {
+    const char* key; // NULL: a section title; "hero_male"/"hero_female": a look
+    const char* english;
+    const char* russian;
+    bool fallback;
+    const char* aboutEnglish;
+    const char* aboutRussian;
+};
+
+static const ImprovementRow improvement_rows[] = {
+    { NULL, "GAMEPLAY", "\xC8\xC3\xD0\xC0", false, NULL, NULL },
+    { "auto_doors", "Doors open by themselves", "\xC4\xE2\xE5\xF0\xE8 \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xFE\xF2\xF1\xFF \xF1\xE0\xEC\xE8", true,
+        "Walking into a closed door opens it (and it closes behind you). Locked doors still need a key or a lockpick.",
+        "\xC7\xE0\xEA\xF0\xFB\xF2\xE0\xFF \xE4\xE2\xE5\xF0\xFC \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xE5\xF2\xF1\xFF, \xEA\xEE\xE3\xE4\xE0 \xE2\xFB \xE2 \xED\xE5\xB8 \xE8\xE4\xB8\xF2\xE5, \xE8 \xE7\xE0\xEA\xF0\xFB\xE2\xE0\xE5\xF2\xF1\xFF \xE7\xE0 \xE2\xE0\xEC\xE8. \xC7\xE0\xEF\xE5\xF0\xF2\xFB\xEC \xED\xF3\xE6\xE5\xED \xEA\xEB\xFE\xF7 \xE8\xEB\xE8 \xEE\xF2\xEC\xFB\xF7\xEA\xE0." },
+    { "push", "Push people out of the way", "\xCE\xF2\xF2\xE0\xEB\xEA\xE8\xE2\xE0\xF2\xFC \xEB\xFE\xE4\xE5\xE9 \xF1 \xEF\xF3\xF2\xE8", true,
+        "As in Fallout 2: someone blocking a corridor can be pushed aside (out of combat).",
+        "\xCA\xE0\xEA \xE2 Fallout 2: \xF2\xEE\xE3\xEE, \xEA\xF2\xEE \xE7\xE0\xE3\xEE\xF0\xEE\xE4\xE8\xEB \xEF\xF0\xEE\xF5\xEE\xE4, \xEC\xEE\xE6\xED\xEE \xEE\xF2\xF2\xEE\xEB\xEA\xED\xF3\xF2\xFC (\xE2\xED\xE5 \xE1\xEE\xFF)." },
+    { "restock", "Merchants restock", "\xD2\xEE\xF0\xE3\xEE\xE2\xF6\xFB \xEF\xEE\xEF\xEE\xEB\xED\xFF\xFE\xF2 \xF2\xEE\xE2\xE0\xF0", true,
+        "A week after you bought something, the merchant has it on the shelf again.",
+        "\xD7\xE5\xF0\xE5\xE7 \xED\xE5\xE4\xE5\xEB\xFE \xEF\xEE\xF1\xEB\xE5 \xEF\xEE\xEA\xF3\xEF\xEA\xE8 \xF3 \xF2\xEE\xF0\xE3\xEE\xE2\xF6\xE0 \xF1\xED\xEE\xE2\xE0 \xE5\xF1\xF2\xFC \xFD\xF2\xEE\xF2 \xF2\xEE\xE2\xE0\xF0." },
+    { "companion_levels", "Companions level up", "\xD1\xEF\xF3\xF2\xED\xE8\xEA\xE8 \xF0\xE0\xF1\xF2\xF3\xF2 \xE2 \xF3\xF0\xEE\xE2\xED\xFF\xF5", true,
+        "Your companions get one level for every three of yours: more hit points and armour, harder blows.",
+        "\xD1\xEF\xF3\xF2\xED\xE8\xEA\xE8 \xEF\xEE\xEB\xF3\xF7\xE0\xFE\xF2 \xF3\xF0\xEE\xE2\xE5\xED\xFC \xE7\xE0 \xEA\xE0\xE6\xE4\xFB\xE5 \xF2\xF0\xE8 \xE2\xE0\xF8\xE8\xF5: \xE1\xEE\xEB\xFC\xF8\xE5 \xE7\xE4\xEE\xF0\xEE\xE2\xFC\xFF \xE8 \xE1\xF0\xEE\xED\xE8, \xF1\xE8\xEB\xFC\xED\xE5\xE5 \xF3\xE4\xE0\xF0\xFB." },
+    { "after_ending", "Play on after the ending", "\xC8\xE3\xF0\xE0 \xEF\xEE\xF1\xEB\xE5 \xEA\xEE\xED\xF6\xEE\xE2\xEA\xE8", true,
+        "After the ending slides you are back in the world and can keep exploring.",
+        "\xCF\xEE\xF1\xEB\xE5 \xF4\xE8\xED\xE0\xEB\xFC\xED\xFB\xF5 \xF1\xEB\xE0\xE9\xE4\xEE\xE2 \xE2\xFB \xE2\xEE\xE7\xE2\xF0\xE0\xF9\xE0\xE5\xF2\xE5\xF1\xFC \xE2 \xEC\xE8\xF0 \xE8 \xEC\xEE\xE6\xE5\xF2\xE5 \xE8\xE3\xF0\xE0\xF2\xFC \xE4\xE0\xEB\xFC\xF8\xE5." },
+    { "take_all", "Take All key and loot weight", "\xCA\xEB\xE0\xE2\xE8\xF8\xE0 \\\"\xE2\xE7\xFF\xF2\xFC \xE2\xF1\xB8\\\" \xE8 \xE2\xE5\xF1 \xE4\xEE\xE1\xFB\xF7\xE8", true,
+        "A takes everything from a container; the loot screen shows what it weighs and what you carry.",
+        "A \xE1\xE5\xF0\xB8\xF2 \xE2\xF1\xB8 \xE8\xE7 \xEA\xEE\xED\xF2\xE5\xE9\xED\xE5\xF0\xE0; \xED\xE0 \xFD\xEA\xF0\xE0\xED\xE5 \xE4\xEE\xE1\xFB\xF7\xE8 \xE2\xE8\xE4\xED\xEE, \xF1\xEA\xEE\xEB\xFC\xEA\xEE \xEE\xED\xE0 \xE2\xE5\xF1\xE8\xF2 \xE8 \xF1\xEA\xEE\xEB\xFC\xEA\xEE \xE2\xFB \xED\xE5\xF1\xB8\xF2\xE5." },
+    { "item_highlight", "Highlight items", "\xCF\xEE\xE4\xF1\xE2\xE5\xF2\xEA\xE0 \xEF\xF0\xE5\xE4\xEC\xE5\xF2\xEE\xE2", true,
+        "Items you can pick up are outlined on the map.",
+        "\xCF\xF0\xE5\xE4\xEC\xE5\xF2\xFB, \xEA\xEE\xF2\xEE\xF0\xFB\xE5 \xEC\xEE\xE6\xED\xEE \xEF\xEE\xE4\xED\xFF\xF2\xFC, \xEE\xE1\xE2\xE5\xE4\xE5\xED\xFB \xED\xE0 \xEA\xE0\xF0\xF2\xE5." },
+    { "party_control", "Control companions in combat", "\xD3\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xE5 \xF1\xEF\xF3\xF2\xED\xE8\xEA\xE0\xEC\xE8 \xE2 \xE1\xEE\xFE", false,
+        "You play your companions' turns in combat yourself. Unfinished: to be redone the Fallout 2 way.",
+        "\xC2\xFB \xF1\xE0\xEC\xE8 \xF5\xEE\xE4\xE8\xF2\xE5 \xE7\xE0 \xF1\xEF\xF3\xF2\xED\xE8\xEA\xEE\xE2 \xE2 \xE1\xEE\xFE. \xCD\xE5 \xE4\xEE\xE4\xE5\xEB\xE0\xED\xEE: \xE1\xF3\xE4\xE5\xF2 \xEF\xE5\xF0\xE5\xE4\xE5\xEB\xE0\xED\xEE \xEA\xE0\xEA \xE2 Fallout 2." },
+    { "tough_npcs", "Tough enemies (2x hit points)", "\xCA\xF0\xE5\xEF\xEA\xE8\xE5 \xE2\xF0\xE0\xE3\xE8 (2x \xE7\xE4\xEE\xF0\xEE\xE2\xFC\xFF)", false,
+        "Everyone but the players and their party has twice the hit points. Good for co-op, where many guns fire at one enemy.",
+        "\xD3 \xE2\xF1\xE5\xF5, \xEA\xF0\xEE\xEC\xE5 \xE8\xE3\xF0\xEE\xEA\xEE\xE2 \xE8 \xE8\xF5 \xEE\xF2\xF0\xFF\xE4\xE0, \xE2\xE4\xE2\xEE\xE5 \xE1\xEE\xEB\xFC\xF8\xE5 \xE7\xE4\xEE\xF0\xEE\xE2\xFC\xFF. \xD5\xEE\xF0\xEE\xF8\xEE \xE4\xEB\xFF \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0, \xE3\xE4\xE5 \xEF\xEE \xE2\xF0\xE0\xE3\xF3 \xF1\xF2\xF0\xE5\xEB\xFF\xFE\xF2 \xE2\xF1\xE5." },
+    { "survival", "Survival: hunger and thirst", "\xC2\xFB\xE6\xE8\xE2\xE0\xED\xE8\xE5: \xE3\xEE\xEB\xEE\xE4 \xE8 \xE6\xE0\xE6\xE4\xE0", false,
+        "Mild New Vegas-style needs: thirst in the wasteland (towns have water), slow hunger. Up to -3 S.P.E.C.I.A.L., never deadly. Look at yourself to see them.",
+        "\xCC\xFF\xE3\xEA\xE8\xE5 \xEF\xEE\xF2\xF0\xE5\xE1\xED\xEE\xF1\xF2\xE8 \xEA\xE0\xEA \xE2 New Vegas: \xE6\xE0\xE6\xE4\xE0 \xE2 \xEF\xF3\xF1\xF2\xEE\xF8\xE8 (\xE2 \xE3\xEE\xF0\xEE\xE4\xE0\xF5 \xE5\xF1\xF2\xFC \xE2\xEE\xE4\xE0), \xEC\xE5\xE4\xEB\xE5\xED\xED\xFB\xE9 \xE3\xEE\xEB\xEE\xE4. \xC4\xEE -3 S.P.E.C.I.A.L., \xED\xE5 \xF1\xEC\xE5\xF0\xF2\xE5\xEB\xFC\xED\xEE. \xCE\xF1\xEC\xEE\xF2\xF0\xE8\xF2\xE5 \xF1\xE5\xE1\xFF, \xF7\xF2\xEE\xE1\xFB \xF3\xE2\xE8\xE4\xE5\xF2\xFC." },
+    { NULL, "CO-OP", "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2", false, NULL, NULL },
+    { "coop_revive", "Revive fallen players", "\xCF\xEE\xE4\xED\xE8\xEC\xE0\xF2\xFC \xEF\xE0\xE2\xF8\xE8\xF5 \xE8\xE3\xF0\xEE\xEA\xEE\xE2", false,
+        "In a fight a player who falls is knocked out while a teammate still stands, and gets up when healed. The host's setting counts.",
+        "\xC2 \xE1\xEE\xFE \xF3\xEF\xE0\xE2\xF8\xE8\xE9 \xE8\xE3\xF0\xEE\xEA \xF2\xE5\xF0\xFF\xE5\xF2 \xF1\xEE\xE7\xED\xE0\xED\xE8\xE5, \xEF\xEE\xEA\xE0 \xF2\xEE\xE2\xE0\xF0\xE8\xF9 \xED\xE0 \xED\xEE\xE3\xE0\xF5, \xE8 \xE2\xF1\xF2\xE0\xB8\xF2 \xEF\xEE\xF1\xEB\xE5 \xEB\xE5\xF7\xE5\xED\xE8\xFF. \xC4\xE5\xE9\xF1\xF2\xE2\xF3\xE5\xF2 \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE0 \xF5\xEE\xF1\xF2\xE0." },
+    { "coop_permadeath", "Permadeath for friends", "\xCE\xEA\xEE\xED\xF7\xE0\xF2\xE5\xEB\xFC\xED\xE0\xFF \xF1\xEC\xE5\xF0\xF2\xFC \xE4\xF0\xF3\xE7\xE5\xE9", false,
+        "Off: anyone dies, the game is over for all. On: a friend who dies is gone for good and the rest play on (the host dying still ends it). Also key D on the co-op screen.",
+        "\xC2\xFB\xEA\xEB: \xEA\xF2\xEE-\xF2\xEE \xEF\xEE\xE3\xE8\xE1 - \xE8\xE3\xF0\xE0 \xEE\xEA\xEE\xED\xF7\xE5\xED\xE0 \xE4\xEB\xFF \xE2\xF1\xE5\xF5. \xC2\xEA\xEB: \xEF\xEE\xE3\xE8\xE1\xF8\xE8\xE9 \xE4\xF0\xF3\xE3 \xE2\xFB\xE1\xFB\xE2\xE0\xE5\xF2 \xED\xE0\xE2\xF1\xE5\xE3\xE4\xE0, \xEE\xF1\xF2\xE0\xEB\xFC\xED\xFB\xE5 \xE8\xE3\xF0\xE0\xFE\xF2 \xE4\xE0\xEB\xFC\xF8\xE5 (\xF1\xEC\xE5\xF0\xF2\xFC \xF5\xEE\xF1\xF2\xE0 \xE2\xF1\xB8 \xF0\xE0\xE2\xED\xEE \xEA\xEE\xED\xE5\xF6). \xD2\xE0\xEA\xE6\xE5 \xEA\xEB\xE0\xE2\xE8\xF8\xE0 D \xED\xE0 \xFD\xEA\xF0\xE0\xED\xE5 \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0." },
+    { NULL, "LOOK AND SOUND", "\xC2\xC8\xC4 \xC8 \xC7\xC2\xD3\xCA", false, NULL, NULL },
+    { "fixt_ui", "Fixt's interface", "\xC8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1 Fixt", true,
+        "Fallout Fixt's interface pictures. The game reloads itself when you leave this screen.",
+        "\xCA\xE0\xF0\xF2\xE8\xED\xEA\xE8 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1\xE0 Fallout Fixt. \xC8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xF1\xFF \xEF\xF0\xE8 \xE2\xFB\xF5\xEE\xE4\xE5 \xF1 \xFD\xF2\xEE\xE3\xEE \xFD\xEA\xF0\xE0\xED\xE0." },
+    { "fixt_sfx", "Fixt's sounds", "\xC7\xE2\xF3\xEA\xE8 Fixt", true,
+        "Fallout Fixt's sound effects. The game reloads itself when you leave this screen.",
+        "\xC7\xE2\xF3\xEA\xEE\xE2\xFB\xE5 \xFD\xF4\xF4\xE5\xEA\xF2\xFB Fallout Fixt. \xC8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xF1\xFF \xEF\xF0\xE8 \xE2\xFB\xF5\xEE\xE4\xE5 \xF1 \xFD\xF2\xEE\xE3\xEE \xFD\xEA\xF0\xE0\xED\xE0." },
+    { "fixt_smoking", "Smoking idle animation", "\xCA\xF3\xF0\xE5\xED\xE8\xE5 \xE2 \xEF\xEE\xEA\xEE\xE5", false,
+        "Fixt's idle animation: the male hero and Ian light a cigarette when standing around.",
+        "\xC0\xED\xE8\xEC\xE0\xF6\xE8\xFF Fixt: \xE3\xE5\xF0\xEE\xE9-\xEC\xF3\xE6\xF7\xE8\xED\xE0 \xE8 \xDF\xED \xE7\xE0\xEA\xF3\xF0\xE8\xE2\xE0\xFE\xF2, \xEA\xEE\xE3\xE4\xE0 \xF1\xF2\xEE\xFF\xF2 \xE1\xE5\xE7 \xE4\xE5\xEB\xE0." },
+    { "hero_male", "Hero's look (male)", "\xC2\xED\xE5\xF8\xED\xEE\xF1\xF2\xFC \xE3\xE5\xF0\xEE\xFF (\xEC\xF3\xE6\xF7\xE8\xED\xE0)", false,
+        "Fallout Et Tu's hero looks. Click to try the next one; the game reloads itself when you leave this screen.",
+        "\xC2\xED\xE5\xF8\xED\xEE\xF1\xF2\xFC \xE3\xE5\xF0\xEE\xFF \xE8\xE7 Fallout Et Tu. \xD9\xE5\xEB\xF7\xEE\xEA - \xF1\xEB\xE5\xE4\xF3\xFE\xF9\xE0\xFF; \xE8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xF1\xFF \xEF\xF0\xE8 \xE2\xFB\xF5\xEE\xE4\xE5 \xF1 \xFD\xF2\xEE\xE3\xEE \xFD\xEA\xF0\xE0\xED\xE0." },
+    { "hero_female", "Hero's look (female)", "\xC2\xED\xE5\xF8\xED\xEE\xF1\xF2\xFC \xE3\xE5\xF0\xEE\xE8\xED\xE8", false,
+        "Fallout Et Tu's heroine looks. Click to try the next one; the game reloads itself when you leave this screen.",
+        "\xC2\xED\xE5\xF8\xED\xEE\xF1\xF2\xFC \xE3\xE5\xF0\xEE\xE8\xED\xE8 \xE8\xE7 Fallout Et Tu. \xD9\xE5\xEB\xF7\xEE\xEA - \xF1\xEB\xE5\xE4\xF3\xFE\xF9\xE0\xFF; \xE8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xF1\xFF \xEF\xF0\xE8 \xE2\xFB\xF5\xEE\xE4\xE5 \xF1 \xFD\xF2\xEE\xE3\xEE \xFD\xEA\xF0\xE0\xED\xE0." },
+};
+
+static const char* const improvement_male_looks[][2] = { { "DEFAULT", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "BALD", "\xCB\xDB\xD1\xDB\xC9" }, { "LONG HAIR", "\xC4\xCB\xC8\xCD\xCD\xDB\xC5 \xC2\xCE\xCB\xCE\xD1\xDB" }, { "DARK SKIN", "\xD2\xA8\xCC\xCD\xC0\xDF \xCA\xCE\xC6\xC0" } };
+static const char* const improvement_female_looks[][2] = { { "DEFAULT", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "PUNK", "\xCF\xC0\xCD\xCA" } };
+
+static int improvement_look(const char* key, int count)
+{
+    int value = 0;
+    config_get_value(&game_config, "improvements", key, &value);
+    return value >= 0 && value < count ? value : 0;
+}
+
+// The Improvements screen (main menu): the mod's optional changes, in sections, with what each does.
+// Returns true when the game has to rebuild (Fixt's pictures or sounds, a hero look changed).
 static bool main_menu_improvements()
 {
-    static const char* const keys[] = { "auto_doors", "push", "restock", "companion_levels", "after_ending", "take_all",
-        "item_highlight", "party_control", "coop_revive", "tough_npcs", "survival", "fixt_ui", "fixt_sfx", "fixt_smoking" };
-    static const char* const names[] = { "DOORS", "PUSH", "RESTOCK", "PARTY LEVELS", "AFTER ENDING", "TAKE ALL",
-        "HIGHLIGHT", "PARTY CONTROL", "CO-OP REVIVE", "TOUGH NPCS (2X HP)", "SURVIVAL (HUNGER/THIRST)", "FIXT LOOK", "FIXT SOUNDS", "FIXT SMOKING" };
-    // PARTY CONTROL is off unless switched on: it is to be redone the Fallout 2 way.
-    // CO-OP REVIVE (off unless switched on; the host's setting counts): in a co-op fight a fallen player is
-    // knocked out instead of dying while a teammate stands, and gets up when healed.
-    // TOUGH NPCS (off unless switched on; for co-op with more guns on the enemy): everyone but the players
-    // and their party has twice the hit points.
-    // SURVIVAL (off unless switched on): a mild New Vegas-style hunger and thirst (survival.cc).
-    static const bool defaults[] = { true, true, true, true, true, true, true, false, false, false, false, true, true, false };
-    const int count = 14;
-    bool rebuild = false;
-    // The hero's looks (Fallout Et Tu's Hero Appearance packs, DATA_LOOKS): cycled, the game rebuilt with them.
-    static const char* const maleLooks[] = { "DEFAULT", "BALD", "LONG HAIR", "DARK SKIN" };
-    static const char* const femaleLooks[] = { "DEFAULT", "PUNK" };
-    for (;;) {
-        int maleLook = 0;
-        int femaleLook = 0;
-        config_get_value(&game_config, "improvements", "hero_male", &maleLook);
-        config_get_value(&game_config, "improvements", "hero_female", &femaleLook);
-        maleLook = maleLook >= 0 && maleLook < 4 ? maleLook : 0;
-        femaleLook = femaleLook >= 0 && femaleLook < 2 ? femaleLook : 0;
+    const int rowCount = static_cast<int>(sizeof(improvement_rows) / sizeof(improvement_rows[0]));
+    const bool russian = main_menu_russian();
+    const int width = 600;
+    const int height = 460;
+    const int rowHeight = 17;
+    const int listTop = 44;
+    const int nameX = 40;
+    const int valueX = 440;
+    const int x0 = (screenGetWidth() - width) / 2;
+    const int y0 = (screenGetHeight() - height) / 2;
+    int win = win_add(x0, y0, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+    if (win == -1) {
+        return false;
+    }
+    unsigned char* buf = win_get_buf(win);
+    const int yellow = colorTable[21091];
+    const int green = colorTable[992];
+    const int grey = colorTable[10570];
+    const int white = colorTable[32767];
+    const int dark = colorTable[4228];
 
-        char rows[count + 2][48];
-        const char* labels[count + 3];
-        for (int index = 0; index < count; index++) {
-            snprintf(rows[index], sizeof(rows[index]), "%s: %s", names[index], improvement_setting(keys[index], defaults[index]) ? "ON" : "OFF");
-            labels[index] = rows[index];
+    bool rebuild = false;
+    int selected = 1;
+    int lastMouseX = -1;
+    int lastMouseY = -1;
+    mouse_get_position(&lastMouseX, &lastMouseY);
+    bool redraw = true;
+    int oldFont = text_curr();
+    for (;;) {
+        if (redraw) {
+            redraw = false;
+            buf_fill(buf, width, height, width, colorTable[0]);
+            draw_box(buf, width, 0, 0, width - 1, height - 1, yellow);
+            draw_box(buf, width, 2, 2, width - 3, height - 3, yellow);
+            text_font(103);
+            const char* title = russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF" : "IMPROVEMENTS";
+            text_to_buf(buf + width * 12 + (width - text_width(title)) / 2, title, width - 20, width, yellow);
+            text_font(101);
+            if (!game_fixt_version) {
+                const char* note = russian ? "\xD0\xE0\xE1\xEE\xF2\xE0\xFE\xF2 \xE2 Fallout Fixt (\xE2 \xEE\xF0\xE8\xE3\xE8\xED\xE0\xEB\xE5 \xE8\xE3\xF0\xE0 \xEE\xF1\xF2\xE0\xB8\xF2\xF1\xFF \xEA\xE0\xEA \xE5\xF1\xF2\xFC)." : "They work in Fallout Fixt (the Original stays as it was).";
+                text_to_buf(buf + width * 30 + (width - text_width(note)) / 2, note, width - 20, width, grey);
+            }
+            for (int index = 0; index < rowCount; index++) {
+                const ImprovementRow& row = improvement_rows[index];
+                int y = listTop + index * rowHeight;
+                const char* name = russian ? row.russian : row.english;
+                if (row.key == NULL) {
+                    text_to_buf(buf + width * (y + 3) + 20, name, width - 40, width, yellow);
+                    draw_line(buf, width, 20 + text_width(name) + 8, y + 8, width - 20, y + 8, dark);
+                    continue;
+                }
+                if (index == selected) {
+                    buf_fill(buf + width * y + 30, width - 60, rowHeight - 1, width, dark);
+                }
+                text_to_buf(buf + width * (y + 3) + nameX, name, valueX - nameX - 10, width, index == selected ? white : yellow);
+                char value[64];
+                int color;
+                if (strcmp(row.key, "hero_male") == 0) {
+                    snprintf(value, sizeof(value), "%s", improvement_male_looks[improvement_look(row.key, 4)][russian ? 1 : 0]);
+                    color = green;
+                } else if (strcmp(row.key, "hero_female") == 0) {
+                    snprintf(value, sizeof(value), "%s", improvement_female_looks[improvement_look(row.key, 2)][russian ? 1 : 0]);
+                    color = green;
+                } else {
+                    bool on = improvement_setting(row.key, row.fallback);
+                    snprintf(value, sizeof(value), "%s", on ? (russian ? "\xC2\xCA\xCB" : "ON") : (russian ? "\xC2\xDB\xCA\xCB" : "OFF"));
+                    color = on ? green : grey;
+                }
+                text_to_buf(buf + width * (y + 3) + valueX, value, width - valueX - 30, width, color);
+            }
+            // What the chosen row does, at the bottom.
+            int aboutY = listTop + rowCount * rowHeight + 8;
+            draw_line(buf, width, 20, aboutY - 4, width - 20, aboutY - 4, yellow);
+            const ImprovementRow& chosen = improvement_rows[selected];
+            const char* about = russian ? chosen.aboutRussian : chosen.aboutEnglish;
+            // Wrapped by words into the lines that fit.
+            char line[256];
+            int lineY = aboutY;
+            const char* p = about;
+            while (p != NULL && *p != '\0' && lineY < height - 24) {
+                int length = 0;
+                int lastSpace = -1;
+                while (p[length] != '\0' && length < 255) {
+                    memcpy(line, p, length + 1);
+                    line[length + 1] = '\0';
+                    if (text_width(line) > width - 50) {
+                        break;
+                    }
+                    if (p[length] == ' ') {
+                        lastSpace = length;
+                    }
+                    length++;
+                }
+                if (p[length] != '\0' && lastSpace > 0) {
+                    length = lastSpace;
+                }
+                memcpy(line, p, length);
+                line[length] = '\0';
+                text_to_buf(buf + width * lineY + 25, line, width - 50, width, white);
+                lineY += text_height() + 2;
+                p += length;
+                while (*p == ' ') {
+                    p++;
+                }
+            }
+            const char* help = russian ? "\xD9\xE5\xEB\xF7\xEE\xEA \xE8\xEB\xE8 Enter - \xEF\xE5\xF0\xE5\xEA\xEB\xFE\xF7\xE8\xF2\xFC.   \xD1\xF2\xF0\xE5\xEB\xEA\xE8 - \xE2\xFB\xE1\xEE\xF0.   Esc - \xED\xE0\xE7\xE0\xE4." : "Click or Enter: switch.   Arrows: choose.   Esc: back.";
+            text_to_buf(buf + width * (height - 16) + (width - text_width(help)) / 2, help, width - 20, width, grey);
+            win_draw(win);
         }
-        snprintf(rows[count], sizeof(rows[count]), "HERO (MALE): %s", maleLooks[maleLook]);
-        snprintf(rows[count + 1], sizeof(rows[count + 1]), "HERO (FEMALE): %s", femaleLooks[femaleLook]);
-        labels[count] = rows[count];
-        labels[count + 1] = rows[count + 1];
-        labels[count + 2] = "BACK";
-        int choice = main_menu_choice(game_fixt_version ? "IMPROVEMENTS" : "IMPROVEMENTS (IN FALLOUT FIXT)", labels, count + 3);
-        if (choice == count || choice == count + 1) {
-            if (choice == count) {
-                config_set_value(&game_config, "improvements", "hero_male", (maleLook + 1) % 4);
+
+        sharedFpsLimiter.mark();
+        int keyCode = get_input();
+        int toggle = -1;
+        if (keyCode == KEY_ESCAPE || keyCode == KEY_F9) {
+            main_menu_play_sound("nmselec1");
+            break;
+        } else if (keyCode == KEY_ARROW_UP || keyCode == KEY_ARROW_DOWN) {
+            int step = keyCode == KEY_ARROW_UP ? -1 : 1;
+            int next = selected;
+            do {
+                next = (next + step + rowCount) % rowCount;
+            } while (improvement_rows[next].key == NULL);
+            selected = next;
+            redraw = true;
+        } else if (keyCode == KEY_RETURN || keyCode == ' ') {
+            toggle = selected;
+        }
+
+        int mouseX;
+        int mouseY;
+        mouse_get_position(&mouseX, &mouseY);
+        int rowUnder = (mouseY - y0 - listTop) / rowHeight;
+        bool overRow = mouseX >= x0 + 30 && mouseX < x0 + width - 30 && mouseY >= y0 + listTop && rowUnder >= 0 && rowUnder < rowCount
+            && improvement_rows[rowUnder].key != NULL;
+        // The mouse picks a row only when it moves (the arrows work with it resting over the list).
+        bool mouseMoved = mouseX != lastMouseX || mouseY != lastMouseY;
+        lastMouseX = mouseX;
+        lastMouseY = mouseY;
+        if (overRow && rowUnder != selected && mouseMoved) {
+            selected = rowUnder;
+            redraw = true;
+        }
+        if (overRow && (mouse_get_buttons() & MOUSE_EVENT_LEFT_BUTTON_DOWN) != 0) {
+            toggle = rowUnder;
+        }
+
+        if (toggle >= 0) {
+            main_menu_play_sound("nmselec0");
+            const ImprovementRow& row = improvement_rows[toggle];
+            if (strcmp(row.key, "hero_male") == 0) {
+                config_set_value(&game_config, "improvements", row.key, (improvement_look(row.key, 4) + 1) % 4);
+                rebuild = true;
+            } else if (strcmp(row.key, "hero_female") == 0) {
+                config_set_value(&game_config, "improvements", row.key, (improvement_look(row.key, 2) + 1) % 2);
+                rebuild = true;
             } else {
-                config_set_value(&game_config, "improvements", "hero_female", (femaleLook + 1) % 2);
+                config_set_value(&game_config, "improvements", row.key, improvement_setting(row.key, row.fallback) ? 0 : 1);
+                if (strncmp(row.key, "fixt_", 5) == 0 && game_fixt_version) {
+                    rebuild = true;
+                }
             }
             gconfig_save();
-            rebuild = true;
-            continue;
+            redraw = true;
         }
-        if (choice < 0 || choice >= count) {
-            return rebuild;
+        if (game_user_wants_to_quit != 0) {
+            break;
         }
-        config_set_value(&game_config, "improvements", keys[choice], improvement_setting(keys[choice], defaults[choice]) ? 0 : 1);
-        gconfig_save();
-        if (strncmp(keys[choice], "fixt_", 5) == 0 && game_fixt_version) {
-            rebuild = true;
-        }
+
+        renderPresent();
+        sharedFpsLimiter.throttle();
     }
+    text_font(oldFont);
+    win_delete(win);
+    return rebuild;
+}
+
+
+// Coop: CO-OP on the main menu: host (a new game or a save) or join. Returns 0 host a new game, 1 host a
+// saved game, 2 join, -1 back.
+int main_menu_coop()
+{
+    bool russian = main_menu_russian();
+    const char* const labels[] = {
+        russian ? "\xD1\xCE\xC7\xC4\xC0\xD2\xDC: \xCD\xCE\xC2\xC0\xDF \xC8\xC3\xD0\xC0" : "HOST: NEW GAME",
+        russian ? "\xD1\xCE\xC7\xC4\xC0\xD2\xDC: \xC7\xC0\xC3\xD0\xD3\xC7\xC8\xD2\xDC \xC8\xC3\xD0\xD3" : "HOST: LOAD A SAVE",
+        russian ? "\xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF" : "JOIN A FRIEND",
+        russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+    };
+    int choice = main_menu_choice(russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP", labels, 4);
+    return choice >= 0 && choice <= 2 ? choice : -1;
+}
+
+// Coop: how the friends reach the host's game. Returns 1 home network, 2 Radmin/Hamachi, 3 router (UPnP),
+// 4 tunnel (playit.gg), -1 back. The co-op screen then shows that way's steps (C there picks another).
+int main_menu_coop_connection()
+{
+    bool russian = main_menu_russian();
+    const char* const labels[] = {
+        russian ? "\xCE\xC4\xCD\xC0 \xC4\xCE\xCC\xC0\xD8\xCD\xDF\xDF \xD1\xC5\xD2\xDC (LAN)" : "SAME HOME NETWORK (LAN)",
+        russian ? "RADMIN VPN \xC8\xCB\xC8 HAMACHI" : "RADMIN VPN OR HAMACHI",
+        russian ? "\xD7\xC5\xD0\xC5\xC7 \xD0\xCE\xD3\xD2\xC5\xD0 (UPNP)" : "THROUGH THE ROUTER (UPNP)",
+        russian ? "\xD2\xD3\xCD\xCD\xC5\xCB\xDC (PLAYIT.GG)" : "TUNNEL (PLAYIT.GG)",
+        russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+    };
+    const char* const abouts[] = {
+        main_menu_connection_about(1, russian),
+        main_menu_connection_about(2, russian),
+        main_menu_connection_about(3, russian),
+        main_menu_connection_about(4, russian),
+        NULL,
+    };
+    int choice = main_menu_list(russian ? "\xCA\xC0\xCA \xC4\xD0\xD3\xC7\xDC\xDF \xCF\xCE\xC4\xCA\xCB\xDE\xD7\xC0\xD2\xD1\xDF?" : "HOW WILL FRIENDS CONNECT?", labels, abouts, 5, 0);
+    return choice >= 0 && choice <= 3 ? choice + 1 : -1;
 }
 
 int main_menu_settings()
