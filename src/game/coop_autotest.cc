@@ -1335,13 +1335,18 @@ void execute_line(const std::string& rawLine, uint32_t now)
         survival_map_leaving();
         check_passed("survival_road");
     } else if (cmd == "survival" && w.size() >= 3) {
-        // survival <hunger> <thirst>: set the needs (-1 keeps one); the result line shows them.
+        // survival <hunger> <thirst> [seat]: set the needs (-1 keeps one) of the player here, or of the friend
+        // on that seat (host); the result line shows them and that character's stats.
         int hunger = atoi(w[1].c_str());
         int thirst = atoi(w[2].c_str());
-        survival_debug_set(hunger < 0 ? survival_hunger_value() : hunger, thirst < 0 ? survival_thirst_value() : thirst);
-        result_line("NOTE survival hunger %d thirst %d ST %d PE %d EN %d AG %d", survival_hunger_value(), survival_thirst_value(),
-            stat_level(obj_dude, STAT_STRENGTH), stat_level(obj_dude, STAT_PERCEPTION), stat_level(obj_dude, STAT_ENDURANCE),
-            stat_level(obj_dude, STAT_AGILITY));
+        int slot = w.size() >= 4 ? 1 + atoi(w[3].c_str()) : 0;
+        Object* who = slot == 0 ? obj_dude : coopnet_host_seat_character(slot - 1);
+        survival_debug_set(slot, hunger < 0 ? survival_hunger_value(slot) : hunger, thirst < 0 ? survival_thirst_value(slot) : thirst);
+        if (who != NULL) {
+            result_line("NOTE survival slot %d hunger %d thirst %d ST %d PE %d EN %d AG %d", slot, survival_hunger_value(slot), survival_thirst_value(slot),
+                stat_level(who, STAT_STRENGTH), stat_level(who, STAT_PERCEPTION), stat_level(who, STAT_ENDURANCE),
+                stat_level(who, STAT_AGILITY));
+        }
         check_passed("survival " + w[1] + " " + w[2]);
     } else if (cmd == "extras" && w.size() >= 2) {
         // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.

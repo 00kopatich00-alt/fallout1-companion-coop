@@ -5542,6 +5542,14 @@ static int coopnet_players(Object** out)
     return count;
 }
 
+Object* coopnet_host_seat_character(int seat)
+{
+    if (g_coopRole != CoopRole::Host || seat < 0 || seat >= kCoopMaxPeers) {
+        return NULL;
+    }
+    return g_coopConnState_[seat] == CoopConnState::Connected ? g_coopCompanion_[seat] : NULL;
+}
+
 bool coopnet_is_downed(Object* critter)
 {
     if (critter == NULL) {

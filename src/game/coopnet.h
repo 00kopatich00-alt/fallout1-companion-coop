@@ -493,6 +493,9 @@ void coopnet_chat_send(const char* text);
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
 
+// Host: the character of the friend on that seat (0..COOP_MAX_FRIENDS-1), NULL when nobody plays it.
+Object* coopnet_host_seat_character(int seat);
+
 // Host, co-op "downed" rule: in combat a player (the host's own character or a playing friend's) whose
 // hit points would run out is knocked out instead -- while another player still stands. Returns true
 // when `critter` is (now) downed: the caller keeps it alive (hit points held at 1, no death).

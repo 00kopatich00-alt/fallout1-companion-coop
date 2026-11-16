@@ -1,4 +1,5 @@
 #include "game/protinst.h"
+#include "game/survival.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -270,6 +271,11 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
 
     if (critter == NULL || critter != obj_dude) {
         return 0;
+    }
+
+    // Coop: Improvements > SURVIVAL -- looking at yourself tells how hungry and thirsty you are.
+    if (target == obj_dude) {
+        survival_describe(target, fn);
     }
 
     char formattedText[260];
