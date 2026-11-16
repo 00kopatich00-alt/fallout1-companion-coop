@@ -49,6 +49,7 @@
 #include "game/mapcfg.h"
 #include "game/light.h"
 #include "game/stat.h"
+#include "game/loadsave.h"
 #include "game/tile.h"
 #include "game/trait.h"
 #include "platform_compat.h"
@@ -1330,6 +1331,11 @@ void execute_line(const std::string& rawLine, uint32_t now)
     } else if (cmd == "cursor" && w.size() >= 2) {
         gmouse_3d_set_mode(w[1] == "attack" ? GAME_MOUSE_MODE_CROSSHAIR : GAME_MOUSE_MODE_MOVE);
         check_passed("cursor " + w[1]);
+    } else if (cmd == "quick_save" || cmd == "quick_load") {
+        // quick_save <slot> / quick_load <slot>: saves to / loads from that slot (0-9) with no screens.
+        int rc = ls_test_quick(w.size() >= 2 ? atoi(w[1].c_str()) : 0, cmd == "quick_load");
+        result_line("NOTE %s rc %d", cmd.c_str(), rc);
+        check_passed(cmd);
     } else if (cmd == "examine_all") {
         // examine_all: looks at every object of this elevation (the look cursor), as a player poking around.
         int looked = 0;

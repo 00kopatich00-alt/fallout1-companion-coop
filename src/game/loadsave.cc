@@ -373,6 +373,29 @@ void ResetLoadSave()
     MapDirErase("MAPS\\", "SAV");
 }
 
+// Coop (autotest): a quick save to / quick load from a slot of the regular page, no screens.
+int ls_test_quick(int slot, bool load)
+{
+    int savedPage = ls_page;
+    int savedCursor = slot_cursor;
+    bool savedQuick = quick_done;
+    ls_page = 0;
+    slot_cursor = slot;
+    quick_done = true;
+    int rc;
+    if (load) {
+        rc = LoadGame(LOAD_SAVE_MODE_QUICK);
+    } else {
+        ls_forced_description = "TEST";
+        rc = SaveGame(LOAD_SAVE_MODE_QUICK);
+        ls_forced_description = NULL;
+    }
+    ls_page = savedPage;
+    slot_cursor = savedCursor;
+    quick_done = savedQuick;
+    return rc;
+}
+
 // Coop: an autosave after a change of map -- on the AUTOSAVES page, in an empty slot or else the oldest one,
 // named after the map. Not for a friend in co-op (the host's game is the one saved), nor in the map editor.
 void ls_autosave()

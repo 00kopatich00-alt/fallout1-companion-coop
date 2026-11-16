@@ -488,7 +488,15 @@ int gnw_main(int argc, char** argv)
                 // NOTE: Uninline.
                 main_reset_system();
 
+                // Coop: the demo's hero died -- its death screen too, like the full game (the request was
+                // left standing and showed up at the end of the next game instead).
+                if (main_show_death_scene != 0) {
+                    main_death_scene();
+                    main_show_death_scene = 0;
+                }
+
                 if (!main_rebuild(cameFromFixt) || main_menu_create() != 0) {
+                    debug_printf("\nCoop-rebuild: back from the demo FAILED\n");
                     done = true;
                 }
                 break;

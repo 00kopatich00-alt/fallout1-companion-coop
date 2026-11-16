@@ -984,6 +984,13 @@ int map_load_file(DB_FILE* stream)
         error = "Error reading objects";
         if (obj_load(stream) != 0) break;
 
+        // Coop: a 1997 demo map (version 16) is read; from here on it is kept, saved and read back in the
+        // game's own layout (19) -- the save wrote 19's objects and scripts under a 16 and read them back one
+        // value short: the player came back "dead" and the demo ended on every load.
+        if (map_data.version == 16) {
+            map_data.version = 19;
+        }
+
         if ((map_data.flags & 1) == 0) {
             map_fix_critter_combat_data();
         }

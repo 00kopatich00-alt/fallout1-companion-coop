@@ -25,6 +25,7 @@ int SaveGame(int mode);
 
 // Coop: an autosave after a change of map, on the AUTOSAVES page (AUTO01-AUTO10, the oldest replaced).
 void ls_autosave();
+int ls_test_quick(int slot, bool load);
 int LoadGame(int mode);
 int isLoadingGame();
 void KillOldMaps();
