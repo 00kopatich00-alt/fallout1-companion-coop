@@ -974,6 +974,7 @@ int intface_load(DB_FILE* stream)
         }
     }
 
+    debug_printf("\nCoop-ui: interface state loaded: enabled %d\n", enabled ? 1 : 0);
     if (!enabled) {
         intface_disable();
     }

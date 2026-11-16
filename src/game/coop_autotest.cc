@@ -50,6 +50,8 @@
 #include "game/light.h"
 #include "game/stat.h"
 #include "game/loadsave.h"
+#include "game/gsound.h"
+#include "game/intface.h"
 #include "game/tile.h"
 #include "game/trait.h"
 #include "platform_compat.h"
@@ -682,6 +684,59 @@ static Object* autotest_target(const std::string& name)
     return coopnet_get_companion();
 }
 
+// Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
+static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
+{
+    if (cmd == "ui_state") {
+        // ui_state: whether the interface takes clicks and the game's sound state (after a load, a conversation).
+        result_line("NOTE ui disabled %d, interface enabled %d, game state %d, combat %d, interface bar shown %d, sound effects %d, music %d", game_ui_is_disabled() ? 1 : 0, intface_is_enabled() ? 1 : 0, game_state(), isInCombat() ? 1 : 0,
+            intface_is_hidden() ? 0 : 1, gsound_sfx_is_enabled() ? 1 : 0, gsound_background_is_enabled() ? 1 : 0);
+        check_passed("ui_state");
+    } else if (cmd == "quick_save" || cmd == "quick_load") {
+        // quick_save <slot> / quick_load <slot>: saves to / loads from that slot (0-9) with no screens.
+        int rc = ls_test_quick(w.size() >= 2 ? atoi(w[1].c_str()) : 0, cmd == "quick_load");
+        result_line("NOTE %s rc %d", cmd.c_str(), rc);
+        check_passed(cmd);
+    } else if (cmd == "examine_all") {
+        // examine_all: looks at every object of this elevation (the look cursor), as a player poking around.
+        int looked = 0;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (o == obj_dude || o->tile == -1 || FID_TYPE(o->fid) == OBJ_TYPE_TILE) {
+                continue;
+            }
+            obj_examine_func(obj_dude, o, display_print);
+            looked++;
+        }
+        result_line("NOTE examined %d objects", looked);
+        check_passed("examine_all");
+    } else if (cmd == "survival_road") {
+        // survival_road: the game time since the needs' last update counts as spent on the road (no town water).
+        survival_map_leaving();
+        check_passed("survival_road");
+    } else if (cmd == "survival" && w.size() >= 3) {
+        // survival <hunger> <thirst> [seat]: set the needs (-1 keeps one) of the player here, or of the friend
+        // on that seat (host); the result line shows them and that character's stats.
+        int hunger = atoi(w[1].c_str());
+        int thirst = atoi(w[2].c_str());
+        int slot = w.size() >= 4 ? 1 + atoi(w[3].c_str()) : 0;
+        Object* who = slot == 0 ? obj_dude : coopnet_host_seat_character(slot - 1);
+        survival_debug_set(slot, hunger < 0 ? survival_hunger_value(slot) : hunger, thirst < 0 ? survival_thirst_value(slot) : thirst);
+        if (who != NULL) {
+            result_line("NOTE survival slot %d hunger %d thirst %d ST %d PE %d EN %d AG %d", slot, survival_hunger_value(slot), survival_thirst_value(slot),
+                stat_level(who, STAT_STRENGTH), stat_level(who, STAT_PERCEPTION), stat_level(who, STAT_ENDURANCE),
+                stat_level(who, STAT_AGILITY));
+        }
+        check_passed("survival " + w[1] + " " + w[2]);
+    } else if (cmd == "extras" && w.size() >= 2) {
+        // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.
+        game_test_extras = w[1] == "on";
+        check_passed("extras " + w[1]);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void execute_line(const std::string& rawLine, uint32_t now)
 {
     std::string line = rawLine;
@@ -696,7 +751,9 @@ void execute_line(const std::string& rawLine, uint32_t now)
     std::vector<std::string> w = split_words(line);
     const std::string& cmd = w[0];
 
-    if (cmd == "wait" && w.size() >= 2) {
+    if (execute_extra_command(cmd, w)) {
+        // done
+    } else if (cmd == "wait" && w.size() >= 2) {
         g_waitUntil = now + static_cast<uint32_t>(atoi(w[1].c_str()));
     } else if (cmd == "key" && w.size() >= 2) {
         int code = scancode_for(w[1]);
@@ -1331,45 +1388,6 @@ void execute_line(const std::string& rawLine, uint32_t now)
     } else if (cmd == "cursor" && w.size() >= 2) {
         gmouse_3d_set_mode(w[1] == "attack" ? GAME_MOUSE_MODE_CROSSHAIR : GAME_MOUSE_MODE_MOVE);
         check_passed("cursor " + w[1]);
-    } else if (cmd == "quick_save" || cmd == "quick_load") {
-        // quick_save <slot> / quick_load <slot>: saves to / loads from that slot (0-9) with no screens.
-        int rc = ls_test_quick(w.size() >= 2 ? atoi(w[1].c_str()) : 0, cmd == "quick_load");
-        result_line("NOTE %s rc %d", cmd.c_str(), rc);
-        check_passed(cmd);
-    } else if (cmd == "examine_all") {
-        // examine_all: looks at every object of this elevation (the look cursor), as a player poking around.
-        int looked = 0;
-        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
-            if (o == obj_dude || o->tile == -1 || FID_TYPE(o->fid) == OBJ_TYPE_TILE) {
-                continue;
-            }
-            obj_examine_func(obj_dude, o, display_print);
-            looked++;
-        }
-        result_line("NOTE examined %d objects", looked);
-        check_passed("examine_all");
-    } else if (cmd == "survival_road") {
-        // survival_road: the game time since the needs' last update counts as spent on the road (no town water).
-        survival_map_leaving();
-        check_passed("survival_road");
-    } else if (cmd == "survival" && w.size() >= 3) {
-        // survival <hunger> <thirst> [seat]: set the needs (-1 keeps one) of the player here, or of the friend
-        // on that seat (host); the result line shows them and that character's stats.
-        int hunger = atoi(w[1].c_str());
-        int thirst = atoi(w[2].c_str());
-        int slot = w.size() >= 4 ? 1 + atoi(w[3].c_str()) : 0;
-        Object* who = slot == 0 ? obj_dude : coopnet_host_seat_character(slot - 1);
-        survival_debug_set(slot, hunger < 0 ? survival_hunger_value(slot) : hunger, thirst < 0 ? survival_thirst_value(slot) : thirst);
-        if (who != NULL) {
-            result_line("NOTE survival slot %d hunger %d thirst %d ST %d PE %d EN %d AG %d", slot, survival_hunger_value(slot), survival_thirst_value(slot),
-                stat_level(who, STAT_STRENGTH), stat_level(who, STAT_PERCEPTION), stat_level(who, STAT_ENDURANCE),
-                stat_level(who, STAT_AGILITY));
-        }
-        check_passed("survival " + w[1] + " " + w[2]);
-    } else if (cmd == "extras" && w.size() >= 2) {
-        // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.
-        game_test_extras = w[1] == "on";
-        check_passed("extras " + w[1]);
     } else if (cmd == "improvement" && w.size() >= 3) {
         // improvement <key> <0|1>: one of the main menu's Improvements for this run (fallout.cfg is put back
         // by run_one.ps1).

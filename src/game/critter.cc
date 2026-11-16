@@ -156,7 +156,14 @@ int critter_load(DB_FILE* stream)
     Proto* proto;
     proto_ptr(obj_dude->pid, &proto);
 
-    return critter_read_data(stream, &(proto->critter.data));
+    // Coop: a save (the demo's too) holds the game's full layout, experience and kill type included -- the
+    // demo's short layout is only its own proto and character files. Read short, every later part of the
+    // save was 8 bytes off (the interface came back switched off, the timed events garbage).
+    bool demo = game_demo_version;
+    game_demo_version = false;
+    int rc = critter_read_data(stream, &(proto->critter.data));
+    game_demo_version = demo;
+    return rc;
 }
 
 // 0x427968
