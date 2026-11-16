@@ -566,13 +566,33 @@ static DB_FILE* db_fopen_here(const char* filename, const char* mode);
 // the demo's art, protos and maps have formats of their own.
 static DB_DATABASE* db_sound_fallback = NULL;
 
+// Coop: the demo in another language: the full game's fonts (it has its letters), tried before the demo's own.
+static bool db_fallback_fonts_first = false;
+
 void db_set_sound_fallback(DB_DATABASE* database)
 {
     db_sound_fallback = database;
 }
 
+void db_set_fallback_fonts_first(bool on)
+{
+    db_fallback_fonts_first = on;
+}
+
 DB_FILE* db_fopen(const char* filename, const char* mode)
 {
+    if (db_fallback_fonts_first && db_sound_fallback != NULL && db_sound_fallback != current_database && filename != NULL
+        && ((compat_strnicmp(filename, "font", 4) == 0 && strchr(filename, '\\') == NULL)
+            || compat_strnicmp(filename, "art\\intrface\\", 13) == 0)) {
+        DB_DATABASE* saved = current_database;
+        current_database = db_sound_fallback;
+        DB_FILE* font = db_fopen_here(filename, mode);
+        current_database = saved;
+        if (font != NULL) {
+            return font;
+        }
+    }
+
     DB_FILE* stream = db_fopen_here(filename, mode);
     if (stream == NULL && db_sound_fallback != NULL && db_sound_fallback != current_database && filename != NULL
         && compat_strnicmp(filename, "sound\\", 6) == 0) {

@@ -184,7 +184,22 @@ void gconfig_use_fixt()
 
 void gconfig_use_demo()
 {
-    const char* const values[GCONFIG_DATA_KEYS] = { "DEMO\\DATA", "DEMO\\DATA", "DEMO\\FALLDEMO.DAT", "DEMO\\FALLDEMO.DAT", "english" };
+    // The player's language when the demo has its texts in it (DEMO\DATA\TEXT\RUSSIAN, made by the mod),
+    // otherwise the demo's own English.
+    const char* language = "english";
+    char* current;
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &current)) {
+        char folder[COMPAT_MAX_PATH];
+        snprintf(folder, sizeof(folder), "DEMO\\DATA\\TEXT\\%s\\DIALOG\\LEX.MSG", current);
+        FILE* probe = compat_fopen(folder, "rb");
+        if (probe != NULL) {
+            fclose(probe);
+            language = current;
+        }
+    }
+    static char chosen[32];
+    snprintf(chosen, sizeof(chosen), "%s", language);
+    const char* const values[GCONFIG_DATA_KEYS] = { "DEMO\\DATA", "DEMO\\DATA", "DEMO\\FALLDEMO.DAT", "DEMO\\FALLDEMO.DAT", chosen };
     gconfig_use_data(values);
 }
 

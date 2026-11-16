@@ -34,6 +34,8 @@ int db_dir_entry(const char* filePath, dir_entry* de);
 void db_set_overlays(const char* const* folders, int count);
 // Coop: an archive that sound files come from when the current one has none (the demo, NULL: none).
 void db_set_sound_fallback(DB_DATABASE* database);
+// Coop: fonts come from that archive first (the demo in a language its own fonts have no letters for).
+void db_set_fallback_fonts_first(bool on);
 int db_read_to_buf(const char* filePath, unsigned char* ptr);
 DB_FILE* db_fopen(const char* filename, const char* mode);
 int db_fclose(DB_FILE* stream);

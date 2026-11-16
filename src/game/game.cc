@@ -1543,10 +1543,17 @@ static int game_init_databases()
     // Coop: the 1997 demo has few sounds (no interface or combat ones, no music but one): it borrows the
     // full game's -- MASTER.DAT and the DATA folder next to it -- for sound files it does not have.
     db_set_sound_fallback(NULL);
+    db_set_fallback_fonts_first(false);
     if (game_demo_version) {
         DB_DATABASE* full = db_init("MASTER.DAT", NULL, "DATA", 1);
         if (full != INVALID_DATABASE_HANDLE) {
             db_set_sound_fallback(full);
+            // The demo in Russian (its texts in DEMO\DATA\TEXT\RUSSIAN): the full game's Russian letters.
+            char* language;
+            if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+                && compat_stricmp(language, "english") != 0) {
+                db_set_fallback_fonts_first(true);
+            }
         }
     }
 
