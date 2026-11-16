@@ -168,6 +168,32 @@ static ExternalVariable* findEmptyVar(const char* identifier)
     return NULL;
 }
 
+// Coop: every shared variable holding a number (the demo's saves keep them, see scr_demo_save_vars()).
+void exportForEachNumber(void (*fn)(const char* name, int opcode, int value, void* context), void* context)
+{
+    for (ExternalVariable& variable : varHashTable) {
+        if (variable.name[0] == '\0') {
+            continue;
+        }
+        int type = variable.value.opcode;
+        if (type == VALUE_TYPE_INT || type == VALUE_TYPE_FLOAT) {
+            fn(variable.name, type, variable.value.integerValue, context);
+        }
+    }
+}
+
+// Coop: a shared variable that exists set to a saved number.
+bool exportSetNumber(const char* name, int opcode, int value)
+{
+    ExternalVariable* variable = findVar(name);
+    if (variable == NULL || (variable->value.opcode & VALUE_TYPE_MASK) == VALUE_TYPE_STRING) {
+        return false;
+    }
+    variable->value.opcode = opcode;
+    variable->value.integerValue = value;
+    return true;
+}
+
 // 0x439D7C
 int exportStoreVariable(Program* program, const char* name, ProgramValue& programValue)
 {

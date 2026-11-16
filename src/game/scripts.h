@@ -144,6 +144,9 @@ int gtime_q_process(Object* obj, void* data);
 int scr_map_q_process(Object* obj, void* data);
 int new_obj_id();
 int scr_find_sid_from_program(Program* program);
+// Coop: the demo scripts' own and shared variables in a save (MOD.DAT).
+void scr_demo_save_vars(FILE* file);
+bool scr_demo_load_word(const char* word, FILE* file);
 Object* scr_find_obj_from_program(Program* program);
 int scr_set_objs(int sid, Object* source, Object* target);
 void scr_set_ext_param(int a1, int a2);

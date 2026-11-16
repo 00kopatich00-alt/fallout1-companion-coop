@@ -434,6 +434,94 @@ int new_obj_id()
     return cur_id;
 }
 
+// Coop: the 1997 demo's scripts remember things (people met, the gang joined, the quests) in their own
+// program variables and in shared ("exported") ones -- the full game's save format keeps neither, so after
+// a load everybody had forgotten the player. Demo saves keep them in MOD.DAT: "demovar <sid> <script> <count>
+// (<type> <value>)..." and "demoexport <name> <type> <value>". Numbers only (object pointers are not valid
+// in another run; strings stay as the script set them).
+static void scr_demo_save_export(const char* name, int opcode, int value, void* context)
+{
+    fprintf(static_cast<FILE*>(context), "demoexport %s %d %d\n", name, opcode, value);
+}
+
+void scr_demo_save_vars(FILE* file)
+{
+    if (!game_demo_version) {
+        return;
+    }
+    int saved = 0;
+    for (int type = 0; type < SCRIPT_TYPE_COUNT; type++) {
+        for (ScriptListExtent* extent = scriptlists[type].head; extent != NULL; extent = extent->next) {
+            for (int index = 0; index < extent->length; index++) {
+                Script* script = &(extent->scripts[index]);
+                Program* program = script->program;
+                if (program == NULL || program->stackValues == NULL) {
+                    continue;
+                }
+                int count = static_cast<int>(program->stackValues->size()) - program->basePointer;
+                if (count <= 0 || count > 1000) {
+                    continue;
+                }
+                fprintf(file, "demovar %d %d %d", script->scr_id, script->scr_script_idx, count);
+                for (int slot = 0; slot < count; slot++) {
+                    const ProgramValue& value = program->stackValues->at(program->basePointer + slot);
+                    fprintf(file, " %d %d", value.opcode, value.integerValue);
+                }
+                fprintf(file, "\n");
+                saved++;
+            }
+        }
+    }
+    exportForEachNumber(scr_demo_save_export, file);
+    debug_printf("\nCoop-demo: saved the variables of %d scripts\n", saved);
+}
+
+bool scr_demo_load_word(const char* word, FILE* file)
+{
+    if (strcmp(word, "demoexport") == 0) {
+        char name[64];
+        int opcode;
+        int value;
+        if (fscanf(file, "%63s %d %d", name, &opcode, &value) == 3 && game_demo_version) {
+            exportSetNumber(name, opcode, value);
+        }
+        return true;
+    }
+    if (strcmp(word, "demovar") != 0) {
+        return false;
+    }
+    int sid;
+    int scriptIndex;
+    int count;
+    if (fscanf(file, "%d %d %d", &sid, &scriptIndex, &count) != 3 || count < 0 || count > 1000) {
+        return false;
+    }
+    Script* script = NULL;
+    bool fits = game_demo_version && scr_ptr(sid, &script) != -1 && script->program != NULL
+        && script->program->stackValues != NULL && script->scr_script_idx == scriptIndex
+        && static_cast<int>(script->program->stackValues->size()) - script->program->basePointer == count;
+    int restored = 0;
+    for (int slot = 0; slot < count; slot++) {
+        int opcode;
+        int value;
+        if (fscanf(file, "%d %d", &opcode, &value) != 2) {
+            return false;
+        }
+        if (fits && (opcode == VALUE_TYPE_INT || opcode == VALUE_TYPE_FLOAT)) {
+            ProgramValue& target = script->program->stackValues->at(script->program->basePointer + slot);
+            if (target.opcode == VALUE_TYPE_INT || target.opcode == VALUE_TYPE_FLOAT) {
+                target.opcode = opcode;
+                target.integerValue = value;
+                restored++;
+            }
+        }
+    }
+    if (!fits && game_demo_version) {
+        debug_printf("\nCoop-demo: the variables of script %d (sid %d) do not fit any more\n", scriptIndex, sid);
+    }
+    return true;
+}
+
 // 0x491C00
 int scr_find_sid_from_program(Program* program)
 {

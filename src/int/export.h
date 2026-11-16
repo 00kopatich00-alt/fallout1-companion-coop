@@ -13,6 +13,9 @@ void exportClose();
 Program* exportFindProcedure(const char* identifier, int* addressPtr, int* argumentCountPtr);
 int exportExportProcedure(Program* program, const char* identifier, int address, int argumentCount);
 void exportClearAllVariables();
+// Coop: the shared variables holding numbers, walked / set by name (the demo's saves).
+void exportForEachNumber(void (*fn)(const char* name, int opcode, int value, void* context), void* context);
+bool exportSetNumber(const char* name, int opcode, int value);
 
 } // namespace fallout
 

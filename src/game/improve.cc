@@ -113,6 +113,8 @@ void improve_save(const char* path)
     clues_save(file);
     // Hunger and thirst (survival.cc).
     survival_save(file);
+    // The 1997 demo scripts' memory (scripts.cc).
+    scr_demo_save_vars(file);
     fclose(file);
 }
 
@@ -148,7 +150,7 @@ void improve_load(const char* path)
                 merchant.items.push_back(item);
             }
             improve_merchants.push_back(merchant);
-        } else if (!npcs_load_word(word, file) && !clues_load_word(word, file) && !survival_load_word(word, file)) {
+        } else if (!npcs_load_word(word, file) && !clues_load_word(word, file) && !survival_load_word(word, file) && !scr_demo_load_word(word, file)) {
             break;
         }
     }
