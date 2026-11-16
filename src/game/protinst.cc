@@ -260,6 +260,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
             messageListItem.num = 493;
             if (!message_search(&proto_main_msg_file, &messageListItem)) {
                 debug_printf("\nError: Can't find msg num!");
+                // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                messageListItem.text = const_cast<char*>("");
             }
             fn(messageListItem.text);
         } else {
@@ -301,7 +303,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
 
             if (!message_search(&proto_main_msg_file, &hpMessageListItem)) {
                 debug_printf("\nError: Can't find msg num!");
-                exit(1);
+                // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                hpMessageListItem.text = const_cast<char*>("");
             }
 
             if (item2 != NULL) {
@@ -315,7 +318,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
 
                 if (!message_search(&proto_main_msg_file, &weaponMessageListItem)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    weaponMessageListItem.text = const_cast<char*>("");
                 }
 
                 char format[80];
@@ -358,7 +362,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
 
                 if (!message_search(&proto_main_msg_file, &endingMessageListItem)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    endingMessageListItem.text = const_cast<char*>("");
                 }
 
                 const int maxiumHitPoints = stat_level(target, STAT_MAXIMUM_HIT_POINTS);
@@ -388,7 +393,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
             hpMessageListItem.num = 500 + v16;
             if (!message_search(&proto_main_msg_file, &hpMessageListItem)) {
                 debug_printf("\nError: Can't find msg num!");
-                exit(1);
+                // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                hpMessageListItem.text = const_cast<char*>("");
             }
 
             if (v16 > 4) {
@@ -396,7 +402,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
                 hpMessageListItem.num = 550;
                 if (!message_search(&proto_main_msg_file, &hpMessageListItem)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    hpMessageListItem.text = const_cast<char*>("");
                 }
 
                 debug_printf(hpMessageListItem.text);
@@ -409,7 +416,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
                 v66.num = 520 + v12;
                 if (!message_search(&proto_main_msg_file, &v66)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    v66.text = const_cast<char*>("");
                 }
 
                 snprintf(formattedText, sizeof(formattedText), v66.text, hpMessageListItem.text);
@@ -418,14 +426,16 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
                 v66.num = 521 + v12;
                 if (!message_search(&proto_main_msg_file, &v66)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    v66.text = const_cast<char*>("");
                 }
 
                 MessageListItem v63;
                 v63.num = 522 + stat_level(target, STAT_GENDER);
                 if (!message_search(&proto_main_msg_file, &v63)) {
                     debug_printf("\nError: Can't find msg num!");
-                    exit(1);
+                    // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                    v63.text = const_cast<char*>("");
                 }
 
                 snprintf(formattedText, sizeof(formattedText), v66.text, v63.text, hpMessageListItem.text);
@@ -445,7 +455,8 @@ int obj_examine_func(Object* critter, Object* target, void (*fn)(char* string))
 
             if (!message_search(&proto_main_msg_file, &v63)) {
                 debug_printf("\nError: Can't find msg num!");
-                exit(1);
+                // Coop: a text file without this line (the 1997 demo has fewer) -- an empty line, not garbage or a quit.
+                v63.text = const_cast<char*>("");
             }
 
             strcat(formattedText, v63.text);

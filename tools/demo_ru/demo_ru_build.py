@@ -98,5 +98,28 @@ elif sys.argv[1] == 'write':
         for (mf, mn), mt in sorted(manual.items()):
             if mf == fname and mn not in have:
                 rows.append('{%d}{}{%s}' % (mn, mt.replace('ё', 'е')))
+                have.add(mn)
+        # The game's own lines the demo's files lack (the engine asks for some, e.g. PROTO.MSG 493 when
+        # looking at a thing with no description -- that crashed): taken from the full game.
+        if fname.startswith('GAME' + chr(92)):
+            full_ru = os.path.join(FULL, 'RUSSIAN', fname)
+            if os.path.exists(full_ru):
+                for number, sound, text in parse(open(full_ru, encoding='cp1251').read()):
+                    if number not in have:
+                        rows.append('{%d}{%s}{%s}' % (number, sound, text.replace('ё', 'е')))
+        open(path, 'w', encoding='cp1251', errors='replace', newline='\r\n').write('\n'.join(rows) + '\n')
+        # And the English demo the same way (loose files in DEMO\DATA win over the demo's archive).
+        if fname.startswith('GAME' + chr(92)):
+            full_en = os.path.join(FULL, 'ENGLISH', fname)
+            if os.path.exists(full_en):
+                en_rows = ['{%d}{%s}{%s}' % (n, snd, t) for n, snd, t in lines]
+                demo_have = set(n for n, _, _ in lines)
+                for number, sound, text in parse(open(full_en, encoding='latin-1').read()):
+                    if number not in demo_have:
+                        en_rows.append('{%d}{%s}{%s}' % (number, sound, text))
+                en_path = os.path.join(sys.argv[2], 'DEMO', 'DATA', 'TEXT', 'ENGLISH', fname)
+                os.makedirs(os.path.dirname(en_path), exist_ok=True)
+                open(en_path, 'w', encoding='latin-1', errors='replace', newline='\r\n').write('\n'.join(en_rows) + '\n')
+        continue
         open(path, 'w', encoding='cp1251', errors='replace', newline='\r\n').write('\n'.join(rows) + '\n')
     print('written to', out_root, '- lines still English:', left)

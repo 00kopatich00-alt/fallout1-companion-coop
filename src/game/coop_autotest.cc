@@ -1330,6 +1330,18 @@ void execute_line(const std::string& rawLine, uint32_t now)
     } else if (cmd == "cursor" && w.size() >= 2) {
         gmouse_3d_set_mode(w[1] == "attack" ? GAME_MOUSE_MODE_CROSSHAIR : GAME_MOUSE_MODE_MOVE);
         check_passed("cursor " + w[1]);
+    } else if (cmd == "examine_all") {
+        // examine_all: looks at every object of this elevation (the look cursor), as a player poking around.
+        int looked = 0;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (o == obj_dude || o->tile == -1 || FID_TYPE(o->fid) == OBJ_TYPE_TILE) {
+                continue;
+            }
+            obj_examine_func(obj_dude, o, display_print);
+            looked++;
+        }
+        result_line("NOTE examined %d objects", looked);
+        check_passed("examine_all");
     } else if (cmd == "survival_road") {
         // survival_road: the game time since the needs' last update counts as spent on the road (no town water).
         survival_map_leaving();
