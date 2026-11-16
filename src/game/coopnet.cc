@@ -12315,9 +12315,9 @@ void coopnet_open_menu()
             } else if ((lower == 'r' && !joinIdle) || (key == COOP_MENU_KEY_MIDDLE && mode != COOP_MENU_PICK && mode != COOP_MENU_HOST_TYPE)) {
                 reportSaved = coopnet_write_report();
                 if (reportSaved) {
-                    coopnet_status(COOP_STATUS_GOOD, "Report saved to coop_report.txt (next to the game) - send it to the mod author.");
+                    coopnet_status(COOP_STATUS_GOOD, coopnet_tr("Report saved to coop_report.txt (next to the game) - send it to the mod author."));
                 } else {
-                    coopnet_status(COOP_STATUS_BAD, "Couldn't write coop_report.txt (is the game folder read-only?).");
+                    coopnet_status(COOP_STATUS_BAD, coopnet_tr("Couldn't write coop_report.txt (is the game folder read-only?)."));
                 }
                 needRedraw = true;
             } else if (mode == COOP_MENU_PICK && (lower == 'h' || key == COOP_MENU_KEY_LEFT)) {
@@ -12339,7 +12339,7 @@ void coopnet_open_menu()
             } else if (mode == COOP_MENU_HOST && lower == 'd' && game_fixt_version) {
                 config_set_value(&game_config, "improvements", "coop_permadeath", coopnet_permadeath() ? 0 : 1);
                 gconfig_save();
-                coopnet_status(COOP_STATUS_INFO, coopnet_permadeath() ? "Death mode: permadeath." : "Death mode: shared.");
+                coopnet_status(COOP_STATUS_INFO, coopnet_permadeath() ? coopnet_tr("Death mode: permadeath.") : coopnet_tr("Death mode: shared."));
                 needRedraw = true;
             } else if (mode == COOP_MENU_HOST && lower == 'c') {
                 // Another connection type (hosting goes on).
@@ -12351,16 +12351,16 @@ void coopnet_open_menu()
                 needRedraw = true;
             } else if (mode == COOP_MENU_HOST && (lower == 's' || key == COOP_MENU_KEY_LEFT)) {
                 coopnet_stop_session();
-                coopnet_status(COOP_STATUS_INFO, "Stopped hosting.");
+                coopnet_status(COOP_STATUS_INFO, coopnet_tr("Stopped hosting."));
                 mode = COOP_MENU_PICK;
                 needRedraw = true;
             } else if (mode == COOP_MENU_JOIN && active && (lower == 's' || key == COOP_MENU_KEY_LEFT)) {
                 coopnet_stop_session();
-                coopnet_status(COOP_STATUS_INFO, "Cancelled.");
+                coopnet_status(COOP_STATUS_INFO, coopnet_tr("Cancelled."));
                 needRedraw = true;
             } else if (joinIdle && (key == KEY_RETURN || key == COOP_MENU_KEY_LEFT)) {
                 if (ip[0] == '\0') {
-                    coopnet_status(COOP_STATUS_WARN, "Type the host's address first (the numbers your friend gives you).");
+                    coopnet_status(COOP_STATUS_WARN, coopnet_tr("Type the host's address first (the numbers your friend gives you)."));
                 } else {
                     coopnet_menu_save_last_ip(ip);
                     coopnet_join_address(ip);
@@ -12428,21 +12428,22 @@ void coopnet_open_menu()
             // Title + one-line role summary.
             char title[160];
             if (mode == COOP_MENU_HOST) {
-                snprintf(title, sizeof(title), "CO-OP   -   HOSTING");
+                snprintf(title, sizeof(title), coopnet_tr("CO-OP   -   HOSTING"));
             } else if (mode == COOP_MENU_JOIN) {
-                snprintf(title, sizeof(title), "CO-OP   -   JOINING A FRIEND");
+                snprintf(title, sizeof(title), coopnet_tr("CO-OP   -   JOINING A FRIEND"));
             } else {
                 snprintf(title, sizeof(title), "CO-OP");
             }
             text_to_buf(buf + W * pad + pad, title, W - pad, W, colWhite);
 
             // Tabs.
-            char tab0[64] = "[ CONNECTION ]";
+            char tab0[64];
+            snprintf(tab0, sizeof(tab0), "%s", coopnet_tr("[ CONNECTION ]"));
             char tab1[64];
-            snprintf(tab1, sizeof(tab1), "[ GLITCHES (%d) ]", g_coopGlitchTotal);
+            snprintf(tab1, sizeof(tab1), coopnet_tr("[ GLITCHES (%d) ]"), g_coopGlitchTotal);
             text_to_buf(buf + W * tabsY + pad, tab0, W - pad, W, page == 0 ? colGreen : colDim);
             text_to_buf(buf + W * tabsY + pad + 200, tab1, W - pad - 200, W, page == 1 ? colGreen : colDim);
-            text_to_buf(buf + W * tabsY + W - pad - text_width("HELP (F5)"), "HELP (F5)", 110, W, colWhite);
+            text_to_buf(buf + W * tabsY + W - pad - text_width(coopnet_tr("HELP (F5)")), coopnet_tr("HELP (F5)"), 110, W, colWhite);
             win_line(win, pad, tabsY + lineHeight + 3, W - pad, tabsY + lineHeight + 3, colDim);
 
             std::vector<CoopMenuLine> header;
@@ -12450,19 +12451,19 @@ void coopnet_open_menu()
 
             if (page == 0) {
                 if (mode == COOP_MENU_PICK) {
-                    coopnet_menu_wrap("Play together over the network. One player HOSTS (loads a save and stays in the game), the other JOINS by typing the host's address.", textWidthMax, colWhite, header);
+                    coopnet_menu_wrap(coopnet_tr("Play together over the network. One player HOSTS (loads a save and stays in the game), the other JOINS by typing the host's address."), textWidthMax, colWhite, header);
                     coopnet_menu_push_line(header, "", colWhite);
-                    coopnet_menu_push_line(header, "   H  -  host a game", colGreen);
-                    coopnet_menu_push_line(header, "   J  -  join a friend's game", colGreen);
+                    coopnet_menu_push_line(header, coopnet_tr("   H  -  host a game"), colGreen);
+                    coopnet_menu_push_line(header, coopnet_tr("   J  -  join a friend's game"), colGreen);
                 } else if (mode == COOP_MENU_HOST_TYPE) {
-                    coopnet_menu_push_line(header, "HOW WILL YOUR FRIEND CONNECT?  (press the number)", colWhite);
+                    coopnet_menu_push_line(header, coopnet_tr("HOW WILL YOUR FRIEND CONNECT?  (press the number)"), colWhite);
                     coopnet_menu_push_line(header, "", colWhite);
-                    coopnet_menu_wrap("   1  -  SAME HOME NETWORK: you both use the same router (same house). Your friend just picks your game from a list.", textWidthMax, colGreen, header);
-                    coopnet_menu_wrap("   2  -  RADMIN / HAMACHI: you both run Radmin VPN (or Hamachi) in the same network. Your friend types your 26.x address.", textWidthMax, colGreen, header);
-                    coopnet_menu_wrap("   3  -  INTERNET THROUGH YOUR ROUTER: the game asks your router to open its port (UPnP must be on in the router). Your friend types your internet address.", textWidthMax, colGreen, header);
-                    coopnet_menu_wrap("   4  -  INTERNET THROUGH A TUNNEL: you run a free tunnel such as playit.gg; nothing to set up on the router, your friend installs nothing. Your friend types the tunnel's address.", textWidthMax, colGreen, header);
+                    coopnet_menu_wrap(coopnet_tr("   1  -  SAME HOME NETWORK: you both use the same router (same house). Your friend just picks your game from a list."), textWidthMax, colGreen, header);
+                    coopnet_menu_wrap(coopnet_tr("   2  -  RADMIN / HAMACHI: you both run Radmin VPN (or Hamachi) in the same network. Your friend types your 26.x address."), textWidthMax, colGreen, header);
+                    coopnet_menu_wrap(coopnet_tr("   3  -  INTERNET THROUGH YOUR ROUTER: the game asks your router to open its port (UPnP must be on in the router). Your friend types your internet address."), textWidthMax, colGreen, header);
+                    coopnet_menu_wrap(coopnet_tr("   4  -  INTERNET THROUGH A TUNNEL: you run a free tunnel such as playit.gg; nothing to set up on the router, your friend installs nothing. Your friend types the tunnel's address."), textWidthMax, colGreen, header);
                     coopnet_menu_push_line(header, "", colWhite);
-                    coopnet_menu_wrap("Not sure? Same house: 1. Over the internet: 2 if you both have Radmin, otherwise 4.", textWidthMax, colDim, header);
+                    coopnet_menu_wrap(coopnet_tr("Not sure? Same house: 1. Over the internet: 2 if you both have Radmin, otherwise 4."), textWidthMax, colDim, header);
                 } else if (mode == COOP_MENU_HOST) {
                     char line[160];
                     if (g_coopRole == CoopRole::Host) {
@@ -12476,15 +12477,15 @@ void coopnet_open_menu()
                             }
                             coopnet_menu_push_line(header, line, color);
                         }
-                        snprintf(line, sizeof(line), "Free seats: %d of %d (port %d)", freeSeats, kCoopMaxPeers, kCoopDefaultPort);
+                        snprintf(line, sizeof(line), coopnet_tr("Free seats: %d of %d (port %d)"), freeSeats, kCoopMaxPeers, kCoopDefaultPort);
                         coopnet_menu_push_line(header, line, freeSeats > 0 ? colYellow : colDim);
                     } else {
-                        coopnet_menu_push_line(header, "Status: not hosting", colDim);
+                        coopnet_menu_push_line(header, coopnet_tr("Status: not hosting"), colDim);
                     }
-                    snprintf(line, sizeof(line), "Connection attempts received so far: %d", g_coopHostIncomingAttempts);
+                    snprintf(line, sizeof(line), coopnet_tr("Connection attempts received so far: %d"), g_coopHostIncomingAttempts);
                     coopnet_menu_push_line(header, line, colWhite);
                     if (hostIpCount > 0) {
-                        coopnet_menu_push_line(header, "Give your friend one of these addresses:", colWhite);
+                        coopnet_menu_push_line(header, coopnet_tr("Give your friend one of these addresses:"), colWhite);
                         for (int i = 0; i < hostIpCount; i++) {
                             snprintf(line, sizeof(line), "      %s", hostIps[i]);
                             coopnet_menu_push_line(header, line, colGreen);
@@ -12492,12 +12493,12 @@ void coopnet_open_menu()
                     }
                     // The chosen connection's own steps (every way works anyway; C picks another).
                     coopnet_menu_push_line(header, "", colWhite);
-                    snprintf(line, sizeof(line), "CONNECTION: %s      (C: change)", kCoopConnTypeNames[g_coopConnType]);
+                    snprintf(line, sizeof(line), coopnet_tr("CONNECTION: %s      (C: change)"), coopnet_tr(kCoopConnTypeNames[g_coopConnType]));
                     coopnet_menu_push_line(header, line, colWhite);
                     const char* external = coopnet_lan_external_ip();
                     int router = coopnet_lan_upnp_state();
                     if (g_coopConnType == COOP_CONN_HOME) {
-                        coopnet_menu_wrap("   Your friend opens CO-OP > Join and presses F1 on your game in the list. Nothing to type.", textWidthMax, colGreen, header);
+                        coopnet_menu_wrap(coopnet_tr("   Your friend opens CO-OP > Join and presses F1 on your game in the list. Nothing to type."), textWidthMax, colGreen, header);
                     } else if (g_coopConnType == COOP_CONN_RADMIN) {
                         const char* radmin = NULL;
                         for (int i = 0; i < hostIpCount; i++) {
@@ -12505,59 +12506,59 @@ void coopnet_open_menu()
                                 radmin = hostIps[i];
                             }
                         }
-                        coopnet_menu_wrap("   1. You both start Radmin VPN (or Hamachi) and are in the same network there.", textWidthMax, colGreen, header);
-                        snprintf(line, sizeof(line), "   2. Your friend types in Join: %s", radmin != NULL ? radmin : "your 26.x address (start Radmin first: none is up yet)");
+                        coopnet_menu_wrap(coopnet_tr("   1. You both start Radmin VPN (or Hamachi) and are in the same network there."), textWidthMax, colGreen, header);
+                        snprintf(line, sizeof(line), coopnet_tr("   2. Your friend types in Join: %s"), radmin != NULL ? radmin : "your 26.x address (start Radmin first: none is up yet)");
                         coopnet_menu_wrap(line, textWidthMax, radmin != NULL ? colGreen : colYellow, header);
                     } else if (g_coopConnType == COOP_CONN_ROUTER) {
                         if (router == 1 && external[0] != '\0') {
-                            snprintf(line, sizeof(line), "   The router opened the port. Your friend types in Join: %s", external);
+                            snprintf(line, sizeof(line), coopnet_tr("   The router opened the port. Your friend types in Join: %s"), external);
                             coopnet_menu_wrap(line, textWidthMax, colGreen, header);
                         } else if (router == 1) {
-                            coopnet_menu_wrap("   The router opened the port. Your friend types your internet address (see whatismyip.com).", textWidthMax, colGreen, header);
+                            coopnet_menu_wrap(coopnet_tr("   The router opened the port. Your friend types your internet address (see whatismyip.com)."), textWidthMax, colGreen, header);
                         } else if (router == 0) {
-                            coopnet_menu_wrap("   Asking your router to open the port (UPnP)... a few seconds.", textWidthMax, colYellow, header);
+                            coopnet_menu_wrap(coopnet_tr("   Asking your router to open the port (UPnP)... a few seconds."), textWidthMax, colYellow, header);
                         } else {
-                            coopnet_menu_wrap("   Your router did not open the port. Switch UPnP on in the router's settings and host again - or press C and choose 4 (tunnel): it needs no router.", textWidthMax, colYellow, header);
+                            coopnet_menu_wrap(coopnet_tr("   Your router did not open the port. Switch UPnP on in the router's settings and host again - or press C and choose 4 (tunnel): it needs no router."), textWidthMax, colYellow, header);
                         }
                     } else {
-                        coopnet_menu_wrap("   1. Get playit.gg (free) on this PC and start it; it shows a link to set it up once.", textWidthMax, colGreen, header);
-                        coopnet_menu_wrap("   2. Add a tunnel there: TCP, local port 29999.", textWidthMax, colGreen, header);
-                        coopnet_menu_wrap("   3. playit shows an address like name.ply.gg:12345 - your friend types exactly that in Join.", textWidthMax, colGreen, header);
+                        coopnet_menu_wrap(coopnet_tr("   1. Get playit.gg (free) on this PC and start it; it shows a link to set it up once."), textWidthMax, colGreen, header);
+                        coopnet_menu_wrap(coopnet_tr("   2. Add a tunnel there: TCP, local port 29999."), textWidthMax, colGreen, header);
+                        coopnet_menu_wrap(coopnet_tr("   3. playit shows an address like name.ply.gg:12345 - your friend types exactly that in Join."), textWidthMax, colGreen, header);
                     }
-                    coopnet_menu_wrap("   (The other ways work at the same time: the home-network list, a Radmin address.)", textWidthMax, colDim, header);
+                    coopnet_menu_wrap(coopnet_tr("   (The other ways work at the same time: the home-network list, a Radmin address.)"), textWidthMax, colDim, header);
                     coopnet_menu_push_line(header, "", colWhite);
                     if (!game_fixt_version) {
-                        coopnet_menu_push_line(header, "DEATH: SHARED - anyone dies, the game is over for all  (permadeath: Fallout Fixt only)", colDim);
+                        coopnet_menu_push_line(header, coopnet_tr("DEATH: SHARED - anyone dies, the game is over for all  (permadeath: Fallout Fixt only)"), colDim);
                     } else if (coopnet_permadeath()) {
-                        coopnet_menu_push_line(header, "DEATH: PERMADEATH - a friend who dies is gone for good, the rest play on      (D: change)", colWhite);
+                        coopnet_menu_push_line(header, coopnet_tr("DEATH: PERMADEATH - a friend who dies is gone for good, the rest play on      (D: change)"), colWhite);
                     } else {
-                        coopnet_menu_push_line(header, "DEATH: SHARED - anyone dies, the game is over for all      (D: change)", colWhite);
+                        coopnet_menu_push_line(header, coopnet_tr("DEATH: SHARED - anyone dies, the game is over for all      (D: change)"), colWhite);
                     }
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;
                     if (!active) {
-                        snprintf(line, sizeof(line), "Host address:   %s%s", ip, cursorOn ? "_" : " ");
+                        snprintf(line, sizeof(line), coopnet_tr("Host address:   %s%s"), ip, cursorOn ? "_" : " ");
                         coopnet_menu_push_line(header, line, colGreen);
-                        coopnet_menu_push_line(header, "Type the address your friend gave you: numbers, or a name:port from a tunnel (Ctrl+V pastes), then Enter.", colDim);
+                        coopnet_menu_push_line(header, coopnet_tr("Type the address your friend gave you: numbers, or a name:port from a tunnel (Ctrl+V pastes), then Enter."), colDim);
                         // Games on the home network: one key each.
                         CoopLanGame lanGames[4];
                         int lanCount = coopnet_lan_games(lanGames, 4);
                         coopnet_menu_push_line(header, "", colWhite);
                         if (lanCount == 0) {
-                            coopnet_menu_push_line(header, "Games on your home network: none heard yet (a host on the same network shows up here).", colDim);
+                            coopnet_menu_push_line(header, coopnet_tr("Games on your home network: none heard yet (a host on the same network shows up here)."), colDim);
                         } else {
-                            coopnet_menu_push_line(header, "Games on your home network - press the key to join:", colWhite);
+                            coopnet_menu_push_line(header, coopnet_tr("Games on your home network - press the key to join:"), colWhite);
                             for (int i = 0; i < lanCount; i++) {
-                                snprintf(line, sizeof(line), "   F%d  -  %s  (%s, %d of %d seats free)", i + 1, lanGames[i].name, lanGames[i].ip,
+                                snprintf(line, sizeof(line), coopnet_tr("   F%d  -  %s  (%s, %d of %d seats free)"), i + 1, lanGames[i].name, lanGames[i].ip,
                                     lanGames[i].freeSeats, lanGames[i].maxSeats);
                                 coopnet_menu_push_line(header, line, colGreen);
                             }
                         }
                     } else if (connected) {
-                        coopnet_menu_push_line(header, "Status: CONNECTED to the host", colGreen);
+                        coopnet_menu_push_line(header, coopnet_tr("Status: CONNECTED to the host"), colGreen);
                     } else {
-                        snprintf(line, sizeof(line), "Status: trying %s:%d  (attempt %d, keeps retrying for 2 minutes)", g_coopClientIp, g_coopClientPort, g_coopClientAttempts);
+                        snprintf(line, sizeof(line), coopnet_tr("Status: trying %s:%d  (attempt %d, keeps retrying for 2 minutes)"), g_coopClientIp, g_coopClientPort, g_coopClientAttempts);
                         coopnet_menu_push_line(header, line, colYellow);
                     }
                 }
@@ -12576,13 +12577,13 @@ void coopnet_open_menu()
                 }
             } else {
                 char line[160];
-                snprintf(line, sizeof(line), "Things the sync code noticed going wrong (%d so far). Press R to save a report to send to the mod author.", g_coopGlitchTotal);
+                snprintf(line, sizeof(line), coopnet_tr("Things the sync code noticed going wrong (%d so far). Press R to save a report to send to the mod author."), g_coopGlitchTotal);
                 coopnet_menu_wrap(line, textWidthMax, colWhite, header);
                 coopnet_menu_push_line(header, "", colWhite);
 
                 int glitchCount = g_coopGlitchTotal < kCoopGlitchMaxLines ? g_coopGlitchTotal : kCoopGlitchMaxLines;
                 if (glitchCount == 0) {
-                    coopnet_menu_push_line(log, "Nothing recorded - no glitches so far.", colGreen);
+                    coopnet_menu_push_line(log, coopnet_tr("Nothing recorded - no glitches so far."), colGreen);
                 }
                 for (int i = g_coopGlitchTotal - glitchCount; i < g_coopGlitchTotal; i++) {
                     const CoopGlitchLine& entry = g_coopGlitchLines[i % kCoopGlitchMaxLines];
@@ -12618,22 +12619,22 @@ void coopnet_open_menu()
             const char* leftLabel = "";
             const char* middleLabel = "";
             if (mode == COOP_MENU_PICK) {
-                leftLabel = "HOST  (H)";
-                middleLabel = "JOIN  (J)";
+                leftLabel = coopnet_tr("HOST  (H)");
+                middleLabel = coopnet_tr("JOIN  (J)");
             } else if (mode == COOP_MENU_HOST_TYPE) {
-                leftLabel = "BACK  (B)";
+                leftLabel = coopnet_tr("BACK  (B)");
                 middleLabel = "";
             } else if (mode == COOP_MENU_HOST) {
-                leftLabel = "STOP HOSTING  (S)";
-                middleLabel = "SAVE REPORT  (R)";
+                leftLabel = coopnet_tr("STOP HOSTING  (S)");
+                middleLabel = coopnet_tr("SAVE REPORT  (R)");
             } else if (active) {
-                leftLabel = connected ? "DISCONNECT  (S)" : "CANCEL  (S)";
-                middleLabel = "SAVE REPORT  (R)";
+                leftLabel = connected ? coopnet_tr("DISCONNECT  (S)") : coopnet_tr("CANCEL  (S)");
+                middleLabel = coopnet_tr("SAVE REPORT  (R)");
             } else {
-                leftLabel = "CONNECT  (Enter)";
-                middleLabel = "SAVE REPORT  (R)";
+                leftLabel = coopnet_tr("CONNECT  (Enter)");
+                middleLabel = coopnet_tr("SAVE REPORT  (R)");
             }
-            const char* labels[3] = { leftLabel, middleLabel, "CLOSE  (Esc)" };
+            const char* labels[3] = { leftLabel, middleLabel, coopnet_tr("CLOSE  (Esc)") };
             for (int i = 0; i < 3; i++) {
                 int bx = pad + i * (footerW + footerGap);
                 win_line(win, bx, footerY, bx + footerW, footerY, colDim);
@@ -12868,7 +12869,7 @@ bool coopnet_main_menu_join()
                         snprintf(message, sizeof(message), "Saved character \"%s\".", critter_name(obj_dude));
                         messageColor = 1;
                     } else {
-                        snprintf(message, sizeof(message), "Couldn't save the character file (%s).", path);
+                        snprintf(message, sizeof(message), coopnet_tr("Couldn't save the character file (%s)."), path);
                         messageColor = 3;
                     }
                     coopnet_chars_refresh(chars);
@@ -12889,13 +12890,13 @@ bool coopnet_main_menu_join()
                 needRedraw = true;
             } else if (key == KEY_RETURN) {
                 if (chars.empty()) {
-                    snprintf(message, sizeof(message), "Create a character first (press N).");
+                    snprintf(message, sizeof(message), coopnet_tr("Create a character first (press N)."));
                     messageColor = 2;
                 } else if (ip[0] == '\0') {
-                    snprintf(message, sizeof(message), "Type the host's address first.");
+                    snprintf(message, sizeof(message), coopnet_tr("Type the host's address first."));
                     messageColor = 2;
                 } else if (pc_coop_load_data(chars[selected].path) != 0) {
-                    snprintf(message, sizeof(message), "That character file couldn't be read.");
+                    snprintf(message, sizeof(message), coopnet_tr("That character file couldn't be read."));
                     messageColor = 3;
                 } else {
                     stat_recalc_derived(obj_dude);
@@ -12961,11 +12962,11 @@ bool coopnet_main_menu_join()
             const int colYellow = colorTable[32736];
             const int colRed = colorTable[31744];
 
-            text_to_buf(buf + W * pad + pad, "CO-OP   -   JOIN A FRIEND'S GAME", W - pad, W, colWhite);
-            text_to_buf(buf + W * (pad + lineHeight) + pad, "Pick your character, or press N to create a new one:", W - pad, W, colDim);
+            text_to_buf(buf + W * pad + pad, coopnet_tr("CO-OP   -   JOIN A FRIEND'S GAME"), W - pad, W, colWhite);
+            text_to_buf(buf + W * (pad + lineHeight) + pad, coopnet_tr("Pick your character, or press N to create a new one:"), W - pad, W, colDim);
 
             if (chars.empty()) {
-                text_to_buf(buf + W * listTop + pad, "No co-op characters yet - press N to create one.", W - pad, W, colYellow);
+                text_to_buf(buf + W * listTop + pad, coopnet_tr("No co-op characters yet - press N to create one."), W - pad, W, colYellow);
             }
             for (int row = 0; row < static_cast<int>(chars.size()) && row < maxRows; row++) {
                 char line[120];
@@ -12975,10 +12976,10 @@ bool coopnet_main_menu_join()
 
             int addressY = listTop + maxRows * lineHeight + 16;
             char addressLine[120];
-            snprintf(addressLine, sizeof(addressLine), "Host address:   %s%s", ip, (lastBlink % 2) == 0 ? "_" : " ");
+            snprintf(addressLine, sizeof(addressLine), coopnet_tr("Host address:   %s%s"), ip, (lastBlink % 2) == 0 ? "_" : " ");
             // How to connect: the two ways, side by side.
             text_to_buf(buf + W * (addressY - lineHeight - 4) + pad,
-                "HOW TO CONNECT:  home network - F1 below;  otherwise type the address.", W - pad, W, colWhite);
+                coopnet_tr("HOW TO CONNECT:  home network - F1 below;  otherwise type the address."), W - pad, W, colWhite);
             text_to_buf(buf + W * addressY + pad, addressLine, W - pad, W, colGreen);
             text_to_buf(buf + W * (addressY + lineHeight) + pad, "Type the address your friend gave you (numbers, or name:port", W - pad, W, colDim);
             text_to_buf(buf + W * (addressY + 2 * lineHeight) + pad, "from a tunnel such as playit.gg), then Enter. Ctrl+V pastes.", W - pad, W, colDim);
@@ -12993,9 +12994,9 @@ bool coopnet_main_menu_join()
             int lanCount = coopnet_lan_games(lanGames, 4);
             int lanY = addressY + 5 * lineHeight;
             if (lanCount == 0) {
-                text_to_buf(buf + W * lanY + pad, "Games on your home network: none heard yet.", W - pad, W, colDim);
+                text_to_buf(buf + W * lanY + pad, coopnet_tr("Games on your home network: none heard yet."), W - pad, W, colDim);
             } else {
-                text_to_buf(buf + W * lanY + pad, "Games on your home network - press the key to join:", W - pad, W, colGreen);
+                text_to_buf(buf + W * lanY + pad, coopnet_tr("Games on your home network - press the key to join:"), W - pad, W, colGreen);
                 for (int i = 0; i < lanCount; i++) {
                     char lanLine[120];
                     snprintf(lanLine, sizeof(lanLine), "   F%d  -  %s  (%s)", i + 1, lanGames[i].name, lanGames[i].ip);
@@ -13003,7 +13004,7 @@ bool coopnet_main_menu_join()
                 }
             }
 
-            const char* labels[3] = { "CONNECT  (Enter)", "NEW CHARACTER  (N)", "BACK  (Esc)" };
+            const char* labels[3] = { coopnet_tr("CONNECT  (Enter)"), "NEW CHARACTER  (N)", "BACK  (Esc)" };
             for (int i = 0; i < 3; i++) {
                 int bx = pad + i * (footerW + footerGap);
                 win_line(win, bx, footerY, bx + footerW, footerY, colDim);
@@ -13095,7 +13096,7 @@ static bool coopnet_start_pending_host()
 void coopnet_host_after_load()
 {
     if (coopnet_start_pending_host()) {
-        coopnet_status(COOP_STATUS_INFO, "Hosting: the steps for your friends are above. Escape to play.");
+        coopnet_status(COOP_STATUS_INFO, coopnet_tr("Hosting: the steps for your friends are above. Escape to play."));
         coopnet_open_menu();
     }
 }
@@ -13103,7 +13104,7 @@ void coopnet_host_after_load()
 void coopnet_new_game_lobby()
 {
     coopnet_start_pending_host();
-    coopnet_status(COOP_STATUS_INFO, "New game: press H to wait for friends, then Escape to start together.");
+    coopnet_status(COOP_STATUS_INFO, coopnet_tr("New game: press H to wait for friends, then Escape to start together."));
     coopnet_open_menu();
 
     coopnet_give_coop_tape(obj_dude);

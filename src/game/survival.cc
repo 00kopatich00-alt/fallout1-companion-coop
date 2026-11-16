@@ -262,7 +262,7 @@ static void survival_use_carried(int slot)
         if (flask != NULL) {
             survival_use_up(who, flask);
             survival_give(who, PID_WATER_FLASK_EMPTY, 1);
-            survival_say(slot, "You drink from your water flask.", "\xC2\xFB \xEF\xFC\xB8\xF2\xE5 \xE8\xE7 \xF4\xEB\xFF\xE3\xE8.");
+            survival_say(slot, "You drink from your water flask.", "\xC2\xFB \xEF\xFC\xE5\xF2\xE5 \xE8\xE7 \xF4\xEB\xFF\xE3\xE8.");
             survival_set(slot, needs.hunger, needs.thirst - 500);
         }
     }

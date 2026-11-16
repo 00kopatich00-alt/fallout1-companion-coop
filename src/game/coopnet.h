@@ -498,6 +498,9 @@ void coopnet_chat_send(const char* text);
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
 
+// The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
+const char* coopnet_tr(const char* english);
+
 // Host: the character of the friend on that seat (0..COOP_MAX_FRIENDS-1), NULL when nobody plays it.
 Object* coopnet_host_seat_character(int seat);
 
