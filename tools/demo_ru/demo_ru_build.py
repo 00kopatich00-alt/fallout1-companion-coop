@@ -69,6 +69,19 @@ def russian_of(fname, number, text):
         return dict(candidates)[best[0]]
     return None
 
+
+def specs(text):
+    # The printf placeholders in order (%s, %d...): the game's code passes values in its own order.
+    return re.findall(r'%[-+ 0#]*[0-9]*(?:\.[0-9]+)?[sdcuxXif]', text)
+
+def full_lines(kind_language, fname):
+    path = os.path.join(FULL, kind_language, fname)
+    if not os.path.exists(path):
+        return {}
+    encoding = 'cp1251' if kind_language == 'RUSSIAN' else 'latin-1'
+    return {n: (snd, t) for n, snd, t in parse(open(path, encoding=encoding).read())}
+
+mismatched = []
 todo = []
 for fname, lines in sorted(demo_files.items()):
     for number, sound, text in lines:
@@ -85,7 +98,17 @@ elif sys.argv[1] == 'write':
         path = os.path.join(out_root, fname)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         rows = []
+        full_en = full_lines('ENGLISH', fname) if fname.startswith('GAME' + chr(92)) else {}
+        full_ru = full_lines('RUSSIAN', fname) if fname.startswith('GAME' + chr(92)) else {}
         for number, sound, text in lines:
+            # The game's code fills the line in: when the demo's placeholders differ from the full game's
+            # (COMBAT.MSG 513: "%s %s hit for %d" against "%s were hit for %d" -- a crash in every fight),
+            # the full game's line it is.
+            if number in full_en and specs(full_en[number][1]) != specs(text):
+                mismatched.append('%s %d' % (fname, number))
+                if number in full_ru:
+                    rows.append('{%d}{%s}{%s}' % (number, full_ru[number][0], full_ru[number][1].replace('ё', 'е')))
+                    continue
             ru = russian_of(fname, number, text)
             if ru is None:
                 ru = text
@@ -112,7 +135,12 @@ elif sys.argv[1] == 'write':
         if fname.startswith('GAME' + chr(92)):
             full_en = os.path.join(FULL, 'ENGLISH', fname)
             if os.path.exists(full_en):
-                en_rows = ['{%d}{%s}{%s}' % (n, snd, t) for n, snd, t in lines]
+                full_en_lines = full_lines('ENGLISH', fname)
+                en_rows = []
+                for n, snd, t in lines:
+                    if n in full_en_lines and specs(full_en_lines[n][1]) != specs(t):
+                        snd, t = full_en_lines[n]
+                    en_rows.append('{%d}{%s}{%s}' % (n, snd, t))
                 demo_have = set(n for n, _, _ in lines)
                 for number, sound, text in parse(open(full_en, encoding='latin-1').read()):
                     if number not in demo_have:
@@ -123,3 +151,4 @@ elif sys.argv[1] == 'write':
         continue
         open(path, 'w', encoding='cp1251', errors='replace', newline='\r\n').write('\n'.join(rows) + '\n')
     print('written to', out_root, '- lines still English:', left)
+    print('lines with other placeholders, the full game\'s used:', ', '.join(mismatched))

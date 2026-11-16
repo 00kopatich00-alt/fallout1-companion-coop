@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -687,7 +688,31 @@ static Object* autotest_target(const std::string& name)
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "ui_state") {
+    if (cmd == "type_counts") {
+        // type_counts: how many objects of each kind are on this floor, and the misc ones by pid.
+        int counts[6] = { 0 };
+        std::map<int, int> misc;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            int type = FID_TYPE(o->fid);
+            if (type >= 0 && type < 6) {
+                counts[type]++;
+            }
+            if (type == OBJ_TYPE_MISC || type == OBJ_TYPE_INTERFACE) {
+                misc[o->pid]++;
+            }
+            if (o->pid == -1) {
+                result_line("NOTE   no-proto object %p fid 0x%x tile %d flags 0x%x is the mouse %d, the flat mouse %d", (void*)o, o->fid, o->tile, o->flags,
+                    o == obj_mouse ? 1 : 0, o == obj_mouse_flat ? 1 : 0);
+            }
+        }
+        result_line("NOTE mouse objects: mouse %p fid 0x%x tile %d, flat %p fid 0x%x tile %d", (void*)obj_mouse, obj_mouse != NULL ? obj_mouse->fid : 0,
+            obj_mouse != NULL ? obj_mouse->tile : 0, (void*)obj_mouse_flat, obj_mouse_flat != NULL ? obj_mouse_flat->fid : 0, obj_mouse_flat != NULL ? obj_mouse_flat->tile : 0);
+        result_line("NOTE kinds: items %d critters %d scenery %d walls %d tiles %d misc %d", counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+        for (const auto& entry : misc) {
+            result_line("NOTE   misc pid %d x%d", entry.first, entry.second);
+        }
+        check_passed("type_counts");
+    } else if (cmd == "ui_state") {
         // ui_state: whether the interface takes clicks and the game's sound state (after a load, a conversation).
         result_line("NOTE ui disabled %d, interface enabled %d, game state %d, combat %d, interface bar shown %d, sound effects %d, music %d", game_ui_is_disabled() ? 1 : 0, intface_is_enabled() ? 1 : 0, game_state(), isInCombat() ? 1 : 0,
             intface_is_hidden() ? 0 : 1, gsound_sfx_is_enabled() ? 1 : 0, gsound_background_is_enabled() ? 1 : 0);
