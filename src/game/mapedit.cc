@@ -1,5 +1,6 @@
 #include "game/achieve.h"
 #include "game/mapedit.h"
+#include "game/modtext.h"
 #include "game/mainmenu.h"
 #include "game/mapcfg.h"
 
@@ -772,7 +773,7 @@ static void mapedit_panel_draw()
         int tabY = MAPEDIT_TAB_Y + (view / MAPEDIT_TAB_COLUMNS) * (MAPEDIT_TAB_HEIGHT + 1);
         bool picked = view == mapedit_view;
         draw_box(buf, pitch, tabX, tabY, tabX + tabWidth - 2, tabY + MAPEDIT_TAB_HEIGHT - 1, picked ? green : grey);
-        std::string label = mapedit_fit(mapedit_view_labels[view], tabWidth - 3);
+        std::string label = mapedit_fit(mod_text(mapedit_view_labels[view]), tabWidth - 3);
         text_to_buf(buf + pitch * (tabY + 4) + tabX + (tabWidth - text_width(label.c_str())) / 2, label.c_str(), tabWidth, pitch,
             picked ? green : grey);
     }
@@ -791,7 +792,7 @@ static void mapedit_panel_draw()
     if (mapedit_search.empty()) {
         find = "FIND: type to search (tent, rock, combat...)";
     }
-    text_to_buf(buf + pitch * (MAPEDIT_FIND_Y + 4) + 5, mapedit_fit(find, MAPEDIT_PANEL_WIDTH - 12).c_str(), MAPEDIT_PANEL_WIDTH - 10, pitch,
+    text_to_buf(buf + pitch * (MAPEDIT_FIND_Y + 4) + 5, mapedit_fit(mod_text(find.c_str()), MAPEDIT_PANEL_WIDTH - 12).c_str(), MAPEDIT_PANEL_WIDTH - 10, pitch,
         mapedit_search.empty() ? grey : yellow);
 
     // The picked object (or the hovered button's help) on two lines.
@@ -844,11 +845,12 @@ static void mapedit_panel_draw()
     char page[64];
     int last = std::min((int)mapedit_entries.size(), mapedit_first + mapedit_panel_cells);
     snprintf(page, sizeof(page), "%d-%d of %d", mapedit_entries.empty() ? 0 : mapedit_first + 1, last, (int)mapedit_entries.size());
-    text_to_buf(buf + pitch * (pageY + 2) + (MAPEDIT_PANEL_WIDTH - text_width(page)) / 2, page, MAPEDIT_PANEL_WIDTH, pitch, grey);
+    const char* pageText = mod_text(page);
+    text_to_buf(buf + pitch * (pageY + 2) + (MAPEDIT_PANEL_WIDTH - text_width(pageText)) / 2, pageText, MAPEDIT_PANEL_WIDTH, pitch, grey);
     draw_box(buf, pitch, 2, pageY, 40, pageY + 12, grey);
-    text_to_buf(buf + pitch * (pageY + 2) + 10, "PREV", 30, pitch, green);
+    text_to_buf(buf + pitch * (pageY + 2) + 10, mod_text("PREV"), 30, pitch, green);
     draw_box(buf, pitch, MAPEDIT_PANEL_WIDTH - 41, pageY, MAPEDIT_PANEL_WIDTH - 3, pageY + 12, grey);
-    text_to_buf(buf + pitch * (pageY + 2) + MAPEDIT_PANEL_WIDTH - 33, "NEXT", 30, pitch, green);
+    text_to_buf(buf + pitch * (pageY + 2) + MAPEDIT_PANEL_WIDTH - 33, mod_text("NEXT"), 30, pitch, green);
 
     // The buttons; the tool in use and the brush stand out.
     for (int slot = 0; slot < MAPEDIT_BUTTON_SLOTS; slot++) {
@@ -868,7 +870,7 @@ static void mapedit_panel_draw()
             snprintf(text, sizeof(text), "BRUSH %d", mapedit_brush);
             label = text;
         }
-        label = mapedit_fit(label, width - 2);
+        label = mapedit_fit(mod_text(label.c_str()), width - 2);
         text_to_buf(buf + pitch * (y + 4) + x + (width - text_width(label.c_str())) / 2, label.c_str(), width, pitch, active ? yellow : green);
     }
 
@@ -966,7 +968,7 @@ static void mapedit_back_open()
     draw_box(buf, 70, 0, 0, 69, 19, colorTable[992]);
     int oldFont = text_curr();
     text_font(101);
-    text_to_buf(buf + 70 * 6 + (70 - text_width("EDIT MAP")) / 2, "EDIT MAP", 70, 70, colorTable[32747]);
+    text_to_buf(buf + 70 * 6 + (70 - text_width(mod_text("EDIT MAP"))) / 2, mod_text("EDIT MAP"), 70, 70, colorTable[32747]);
     text_font(oldFont);
     win_register_button(mapedit_back_window, 0, 0, 70, 20, -1, -1, -1, MAPEDIT_BACK_EVENT, NULL, NULL, NULL, 0);
     win_draw(mapedit_back_window);
