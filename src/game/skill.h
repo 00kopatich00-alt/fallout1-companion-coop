@@ -17,6 +17,7 @@ void skill_refresh_names();
 void skill_reset();
 void skill_exit();
 int skill_load(DB_FILE* stream);
+int skill_load_demo(DB_FILE* stream);
 int skill_save(DB_FILE* stream);
 void skill_set_defaults(CritterProtoData* data);
 void skill_set_tags(int* skills, int count);

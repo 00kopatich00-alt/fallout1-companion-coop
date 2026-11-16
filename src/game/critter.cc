@@ -1103,7 +1103,9 @@ int pc_load_data(const char* path)
 
     db_fread(pc_name, DUDE_NAME_MAX_LENGTH, 1, stream);
 
-    if (skill_load(stream) == -1) {
+    // Coop: the 1997 demo's character files (412 bytes, not 428): three tagged skills, the two traits, and
+    // no unspent character points (its proto part has no experience or kill type, see critter_read_data()).
+    if ((game_demo_version ? skill_load_demo(stream) : skill_load(stream)) == -1) {
         db_fclose(stream);
         return -1;
     }
@@ -1113,7 +1115,9 @@ int pc_load_data(const char* path)
         return -1;
     }
 
-    if (db_freadInt(stream, &character_points) == -1) {
+    if (game_demo_version) {
+        character_points = 0;
+    } else if (db_freadInt(stream, &character_points) == -1) {
         db_fclose(stream);
         return -1;
     }

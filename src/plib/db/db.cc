@@ -559,7 +559,32 @@ int db_read_to_buf(const char* filename, unsigned char* buf)
 }
 
 // 0x4AF9C4
+static DB_FILE* db_fopen_here(const char* filename, const char* mode);
+
+// Coop: the archive sounds come from when the current one has none (the 1997 demo has only some of its
+// sounds, in an older format; the full game's MASTER.DAT and DATA folder have them all). Sounds only:
+// the demo's art, protos and maps have formats of their own.
+static DB_DATABASE* db_sound_fallback = NULL;
+
+void db_set_sound_fallback(DB_DATABASE* database)
+{
+    db_sound_fallback = database;
+}
+
 DB_FILE* db_fopen(const char* filename, const char* mode)
+{
+    DB_FILE* stream = db_fopen_here(filename, mode);
+    if (stream == NULL && db_sound_fallback != NULL && db_sound_fallback != current_database && filename != NULL
+        && compat_strnicmp(filename, "sound\\", 6) == 0) {
+        DB_DATABASE* saved = current_database;
+        current_database = db_sound_fallback;
+        stream = db_fopen_here(filename, mode);
+        current_database = saved;
+    }
+    return stream;
+}
+
+static DB_FILE* db_fopen_here(const char* filename, const char* mode)
 {
     bool v1;
     char path[COMPAT_MAX_PATH];

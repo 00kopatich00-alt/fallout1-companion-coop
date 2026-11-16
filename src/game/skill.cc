@@ -171,6 +171,16 @@ int skill_load(DB_FILE* stream)
     return db_freadIntCount(stream, tag_skill, NUM_TAGGED_SKILLS);
 }
 
+// Coop: the 1997 demo's character files keep three tagged skills (no room for Tag!'s fourth).
+int skill_load_demo(DB_FILE* stream)
+{
+    if (db_freadIntCount(stream, tag_skill, NUM_TAGGED_SKILLS - 1) == -1) {
+        return -1;
+    }
+    tag_skill[NUM_TAGGED_SKILLS - 1] = -1;
+    return 0;
+}
+
 // 0x498304
 int skill_save(DB_FILE* stream)
 {

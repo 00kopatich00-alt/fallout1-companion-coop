@@ -1540,6 +1540,16 @@ static int game_init_databases()
         return -1;
     }
 
+    // Coop: the 1997 demo has few sounds (no interface or combat ones, no music but one): it borrows the
+    // full game's -- MASTER.DAT and the DATA folder next to it -- for sound files it does not have.
+    db_set_sound_fallback(NULL);
+    if (game_demo_version) {
+        DB_DATABASE* full = db_init("MASTER.DAT", NULL, "DATA", 1);
+        if (full != INVALID_DATABASE_HANDLE) {
+            db_set_sound_fallback(full);
+        }
+    }
+
     db_select(master_db_handle);
 
     return 0;

@@ -4000,6 +4000,11 @@ int PlayCityMapMusic()
         return gsound_background_play_level_music(CityMusic[map_idx], 12);
     }
 
+    // Coop: the 1997 demo's own map is Junktown (Scrapheap).
+    if (game_demo_version) {
+        return gsound_background_play_level_music("12JUNKTN", 12);
+    }
+
     debug_printf("\nMAP: Failed to find map ID for music!");
 
     return -1;
