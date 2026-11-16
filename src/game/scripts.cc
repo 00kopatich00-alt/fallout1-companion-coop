@@ -500,6 +500,27 @@ bool scr_demo_load_word(const char* word, FILE* file)
     bool fits = game_demo_version && scr_ptr(sid, &script) != -1 && script->program != NULL
         && script->program->stackValues != NULL && script->scr_script_idx == scriptIndex
         && static_cast<int>(script->program->stackValues->size()) - script->program->basePointer == count;
+    // The map's own script is made anew on every load (another id): the only script of its kind then.
+    if (!fits && game_demo_version) {
+        Script* only = NULL;
+        int found = 0;
+        for (int type = 0; type < SCRIPT_TYPE_COUNT; type++) {
+            for (ScriptListExtent* extent = scriptlists[type].head; extent != NULL; extent = extent->next) {
+                for (int index = 0; index < extent->length; index++) {
+                    Script* candidate = &(extent->scripts[index]);
+                    if (candidate->scr_script_idx == scriptIndex && candidate->program != NULL && candidate->program->stackValues != NULL
+                        && static_cast<int>(candidate->program->stackValues->size()) - candidate->program->basePointer == count) {
+                        only = candidate;
+                        found++;
+                    }
+                }
+            }
+        }
+        if (found == 1) {
+            script = only;
+            fits = true;
+        }
+    }
     int restored = 0;
     for (int slot = 0; slot < count; slot++) {
         int opcode;
