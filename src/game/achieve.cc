@@ -20,6 +20,10 @@
 #include "game/proto_types.h"
 #include "game/scripts.h"
 #include "game/stat.h"
+#include "game/modtext.h"
+#include "int/export.h"
+#include "game/survival.h"
+#include "game/worldmap.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
@@ -57,6 +61,27 @@ static const Achievement achievements[] = {
     { "demo", "BACK TO 1997", "Play the 1997 demo." },
     { "editor_map", "ARCHITECT", "Save a map of your own in the map editor." },
     { "npc_made", "STORYTELLER", "Make a character of your own (NPC tool)." },
+    // Co-op.
+    { "coop_host", "OPEN HOUSE", "Host a co-op game." },
+    { "coop_join", "GUEST", "Join a friend's co-op game." },
+    { "coop_4", "FULL HOUSE", "Play co-op with three friends at once." },
+    { "coop_8", "PARTY OF EIGHT", "Play co-op with seven friends at once." },
+    { "coop_revive", "SECOND WIND", "A fallen teammate gets back on their feet." },
+    { "coop_chat", "SAY SOMETHING", "Send a chat message to your friends." },
+    { "coop_ending", "TOGETHER TO THE END", "See the story's end in co-op." },
+    { "coop_permadeath", "NO SECOND CHANCES", "Host a co-op game with permadeath on." },
+    // The game.
+    { "deathclaw", "CLAWS AND EFFECT", "Kill a deathclaw." },
+    { "mutants_10", "MUTANT HUNTER", "Kill 10 super mutants." },
+    { "towns_all", "GLOBETROTTER", "Visit every town of the wasteland." },
+    { "tough_5", "THE HARD WAY", "Reach level 5 with Tough enemies on." },
+    { "survival_30", "LIVING OFF THE LAND", "Last 30 days with Survival on." },
+    { "caps_lost", "HAPPY WITH LITTLE", "Reach level 10 with fewer than 100 caps." },
+    // The demo.
+    { "demo_fool", "JOINED THE FOOLS", "In the demo, become one of Baka's Fools." },
+    { "demo_crypt", "JOINED THE CRYPTS", "In the demo, become one of Rayze's Crypts." },
+    { "demo_gangs", "SCRAPHEAP CLEANED UP", "In the demo, defeat both gangs." },
+    { "demo_level", "DEMO VETERAN", "In the demo, reach level 3." },
 };
 static const int achievement_count = sizeof(achievements) / sizeof(achievements[0]);
 
@@ -119,8 +144,9 @@ static void achieve_popup(const Achievement& achievement)
     int oldFont = text_curr();
     text_font(101);
     char title[96];
-    snprintf(title, sizeof(title), "ACHIEVEMENT: %s", achievement.name);
-    int width = std::max(text_width(title), text_width(achievement.text)) + 24;
+    snprintf(title, sizeof(title), mod_text("ACHIEVEMENT: %s"), mod_text(achievement.name));
+    const char* about = mod_text(achievement.text);
+    int width = std::max(text_width(title), text_width(about)) + 24;
     int height = 36;
     achieve_popup_window = win_add((screenGetWidth() - width) / 2, 6, width, height, colorTable[0], WINDOW_MOVE_ON_TOP);
     if (achieve_popup_window != -1) {
@@ -128,13 +154,13 @@ static void achieve_popup(const Achievement& achievement)
         buf_fill(buf, width, height, width, colorTable[0]);
         draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[32747]);
         text_to_buf(buf + width * 6 + 12, title, width - 24, width, colorTable[32747]);
-        text_to_buf(buf + width * 20 + 12, achievement.text, width - 24, width, colorTable[992]);
+        text_to_buf(buf + width * 20 + 12, about, width - 24, width, colorTable[992]);
         win_draw(achieve_popup_window);
     }
     text_font(oldFont);
     achieve_popup_until = get_time() + 4500;
     char line[140];
-    snprintf(line, sizeof(line), "Achievement unlocked: %s - %s", achievement.name, achievement.text);
+    snprintf(line, sizeof(line), "Achievement unlocked: %s - %s", mod_text(achievement.name), about);
     display_print(line);
     debug_printf("\nCoop-achievement: %s\n", achievement.id);
 }
@@ -178,6 +204,16 @@ void achieve_tick()
     }
     if (game_demo_version) {
         achieve_unlock("demo");
+        // The demo's scripts keep their story in shared variables (see scr_demo_save_vars()).
+        int value = 0;
+        if (exportGetNumber("Is_Fool", &value) && value != 0) achieve_unlock("demo_fool");
+        if (exportGetNumber("Is_Crypt", &value) && value != 0) achieve_unlock("demo_crypt");
+        int crypts = 1;
+        int fools = 1;
+        if (exportGetNumber("Crypt_counter", &crypts) && exportGetNumber("Fool_counter", &fools) && crypts <= 0 && fools <= 0) {
+            achieve_unlock("demo_gangs");
+        }
+        if (stat_pc_get(PC_STAT_LEVEL) >= 3) achieve_unlock("demo_level");
         return;
     }
     if (mapedit_in_session() || game_cheated) {
@@ -188,6 +224,18 @@ void achieve_tick()
     }
     if (coopnet_is_connected()) {
         achieve_unlock("coop");
+        if (coopnet_get_role() == CoopRole::Host) {
+            achieve_unlock("coop_host");
+            if (game_improvement("coop_permadeath", false)) achieve_unlock("coop_permadeath");
+        } else {
+            achieve_unlock("coop_join");
+        }
+        int friends = 0;
+        for (int slot = 0; slot < COOP_MAX_FRIENDS; slot++) {
+            friends += coopnet_get_companion_slot(slot) != NULL ? 1 : 0;
+        }
+        if (coopnet_get_role() == CoopRole::Host && friends >= 3) achieve_unlock("coop_4");
+        if (coopnet_get_role() == CoopRole::Host && friends >= 7) achieve_unlock("coop_8");
     }
     int kills = 0;
     for (int type = 0; type < KILL_TYPE_COUNT; type++) {
@@ -214,51 +262,86 @@ void achieve_tick()
         achieve_save();
     }
     if (achieve_maps_seen.size() >= 15) achieve_unlock("explorer");
+    if (critter_kill_count(KILL_TYPE_DEATH_CLAW) >= 1) achieve_unlock("deathclaw");
+    if (critter_kill_count(KILL_TYPE_SUPER_MUTANT) >= 10) achieve_unlock("mutants_10");
+    // Every town (the 12 of the world map), from the maps set foot on.
+    std::set<int> towns;
+    for (int seen : achieve_maps_seen) {
+        int town = xlate_mapidx_to_town(seen);
+        if (town >= 0 && town < TOWN_COUNT) {
+            towns.insert(town);
+        }
+    }
+    if (towns.size() >= TOWN_COUNT) achieve_unlock("towns_all");
+    if (level >= 5 && game_improvement("tough_npcs", false)) achieve_unlock("tough_5");
+    if (game_time() / GAME_TIME_TICKS_PER_DAY >= 30 && survival_enabled()) achieve_unlock("survival_30");
+    if (level >= 10 && caps < 100) achieve_unlock("caps_lost");
 }
 
 void achieve_show_list()
 {
     achieve_load();
     const int width = 460;
-    const int rowHeight = 22;
-    const int height = 44 + achievement_count * rowHeight + 24;
+    const int rowHeight = 24;
+    const int perPage = std::max(4, std::min(achievement_count, (screenGetHeight() - 90) / rowHeight));
+    const int pages = (achievement_count + perPage - 1) / perPage;
+    const int height = 44 + perPage * rowHeight + 24;
     int win = win_add((screenGetWidth() - width) / 2, std::max(0, (screenGetHeight() - height) / 2), width, height, colorTable[0],
         WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
     if (win == -1) {
         return;
     }
-    int oldFont = text_curr();
-    text_font(101);
-    unsigned char* buf = win_get_buf(win);
-    buf_fill(buf, width, height, width, colorTable[0]);
-    draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[32747]);
     int unlocked = 0;
     for (int index = 0; index < achievement_count; index++) {
         unlocked += achieve_unlocked.count(achievements[index].id) != 0 ? 1 : 0;
     }
-    char title[64];
-    snprintf(title, sizeof(title), "ACHIEVEMENTS  -  %d of %d", unlocked, achievement_count);
-    text_to_buf(buf + width * 10 + 12, title, width - 24, width, colorTable[32747]);
-    for (int index = 0; index < achievement_count; index++) {
-        bool done = achieve_unlocked.count(achievements[index].id) != 0;
-        int y = 34 + index * rowHeight;
-        int color = done ? colorTable[992] : colorTable[10570];
-        char name[80];
-        snprintf(name, sizeof(name), "%s %s", done ? "[X]" : "[ ]", achievements[index].name);
-        text_to_buf(buf + width * y + 12, name, width - 24, width, color);
-        text_to_buf(buf + width * (y + 10) + 40, achievements[index].text, width - 52, width, done ? colorTable[32767] : colorTable[10570]);
-    }
-    text_to_buf(buf + width * (height - 16) + 12, "Any key or click: close.", width - 24, width, colorTable[10570]);
-    win_draw(win);
-    text_font(oldFont);
+    int page = 0;
+    bool redraw = true;
     // The click that chose ACHIEVEMENTS is still being released: only a new press, after a moment, closes it
     // (before, that same release closed the list at once and the button seemed to do nothing).
     unsigned int openedAt = get_time();
     bool pressedHere = false;
     for (;;) {
+        if (redraw) {
+            redraw = false;
+            int oldFont = text_curr();
+            text_font(101);
+            unsigned char* buf = win_get_buf(win);
+            buf_fill(buf, width, height, width, colorTable[0]);
+            draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[32747]);
+            char title[96];
+            snprintf(title, sizeof(title), mod_text("ACHIEVEMENTS  -  %d of %d   (page %d of %d)"), unlocked, achievement_count, page + 1, pages);
+            text_to_buf(buf + width * 10 + 12, title, width - 24, width, colorTable[32747]);
+            for (int row = 0; row < perPage; row++) {
+                int index = page * perPage + row;
+                if (index >= achievement_count) {
+                    break;
+                }
+                bool done = achieve_unlocked.count(achievements[index].id) != 0;
+                int y = 34 + row * rowHeight;
+                int color = done ? colorTable[992] : colorTable[10570];
+                char name[96];
+                snprintf(name, sizeof(name), "%s %s", done ? "[X]" : "[ ]", mod_text(achievements[index].name));
+                text_to_buf(buf + width * y + 12, name, width - 24, width, color);
+                text_to_buf(buf + width * (y + 10) + 40, mod_text(achievements[index].text), width - 52, width, done ? colorTable[32767] : colorTable[10570]);
+            }
+            text_to_buf(buf + width * (height - 16) + 12, mod_text("Arrows / PgUp PgDn: pages.   Any other key or click: close."), width - 24, width, colorTable[10570]);
+            win_draw(win);
+            text_font(oldFont);
+        }
         int key = get_input();
         renderPresent(); // (the screen shows the window only when presented)
         if (key == -1 || elapsed_time(openedAt) < 400) {
+            continue;
+        }
+        if (key == KEY_PAGE_DOWN || key == KEY_ARROW_DOWN || key == KEY_ARROW_RIGHT) {
+            page = (page + 1) % pages;
+            redraw = true;
+            continue;
+        }
+        if (key == KEY_PAGE_UP || key == KEY_ARROW_UP || key == KEY_ARROW_LEFT) {
+            page = (page + pages - 1) % pages;
+            redraw = true;
             continue;
         }
         if (key == -2) {

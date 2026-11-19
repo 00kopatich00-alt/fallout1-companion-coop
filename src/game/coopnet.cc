@@ -1,4 +1,5 @@
 #include "game/coopnet.h"
+#include "game/achieve.h"
 #include "game/mainmenu.h"
 #include "game/coopnet_lan.h"
 
@@ -3245,6 +3246,7 @@ void coopnet_chat_send(const char* text)
     snprintf(chat.name, sizeof(chat.name), "%s", obj_dude != NULL ? critter_name(obj_dude) : "Player");
     snprintf(chat.text, sizeof(chat.text), "%s", text);
     coopnet_chat_show(chat);
+    achieve_unlock("coop_chat");
     if (g_coopRole == CoopRole::Host) {
         coopnet_chat_relay(chat, -1);
     } else if (g_coopConnState == CoopConnState::Connected) {
@@ -5672,6 +5674,7 @@ static void coopnet_host_check_downed()
             snprintf(text, sizeof(text), "%s is back on their feet.", critter_name(critter));
             debug_printf("\nCoop-downed: %s revived (hp %d)\n", critter_name(critter), critter->data.critter.hp);
             coopnet_downed_say(text);
+            achieve_unlock("coop_revive");
             if (critter == obj_dude) {
                 intface_update_hit_points(false);
             }

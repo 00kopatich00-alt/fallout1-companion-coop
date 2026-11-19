@@ -16,6 +16,7 @@ void exportClearAllVariables();
 // Coop: the shared variables holding numbers, walked / set by name (the demo's saves).
 void exportForEachNumber(void (*fn)(const char* name, int opcode, int value, void* context), void* context);
 bool exportSetNumber(const char* name, int opcode, int value);
+bool exportGetNumber(const char* name, int* value);
 
 } // namespace fallout
 

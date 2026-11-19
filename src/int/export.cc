@@ -182,6 +182,17 @@ void exportForEachNumber(void (*fn)(const char* name, int opcode, int value, voi
     }
 }
 
+// Coop: a shared variable's number (false when there is none, or it holds no number).
+bool exportGetNumber(const char* name, int* value)
+{
+    ExternalVariable* variable = findVar(name);
+    if (variable == NULL || variable->name[0] == '\0' || (variable->value.opcode != VALUE_TYPE_INT && variable->value.opcode != VALUE_TYPE_FLOAT)) {
+        return false;
+    }
+    *value = variable->value.integerValue;
+    return true;
+}
+
 // Coop: a shared variable that exists set to a saved number.
 bool exportSetNumber(const char* name, int opcode, int value)
 {

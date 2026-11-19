@@ -362,6 +362,9 @@ bool improve_end_game_signal()
     }
     improve_story_over = true;
     achieve_unlock("ending");
+    if (coopnet_is_connected()) {
+        achieve_unlock("coop_ending");
+    }
     game_ui_enable();
     improve_say("The story is over, but the wasteland is still yours. The Vault stays shut.");
     debug_printf("\nCoop-improve: the ending played, the game goes on\n");
