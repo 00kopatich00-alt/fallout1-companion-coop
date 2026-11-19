@@ -716,6 +716,23 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("start_server: the server could not be started");
         }
+    } else if (cmd == "corpse_here" && w.size() >= 2) {
+        // corpse_here <critter pid>: a dead one 3 tiles from the player, and the mouse on it (cursor pictures).
+        Object* critter = NULL;
+        int tile = tile_num_in_direction(obj_dude->tile, 2, 3);
+        if (obj_pid_new(&critter, atoi(w[1].c_str())) != -1 && critter != NULL) {
+            Rect rect;
+            obj_move_to_tile(critter, tile, obj_dude->elevation, &rect);
+            critter_kill(critter, -1, true);
+            int x = 0;
+            int y = 0;
+            tile_coord(critter->tile, &x, &y, critter->elevation);
+            g_steps.push_back({ 0, STEP_MOUSE_MOVE, x + 16, y + 8 });
+            result_line("NOTE corpse at tile %d, screen %d,%d", critter->tile, x + 16, y + 8);
+            check_passed("corpse_here");
+        } else {
+            check_failed("corpse_here: no critter");
+        }
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
         check_passed("whoami");

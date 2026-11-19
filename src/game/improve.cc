@@ -314,7 +314,7 @@ static void improve_modest_start_kit()
         || improve_today() > 0 || obj_dude == NULL) {
         return;
     }
-    static const int strong[] = { 11, 16, 26, 54 }; // Flamethrower, Laser Pistol, Plasma Grenade, Stealth Boy
+    static const int strong[] = { 11, 32, 16, 26, 54 }; // Flamethrower and its fuel (sells for 200+), Laser Pistol, Plasma Grenade, Stealth Boy
     int removed = 0;
     for (int pid : strong) {
         Object* item;

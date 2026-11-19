@@ -213,6 +213,8 @@ int stat_level(Object* critter, int stat)
             // Coop: Improvements > TOUGH NPCS (Fallout Fixt): everyone but the players and their party.
             if (game_tough_npc(critter)) {
                 value *= 2;
+            } else if (game_tough_party(critter)) {
+                value = value * 3 / 2;
             }
             break;
         }

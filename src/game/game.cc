@@ -139,6 +139,17 @@ bool game_tough_npc(Object* critter)
     return game_mode_hardcore();
 }
 
+// Coop: HARDCORE also gives the party's NPCs (Ian, Dogmeat...) half again their hit points -- with every enemy at
+// double they would otherwise fall in a couple of hits. The players themselves stay as they are.
+bool game_tough_party(Object* critter)
+{
+    if (critter == NULL || critter == obj_dude || PID_TYPE(critter->pid) != OBJ_TYPE_CRITTER || coopnet_is_companion(critter)
+        || !isPartyMember(critter)) {
+        return false;
+    }
+    return game_mode_hardcore();
+}
+
 bool game_demo_version = false;
 
 bool game_cheated = false;

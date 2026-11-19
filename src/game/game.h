@@ -32,6 +32,7 @@ extern bool game_fixt_version;
 // Autotest only: the Fixt extras' options work on the Original data too (the test rigs have no DATA_FIXT).
 extern bool game_test_extras;
 bool game_tough_npc(Object* critter);
+bool game_tough_party(Object* critter);
 
 // Coop: the game runs the 1997 Fallout demo (mod menu: PLAY THE DEMO) instead of the full game.
 extern bool game_demo_version;
