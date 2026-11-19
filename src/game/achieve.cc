@@ -17,6 +17,9 @@
 #include "game/mapedit.h"
 #include "game/object.h"
 #include "game/party.h"
+#include "game/game_vars.h"
+#include "game/pipboy.h"
+#include "game/skill.h"
 #include "game/proto_types.h"
 #include "game/scripts.h"
 #include "game/stat.h"
@@ -75,9 +78,34 @@ static const Achievement achievements[] = {
     { "deathclaw", "CLAWS AND EFFECT", "Kill a deathclaw." },
     { "mutants_10", "MUTANT HUNTER", "Kill 10 super mutants." },
     { "towns_all", "GLOBETROTTER", "Visit every town of the wasteland." },
-    { "tough_5", "THE HARD WAY", "Reach level 5 with Tough enemies on." },
+    { "tough_5", "THE HARD WAY", "Reach level 5 in Hardcore mode." },
     { "survival_30", "LIVING OFF THE LAND", "Last 30 days with Survival on." },
     { "caps_lost", "HAPPY WITH LITTLE", "Reach level 10 with fewer than 100 caps." },
+    // Major enemies.
+    { "master_dead", "THE MASTER IS NO MORE", "Put an end to the Master." },
+    { "vats_blown", "NO MORE DIPPING", "Blow up the Military Base vats." },
+    { "lieutenant", "CHAIN OF COMMAND", "Kill the Lieutenant." },
+    { "gizmo_dead", "JUNKTOWN CLEANED UP", "Gizmo is dead." },
+    { "garl_dead", "THE KHANS' LAST STAND", "Garl, leader of the Khans, is dead." },
+    { "both_threats", "SAVIOR OF THE WASTELAND", "Destroy both the vats and the Master." },
+    // Quests.
+    { "radscorpions", "PEST CONTROL", "Deal with the radscorpions of Shady Sands." },
+    { "tandi", "DAMSEL NO MORE", "Bring Tandi back home to Shady Sands." },
+    { "initiate", "STEEL INITIATE", "Become an initiate of the Brotherhood of Steel." },
+    { "blades", "ONE OF THE BLADES", "Become one of the Blades." },
+    { "quests_10", "PROBLEM SOLVER", "Complete 10 quests." },
+    { "quests_25", "HERO OF THE WASTES", "Complete 25 quests." },
+    // Easter eggs (special random encounters).
+    { "egg_1", "SOMETHING ODD", "Find a special random encounter." },
+    { "egg_3", "WEIRD WASTELAND", "Find 3 different special encounters." },
+    { "egg_all", "SEEN IT ALL", "Find every special encounter." },
+    // Skills.
+    { "skill_heal", "FIELD MEDIC", "Heal with First Aid or Doctor 10 times." },
+    { "skill_lockpick", "NO DOOR TOO STRONG", "Pick 10 locks." },
+    { "skill_science", "EGGHEAD", "Use Science with success 10 times." },
+    { "skill_repair", "MR. FIX-IT", "Repair something 10 times." },
+    { "skill_steal", "STICKY FINGERS", "Steal 10 times without being caught." },
+    { "skill_100", "MASTER OF ONE", "Raise a skill to 100%." },
     // The demo.
     { "demo_fool", "JOINED THE FOOLS", "In the demo, become one of Baka's Fools." },
     { "demo_crypt", "JOINED THE CRYPTS", "In the demo, become one of Rayze's Crypts." },
@@ -88,6 +116,8 @@ static const int achievement_count = sizeof(achievements) / sizeof(achievements[
 
 static std::set<std::string> achieve_unlocked;
 static std::set<int> achieve_maps_seen;
+// Successful skill uses (by skill), for the skill achievements.
+static int achieve_skill_counts[SKILL_COUNT];
 static bool achieve_loaded = false;
 
 // The popup: shown for a few seconds at the top of the screen.
@@ -111,8 +141,13 @@ static void achieve_load()
     while (fgets(line, sizeof(line), stream) != NULL) {
         char word[64];
         int number;
+        int count;
         if (sscanf(line, "map %d", &number) == 1) {
             achieve_maps_seen.insert(number);
+        } else if (sscanf(line, "skill %d %d", &number, &count) == 2) {
+            if (number >= 0 && number < SKILL_COUNT) {
+                achieve_skill_counts[number] = count;
+            }
         } else if (sscanf(line, "%63s", word) == 1 && word[0] != '#') {
             achieve_unlocked.insert(word);
         }
@@ -132,6 +167,11 @@ static void achieve_save()
     }
     for (int map : achieve_maps_seen) {
         fprintf(stream, "map %d\n", map);
+    }
+    for (int skill = 0; skill < SKILL_COUNT; skill++) {
+        if (achieve_skill_counts[skill] != 0) {
+            fprintf(stream, "skill %d %d\n", skill, achieve_skill_counts[skill]);
+        }
     }
     fclose(stream);
 }
@@ -180,6 +220,41 @@ void achieve_unlock(const char* id)
             return;
         }
     }
+}
+
+void achieve_skill_used(int skill)
+{
+    if (skill < 0 || skill >= SKILL_COUNT || game_demo_version || game_cheated || mapedit_in_session()) {
+        return;
+    }
+    achieve_load();
+    achieve_skill_counts[skill]++;
+    achieve_save();
+    int heals = achieve_skill_counts[SKILL_FIRST_AID] + achieve_skill_counts[SKILL_DOCTOR];
+    if (heals >= 10) achieve_unlock("skill_heal");
+    if (achieve_skill_counts[SKILL_LOCKPICK] >= 10) achieve_unlock("skill_lockpick");
+    if (achieve_skill_counts[SKILL_SCIENCE] >= 10) achieve_unlock("skill_science");
+    if (achieve_skill_counts[SKILL_REPAIR] >= 10) achieve_unlock("skill_repair");
+    if (achieve_skill_counts[SKILL_STEAL] >= 10) achieve_unlock("skill_steal");
+}
+
+// A quest of the Pip-Boy's list is done when its variable is 2 or more (1: still open).
+static int achieve_quests_done()
+{
+    int done = 0;
+    for (int location = 0; location < 12; location++) {
+        for (int quest = 0; quest < 9; quest++) {
+            int gvar = pipboy_quest_gvar(location, quest);
+            if (gvar <= 0) {
+                break;
+            }
+            int value = game_get_global_var(gvar);
+            if (value >= 2 && value < 1000) {
+                done++;
+            }
+        }
+    }
+    return done;
 }
 
 void achieve_init()
@@ -277,6 +352,38 @@ void achieve_tick()
     if (level >= 5 && game_mode_hardcore()) achieve_unlock("tough_5");
     if (game_time() / GAME_TIME_TICKS_PER_DAY >= 30 && survival_enabled()) achieve_unlock("survival_30");
     if (level >= 10 && caps < 100) achieve_unlock("caps_lost");
+    // Major enemies and quests (the game's own story variables).
+    bool master = game_get_global_var(GVAR_MASTER_DEAD) != 0;
+    bool vats = game_get_global_var(GVAR_VATS_BLOWN) != 0;
+    if (master) achieve_unlock("master_dead");
+    if (vats) achieve_unlock("vats_blown");
+    if (master && vats) achieve_unlock("both_threats");
+    if (game_get_global_var(GVAR_LIEUTENANTS_DEAD) != 0) achieve_unlock("lieutenant");
+    if (game_get_global_var(GVAR_GIZMO_DEAD) != 0) achieve_unlock("gizmo_dead");
+    if (game_get_global_var(GVAR_GARL_DEAD) != 0) achieve_unlock("garl_dead");
+    if (game_get_global_var(GVAR_KILL_RADSCORPIONS) >= 2) achieve_unlock("radscorpions");
+    if (game_get_global_var(GVAR_RESCUE_TANDI) >= 2) achieve_unlock("tandi");
+    if (game_get_global_var(GVAR_BECOME_AN_INITIATE) >= 2) achieve_unlock("initiate");
+    if (game_get_global_var(GVAR_BECOME_BLADE) >= 2) achieve_unlock("blades");
+    int quests = achieve_quests_done();
+    if (quests >= 10) achieve_unlock("quests_10");
+    if (quests >= 25) achieve_unlock("quests_25");
+    // Easter eggs: the special encounters' maps, from the maps set foot on.
+    static const int eggs[] = { MAP_TARDIS, MAP_FOOT, MAP_FSAUSER, MAP_TALKCOW, MAP_COLATRUK, MAP_USEDCAR };
+    const int eggCount = sizeof(eggs) / sizeof(eggs[0]);
+    int eggsFound = 0;
+    for (int egg : eggs) {
+        eggsFound += achieve_maps_seen.count(egg) != 0 ? 1 : 0;
+    }
+    if (eggsFound >= 1) achieve_unlock("egg_1");
+    if (eggsFound >= 3) achieve_unlock("egg_3");
+    if (eggsFound >= eggCount) achieve_unlock("egg_all");
+    for (int skill = 0; skill < SKILL_COUNT; skill++) {
+        if (skill_level(obj_dude, skill) >= 100) {
+            achieve_unlock("skill_100");
+            break;
+        }
+    }
 }
 
 void achieve_show_list()

@@ -22,6 +22,7 @@
 #include "game/scripts.h"
 #include "game/stat.h"
 #include "game/trait.h"
+#include "game/achieve.h"
 #include "platform_compat.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -448,6 +449,8 @@ static void show_skill_use_messages(Object* obj, int skill, Object* a3, int a4, 
     if (a4 <= 0) {
         return;
     }
+
+    achieve_skill_used(skill);
 
     SkillDescription* skillDescription = &(skill_data[skill]);
 
@@ -886,6 +889,10 @@ int skill_check_stealing(Object* a1, Object* a2, Object* item, bool isPlanting)
 
         snprintf(text, sizeof(text), messageListItem.text, object_name(item));
         display_print(text);
+
+        if (a1 == obj_dude && !isPlanting) {
+            achieve_skill_used(SKILL_STEAL);
+        }
 
         return 1;
     } else {

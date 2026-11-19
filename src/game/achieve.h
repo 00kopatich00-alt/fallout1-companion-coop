@@ -10,6 +10,9 @@ void achieve_init();
 void achieve_tick();
 // Unlocks one by its id ("editor_map", "npc_made", "ending"...); a popup shows the first time.
 void achieve_unlock(const char* id);
+// A skill used with success by the player (First Aid, Doctor, Lockpick, Science, Repair, Steal): counted for
+// the skill achievements (the counts are kept in ACHIEVEMENTS.TXT too).
+void achieve_skill_used(int skill);
 // The list (main menu: MOD MENU > ACHIEVEMENTS).
 void achieve_show_list();
 

@@ -42,6 +42,7 @@
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/input.h"
+#include "game/achieve.h"
 #include "plib/gnw/rect.h"
 #include "plib/gnw/svga.h"
 #include "plib/gnw/vcr.h"
@@ -359,6 +360,12 @@ static void op_roll_vs_skill(Program* program)
             Script* script;
             if (scr_ptr(sid, &script) != -1) {
                 roll = skill_result(object, skill, modifier, &(script->howMuch));
+                // Coop: the player's script skill uses (picking locks, Science on computers, Repair) count for
+                // the skill achievements.
+                if (object == obj_dude && roll >= ROLL_SUCCESS
+                    && (skill == SKILL_LOCKPICK || skill == SKILL_SCIENCE || skill == SKILL_REPAIR)) {
+                    achieve_skill_used(skill);
+                }
             }
         }
     } else {
