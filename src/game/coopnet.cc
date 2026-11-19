@@ -1,4 +1,5 @@
 #include "game/coopnet.h"
+#include "game/modtext.h"
 #include "game/achieve.h"
 #include "game/mainmenu.h"
 #include "game/coopnet_lan.h"
@@ -3277,9 +3278,10 @@ void coopnet_chat_open()
         unsigned char* buf = win_get_buf(win);
         buf_fill(buf, width, height, width, colorTable[0]);
         draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[992]);
-        std::string shown = "SAY: " + text + "_";
-        while (shown.size() > 6 && text_width(shown.c_str()) > width - 12) {
-            shown.erase(5, 1);
+        std::string prompt = std::string(mod_text("SAY:")) + " ";
+        std::string shown = prompt + text + "_";
+        while (shown.size() > prompt.size() + 1 && text_width(shown.c_str()) > width - 12) {
+            shown.erase(prompt.size(), 1);
         }
         text_to_buf(buf + width * 6 + 6, shown.c_str(), width - 12, width, colorTable[992]);
         win_draw(win);

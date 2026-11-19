@@ -1,5 +1,6 @@
 #include "game/achieve.h"
 #include "game/npcs.h"
+#include "game/modtext.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1479,7 +1480,7 @@ static std::vector<std::string> npcs_wrap(const std::string& text, int width)
 
 static void npcs_text(unsigned char* buf, int pitch, int x, int y, const std::string& text, int width, int color)
 {
-    std::string shown = text;
+    std::string shown = mod_text(text.c_str());
     while (!shown.empty() && text_width(shown.c_str()) > width) {
         shown.pop_back();
     }
@@ -1489,6 +1490,7 @@ static void npcs_text(unsigned char* buf, int pitch, int x, int y, const std::st
 // A button: its label in a box, and a hot spot. Returns where the next button in the row can start.
 static int npcs_button(unsigned char* buf, int pitch, int x, int y, const char* label, int id)
 {
+    label = mod_text(label);
     int w = text_width(label) + 12;
     draw_box(buf, pitch, x, y, x + w - 1, y + 15, npcs_green());
     text_to_buf(buf + pitch * (y + 4) + x + 6, label, w, pitch, npcs_green());
