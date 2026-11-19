@@ -5,6 +5,7 @@
 #include "plib/gnw/input.h"
 #include "game/coop_autotest.h"
 #include "game/achieve.h"
+#include "game/coopserver.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -2706,7 +2707,8 @@ bool autotest_active()
 
 bool autotest_hidden()
 {
-    return g_active && g_hidden;
+    // A server (coopserver.cc) has no window either.
+    return (g_active && g_hidden) || coopserver_active();
 }
 
 int autotest_mouse_buttons()

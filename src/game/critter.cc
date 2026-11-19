@@ -1,5 +1,6 @@
 #include "game/cheats.h"
 #include "game/critter.h"
+#include "game/coopserver.h"
 #include "game/npcs.h"
 
 #include <stdio.h>
@@ -266,7 +267,7 @@ int critter_get_hits(Object* critter)
 int critter_adjust_hits(Object* critter, int hp)
 {
     // Coop: god mode (cheats) -- the player loses no hit points.
-    if (hp < 0 && critter == obj_dude && cheats_god_mode()) {
+    if (hp < 0 && ((critter == obj_dude && cheats_god_mode()) || coopserver_protects(critter))) {
         return 0;
     }
 

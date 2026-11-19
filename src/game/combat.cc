@@ -1,5 +1,6 @@
 #include "game/cheats.h"
 #include "game/combat.h"
+#include "game/coopserver.h"
 #include "game/coop_autotest.h"
 
 #include <limits.h>
@@ -2278,6 +2279,11 @@ static int combat_turn(Object* a1, bool a2)
     debug_printf("\nCoop-turn: %s (pid %d id %d)%s\n", critter_name(a1), a1->pid, a1->id, a1 == obj_dude ? " = the player" : "");
     combat_turn_obj = a1;
 
+    // Coop: a server's own character (an invisible observer) has nothing to do in a fight: its turn is over at once.
+    if (coopserver_protects(a1)) {
+        return 0;
+    }
+
     combat_ctd_init(&main_ctd, a1, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
 
     if ((a1->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_DEAD | DAM_LOSE_TURN)) != 0) {
@@ -3816,7 +3822,7 @@ static void damage_object(Object* obj, int damage, bool animated, bool a4)
     }
 
     // Coop: god mode (cheats) -- no damage to the player at all.
-    if (obj == obj_dude && cheats_god_mode()) {
+    if ((obj == obj_dude && cheats_god_mode()) || coopserver_protects(obj)) {
         return;
     }
 

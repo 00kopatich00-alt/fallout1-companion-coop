@@ -22,6 +22,7 @@
 #include "game/art.h"
 #include "game/coopnet.h"
 #include "game/coopworld.h"
+#include "game/coopserver.h"
 #include "game/credits.h"
 #include "game/cycle.h"
 #include "game/endgame.h"
@@ -188,12 +189,31 @@ int gnw_main(int argc, char** argv)
     startup_log("stage: game initialised, playing the intro movies");
 
     // Coop: not again when the game restarts itself into the other version.
-    if (!autoNewGame) {
+    if (!autoNewGame && !coopserver_active()) {
         gmovie_play(MOVIE_IPLOGO, GAME_MOVIE_FADE_IN);
         gmovie_play(MOVIE_INTRO, 0);
     }
     startup_log("stage: reached the main menu");
     debug_printf("\nCoop-stage: main menu reached\n");
+
+    // Coop: a server (--coop-server) skips the menus: it loads its world, hosts it until it is not wanted any
+    // more, and closes.
+    if (coopserver_active()) {
+        main_loadgame_new();
+        loadColorTable("color.pal");
+        palette_fade_to(cmap);
+        if (coopserver_load_world()) {
+            coopserver_start_hosting();
+            main_game_loop();
+            coopnet_end_session();
+        } else {
+            debug_printf("\nCoop-server: no world to host (make one: play it in co-op, or give --server-load=<slot>)\n");
+        }
+        main_unload_new();
+        main_exit_system();
+        autorun_mutex_destroy();
+        return 0;
+    }
 
     // Developer check (only when a file named wrap_test.txt sits next to the exe): wraps every
     // skill and stat description the way the character screen does and logs failures.
@@ -756,6 +776,7 @@ static void main_game_loop()
         // Coop: the shared world's copy for the friends, made at a quiet moment of the main loop.
         coopworld_main_tick();
         coopnet_main_tick();
+        coopserver_tick();
 
         // Coop (Improvements: highlight): Shift held outlines the items lying about.
         improve_item_highlight();

@@ -1,4 +1,5 @@
 #include "game/combatai.h"
+#include "game/coopserver.h"
 #include "game/gamemode.h"
 
 #include <vector>
@@ -520,6 +521,10 @@ static Object* ai_find_nearest_team(Object* critter, Object* other, int flags)
 
     for (index = 0; index < curr_crit_num; index++) {
         candidate = curr_crit_list[index];
+        // Coop: a server's invisible observer is nobody's enemy.
+        if (coopserver_protects(candidate)) {
+            continue;
+        }
         if (critter != candidate) {
             if ((candidate->data.critter.combat.results & DAM_DEAD) == 0) {
                 if ((flags & 0x2) != 0) {
