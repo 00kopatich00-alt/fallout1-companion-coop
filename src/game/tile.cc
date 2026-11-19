@@ -1,4 +1,5 @@
 #include "game/tile.h"
+#include "game/gfx.h"
 
 #include <assert.h>
 #include <algorithm>
@@ -1217,7 +1218,7 @@ void square_render_roof(Rect* rect, int elevation)
         minY = square_length - 1;
     }
 
-    int light = light_get_ambient();
+    int light = gfx_world_light(light_get_ambient());
 
     int baseSquareTile = square_width * minY;
 
@@ -1704,7 +1705,7 @@ void floor_draw(int fid, int x, int y, Rect* rect)
                 tileIntensity = ambientIntensity;
             }
 
-            verticies[i].intensity = tileIntensity;
+            verticies[i].intensity = gfx_world_light(tileIntensity);
         }
 
         int v23 = 0;

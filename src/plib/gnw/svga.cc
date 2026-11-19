@@ -805,6 +805,13 @@ static void svga_copy_picture(SDL_Texture* texture)
     SDL_RenderCopy(gSdlRenderer, texture, &source, &destination);
 }
 
+static SvgaPresentFilter* gPresentFilter = NULL;
+
+void svga_set_present_filter(SvgaPresentFilter* filter)
+{
+    gPresentFilter = filter;
+}
+
 void renderPresent()
 {
     gFramesPresented++;
@@ -813,6 +820,12 @@ void renderPresent()
     coopnet_remote_screen_frame_hook();
 
     fpsFrame();
+
+    const void* presentPixels = gSdlTextureSurface->pixels;
+    int presentPitch = gSdlTextureSurface->pitch;
+    if (gPresentFilter != NULL) {
+        presentPixels = gPresentFilter(presentPixels, presentPitch, gSdlTextureSurface->w, gSdlTextureSurface->h, &presentPitch);
+    }
 
     if (gGpuGuardFrames >= 0 && ++gGpuGuardFrames >= 240) {
         gGpuGuardFrames = -1;
@@ -825,8 +838,8 @@ void renderPresent()
         const int width = gSdlTextureSurface->w;
         const int height = gSdlTextureSurface->h;
         const size_t pixelCount = static_cast<size_t>(width) * height;
-        const uint32_t* pixels = static_cast<const uint32_t*>(gSdlTextureSurface->pixels);
-        const int pitchInPixels = gSdlTextureSurface->pitch / 4;
+        const uint32_t* pixels = static_cast<const uint32_t*>(presentPixels);
+        const int pitchInPixels = presentPitch / 4;
 
         bool changed = !gUpscaledValid || gLastFramePixels.size() != pixelCount;
         if (!changed) {
@@ -841,12 +854,12 @@ void renderPresent()
             }
         }
 
-        gpufx::present(gSdlRenderer, gSdlWindow, pixels, gSdlTextureSurface->pitch, gScalingMode, changed);
+        gpufx::present(gSdlRenderer, gSdlWindow, pixels, presentPitch, gScalingMode, changed);
         gUpscaledValid = true;
         return;
     }
 
-    SDL_UpdateTexture(gSdlTexture, NULL, gSdlTextureSurface->pixels, gSdlTextureSurface->pitch);
+    SDL_UpdateTexture(gSdlTexture, NULL, presentPixels, presentPitch);
 
     if (gScalingMode >= 2 && gSdlUpscaledTexture != NULL) {
         // Pixel-art upscaler: redo the doubled picture only when the frame
@@ -854,8 +867,8 @@ void renderPresent()
         const int width = gSdlTextureSurface->w;
         const int height = gSdlTextureSurface->h;
         const size_t pixelCount = static_cast<size_t>(width) * height;
-        const uint32_t* pixels = static_cast<const uint32_t*>(gSdlTextureSurface->pixels);
-        const int pitchInPixels = gSdlTextureSurface->pitch / 4;
+        const uint32_t* pixels = static_cast<const uint32_t*>(presentPixels);
+        const int pitchInPixels = presentPitch / 4;
 
         if (gWorker == NULL) {
             gWorker = new UpscaleWorker();

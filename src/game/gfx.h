@@ -1,0 +1,35 @@
+#ifndef FALLOUT_GAME_GFX_H_
+#define FALLOUT_GAME_GFX_H_
+
+namespace fallout {
+
+// Coop: the graphics TYPE (fallout.cfg [graphics] mode; Shift+F8 in the game, the settings screen):
+//   ORIGINAL  the game as it was: lighting through the 256-colour palette (dark areas in steps)
+//   COLOURS   the world is drawn at full brightness and lit afterwards in full colour: smooth light, coloured
+//             light from fires, lamps and glowing things, a cool moonlit tint at night
+//   UPSCALED  COLOURS plus the 2x art pack (when installed)
+// The interface, dialogs and menus are never relit -- only the part of the screen showing the world.
+enum {
+    GFX_ORIGINAL = 0,
+    GFX_COLOURS = 1,
+    GFX_UPSCALED = 2,
+    GFX_MODE_COUNT = 3,
+};
+
+void gfx_init();
+int gfx_mode();
+void gfx_set_mode(int mode);
+// Shift+F8: the next type; returns its name for the message line.
+const char* gfx_cycle_mode();
+// The world's drawing asks this for the light of a tile/object: in COLOURS the picture is drawn unlit (the light
+// comes later, in full colour).
+int gfx_world_light(int light);
+// Tests: the last picture as it went to the screen (lit), as a 24-bit BMP. False when there is none yet.
+bool gfx_save_last_frame(const char* path);
+// Tests: logs the light sources of this elevation (pid, tile, colour); returns how many are coloured. With
+// lookAt, the view is centred on the first coloured one.
+int gfx_debug_lights(bool lookAt);
+
+} // namespace fallout
+
+#endif /* FALLOUT_GAME_GFX_H_ */

@@ -5,6 +5,7 @@
 #include "plib/gnw/input.h"
 #include "game/coop_autotest.h"
 #include "game/achieve.h"
+#include "game/gfx.h"
 #include "game/coopserver.h"
 
 #include <algorithm>
@@ -752,6 +753,28 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
             check_passed("item_here");
         } else {
             check_failed("item_here: no item");
+        }
+    } else if (cmd == "gfx_mode" && w.size() >= 2) {
+        // gfx_mode <0|1|2>: the graphics type (original, colours, upscaled).
+        gfx_set_mode(atoi(w[1].c_str()));
+        check_passed("gfx_mode " + w[1]);
+    } else if (cmd == "ambient" && w.size() >= 2) {
+        // ambient <percent>: the map's daylight right now (25 = night), for looking at lighting.
+        light_set_ambient(LIGHT_LEVEL_MAX * atoi(w[1].c_str()) / 100, true);
+        tile_refresh_display();
+        check_passed("ambient " + w[1]);
+    } else if (cmd == "gfx_lights") {
+        // gfx_lights [look]: the light sources here into the log (and the view on the first coloured one).
+        int coloured = gfx_debug_lights(w.size() >= 2 && w[1] == "look");
+        result_line("NOTE coloured lights: %d", coloured);
+        check_passed("gfx_lights");
+    } else if (cmd == "shot_lit" && w.size() >= 2) {
+        // shot_lit <name>: the picture as it went to the screen (with the graphics type's light), <name>.bmp.
+        std::string path = g_outDir + "/" + w[1] + ".bmp";
+        if (gfx_save_last_frame(path.c_str())) {
+            check_passed("shot_lit " + w[1]);
+        } else {
+            check_failed("shot_lit: no picture yet");
         }
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));

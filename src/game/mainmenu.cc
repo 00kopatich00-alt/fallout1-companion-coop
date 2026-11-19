@@ -1,4 +1,5 @@
 #include "game/mainmenu.h"
+#include "game/gfx.h"
 #include "game/achieve.h"
 
 #include <ctype.h>
@@ -1231,7 +1232,7 @@ int main_menu_settings()
     const int startScale = scale2x;
     const bool startWindowed = windowed;
 
-    const int count = 8;
+    const int count = 9;
     int last = 0;
     int rc = -1;
     while (rc == -1) {
@@ -1239,7 +1240,9 @@ int main_menu_settings()
         bool changed = russian != startRussian || width != startWidth || height != startHeight
             || scale2x != startScale || windowed != startWindowed;
         bool sizeChanged = width != startWidth || height != startHeight || scale2x != startScale;
-        char rows[8][96];
+        static const char* const gfxNames[3] = { "ORIGINAL", "COLOURS", "UPSCALED" };
+        static const char* const gfxNamesRu[3] = { "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB", "\xD6\xC2\xC5\xD2\xC0", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF" };
+        char rows[9][96];
         if (russian) {
             snprintf(rows[0], sizeof(rows[0]), "\xDF\xC7\xDB\xCA: \xD0\xD3\xD1\xD1\xCA\xC8\xC9");
             if (windowed) {
@@ -1252,7 +1255,8 @@ int main_menu_settings()
             snprintf(rows[4], sizeof(rows[4]), "\xCF\xCE\xCA\xC0\xC7\xC0\xD2\xDC \xC2\xD1\xD2\xD3\xCF\xCB\xC5\xCD\xC8\xC5");
             snprintf(rows[5], sizeof(rows[5]), "%s", changed ? "\xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC" : "\xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC (\xCD\xC8\xD7\xC5\xC3\xCE \xCD\xC5 \xC8\xC7\xCC\xC5\xCD\xC5\xCD\xCE)");
             snprintf(rows[6], sizeof(rows[6]), "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF");
-            snprintf(rows[7], sizeof(rows[7]), "\xCD\xC0\xC7\xC0\xC4");
+            snprintf(rows[7], sizeof(rows[7]), "%s: %s", "\xC3\xD0\xC0\xD4\xC8\xCA\xC0", gfxNamesRu[gfx_mode()]);
+            snprintf(rows[8], sizeof(rows[8]), "\xCD\xC0\xC7\xC0\xC4");
         } else {
             snprintf(rows[0], sizeof(rows[0]), "LANGUAGE: ENGLISH");
             if (windowed) {
@@ -1265,13 +1269,14 @@ int main_menu_settings()
             snprintf(rows[4], sizeof(rows[4]), "PLAY THE INTRO");
             snprintf(rows[5], sizeof(rows[5]), "%s", changed ? "SAVE" : "SAVE (NOTHING CHANGED)");
             snprintf(rows[6], sizeof(rows[6]), "IMPROVEMENTS");
-            snprintf(rows[7], sizeof(rows[7]), "BACK");
+            snprintf(rows[7], sizeof(rows[7]), "GRAPHICS: %s", gfxNames[gfx_mode()]);
+            snprintf(rows[8], sizeof(rows[8]), "BACK");
         }
-        const char* labels[8];
+        const char* labels[9];
         for (int index = 0; index < count; index++) {
             labels[index] = rows[index];
         }
-        const char* const abouts[8] = {
+        const char* const abouts[9] = {
             russian ? "\xDF\xE7\xFB\xEA \xF2\xE5\xEA\xF1\xF2\xE0 \xE8\xE3\xF0\xFB \xE8 \xEC\xEE\xE4\xE0. \xCC\xE5\xED\xFF\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3 \xEF\xEE\xF1\xEB\xE5 \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC." : "The language of the game's and the mod's text. Changes right after SAVE.",
             russian ? "\xD0\xE0\xE7\xEC\xE5\xF0 \xEE\xEA\xED\xE0 \xE8\xE3\xF0\xFB. \xD9\xE5\xEB\xF7\xEE\xEA - \xF1\xEB\xE5\xE4\xF3\xFE\xF9\xE8\xE9 \xF0\xE0\xE7\xEC\xE5\xF0. \xC8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xF2\xE8\xF2\xF1\xFF \xE2 \xED\xE5\xEC \xEF\xEE\xF1\xEB\xE5 \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC." : "The game window's size. Click for the next one. The game restarts in it after SAVE.",
             russian ? "\xCA\xF0\xF3\xEF\xED\xFB\xE9 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1 (\xE2\xF1\xE5 \xE2\xE4\xE2\xEE\xE5 \xE1\xEE\xEB\xFC\xF8\xE5) - \xE4\xEB\xFF \xEE\xEA\xED\xE0 \xEE\xF2 1280x960." : "A large interface (everything twice the size) - for a window of 1280x960 or more.",
@@ -1279,6 +1284,7 @@ int main_menu_settings()
             russian ? "\xCF\xEE\xEA\xE0\xE7\xE0\xF2\xFC \xE2\xF1\xF2\xF3\xEF\xE8\xF2\xE5\xEB\xFC\xED\xFB\xE9 \xF0\xEE\xEB\xE8\xEA." : "Play the intro movie.",
             russian ? "\xCF\xF0\xE8\xEC\xE5\xED\xE8\xF2\xFC \xE8\xE7\xEC\xE5\xED\xE5\xED\xE8\xFF." : "Apply the changes.",
             russian ? "\xCD\xE5\xEE\xE1\xFF\xE7\xE0\xF2\xE5\xEB\xFC\xED\xFB\xE5 \xE8\xE7\xEC\xE5\xED\xE5\xED\xE8\xFF \xEC\xEE\xE4\xE0: \xE4\xE2\xE5\xF0\xE8, \xF2\xEE\xF0\xE3\xEE\xE2\xF6\xFB, \xF0\xE5\xE6\xE8\xEC\xFB (\xE2\xFB\xE6\xE8\xE2\xE0\xED\xE8\xE5, \xEA\xF0\xE5\xEF\xEA\xE8\xE5 \xE2\xF0\xE0\xE3\xE8), \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2." : "The mod's optional changes: doors, merchants, modes (survival, tough enemies), co-op.",
+            russian ? "\xD2\xE8\xEF \xE3\xF0\xE0\xF4\xE8\xEA\xE8 (\xE2 \xE8\xE3\xF0\xE5 Shift+F8). \xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB: \xEA\xE0\xEA \xE1\xFB\xEB\xEE, \xF1\xE2\xE5\xF2 \xF7\xE5\xF0\xE5\xE7 256 \xF6\xE2\xE5\xF2\xEE\xE2. \xD6\xC2\xC5\xD2\xC0: \xEC\xE8\xF0 \xEE\xF1\xE2\xE5\xF9\xE5\xED \xE2 \xEF\xEE\xEB\xED\xEE\xEC \xF6\xE2\xE5\xF2\xE5 - \xEF\xEB\xE0\xE2\xED\xFB\xE9 \xF1\xE2\xE5\xF2 \xE8 \xF2\xE5\xED\xFC, \xF6\xE2\xE5\xF2\xED\xEE\xE9 \xF1\xE2\xE5\xF2 \xEE\xF2 \xEE\xE3\xED\xFF \xE8 \xEB\xE0\xEC\xEF, \xF5\xEE\xEB\xEE\xE4\xED\xFB\xE9 \xEE\xF2\xF2\xE5\xED\xEE\xEA \xED\xEE\xF7\xFC\xFE. \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF: \xD6\xC2\xC5\xD2\xC0 \xF1 \xF7\xE5\xF2\xEA\xE8\xEC\xE8 \xF0\xE8\xF1\xF3\xED\xEA\xE0\xEC\xE8 2x (HD-\xEF\xE0\xEA\xE5\xF2). \xCC\xE5\xED\xFF\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3." : "Graphics type (Shift+F8 in the game). ORIGINAL: as it was, light through the 256 colours. COLOURS: the world is lit in full colour - smooth light and shadow, coloured light from fires and lamps, a cool tint at night. UPSCALED: COLOURS with the sharper 2x art (the HD pack). Changes at once.",
             NULL,
         };
 
@@ -1349,6 +1355,9 @@ int main_menu_settings()
             }
             break;
         case '8':
+            gfx_set_mode((gfx_mode() + 1) % 3);
+            break;
+        case '9':
         case KEY_ESCAPE:
             rc = 0;
             break;

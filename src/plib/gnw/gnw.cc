@@ -1188,6 +1188,28 @@ int win_height(int win)
 }
 
 // 0x4C3A08
+int win_rects_above(int win, Rect* rects, int max)
+{
+    Window* w = GNW_find(win);
+    if (!GNW_win_init_flag || w == NULL) {
+        return 0;
+    }
+    int count = 0;
+    for (int index = window_index[w->id] + 1; index < num_windows && count < max; index++) {
+        Window* other = window[index];
+        if ((other->flags & WINDOW_HIDDEN) == 0) {
+            rects[count++] = other->rect;
+        }
+    }
+    return count;
+}
+
+bool win_is_shown(int win)
+{
+    Window* w = GNW_find(win);
+    return GNW_win_init_flag && w != NULL && (w->flags & WINDOW_HIDDEN) == 0;
+}
+
 int win_get_rect(int win, Rect* rect)
 {
     Window* w = GNW_find(win);

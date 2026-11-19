@@ -68,6 +68,9 @@ bool win_full_screen_focus(Rect* rect);
 int win_width(int win);
 int win_height(int win);
 int win_get_rect(int win, Rect* rect);
+// Coop (graphics): the rectangles of the shown windows drawn over this one; whether a window is shown.
+int win_rects_above(int win, Rect* rects, int max);
+bool win_is_shown(int win);
 int win_check_all_buttons();
 Button* GNW_find_button(int btn, Window** out_win);
 int GNW_check_menu_bars(int a1);

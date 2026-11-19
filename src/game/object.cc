@@ -1,4 +1,5 @@
 #include "game/object.h"
+#include "game/gfx.h"
 
 #include <assert.h>
 #include <string.h>
@@ -4943,6 +4944,8 @@ static void obj_render_outline(Object* object, Rect* rect)
 // 0x480868
 static void obj_render_object(Object* object, Rect* rect, int light)
 {
+    // Coop (graphics): COLOURS draws the world unlit -- the light is added in full colour later (gfx.cc).
+    light = gfx_world_light(light);
     int type = FID_TYPE(object->fid);
     if (art_get_disable(type)) {
         return;

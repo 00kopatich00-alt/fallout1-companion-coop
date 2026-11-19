@@ -36,6 +36,10 @@ void renderPresent();
 void svga_toggle_smooth_scaling();
 int svga_scaling_mode();
 void svga_toggle_fps_overlay();
+// Coop (graphics types, game/gfx.cc): changes the finished picture (32-bit) before it goes to the screen. Returns
+// the pixels to show (the same, or its own copy with *outPitch set).
+typedef const void* SvgaPresentFilter(const void* pixels, int pitch, int width, int height, int* outPitch);
+void svga_set_present_filter(SvgaPresentFilter* filter);
 bool svga_fps_overlay_enabled();
 
 // Frames shown since the last call, as a rate over `elapsedMs` (for the debug log).

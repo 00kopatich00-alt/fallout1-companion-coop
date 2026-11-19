@@ -64,6 +64,8 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/config.h"
     "src/game/coopnet.cc"
     "src/game/coopworld.cc"
+    "src/game/gfx.cc"
+    "src/game/gfx.h"
     "src/game/coopserver.cc"
     "src/game/coopserver.h"
     "src/game/coopworld.h"

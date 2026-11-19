@@ -1,4 +1,5 @@
 #include "game/game.h"
+#include "game/gfx.h"
 #include "game/gamemode.h"
 #include "game/survival.h"
 
@@ -316,6 +317,7 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
     achieve_init();
     // Coop: Improvements > SURVIVAL (hunger and thirst), checked in the background too.
     survival_init();
+    gfx_init();
 
     if (gmouse_init() != 0) {
         debug_printf("Failed on gmouse_init\n");
@@ -691,6 +693,13 @@ int game_handle_input(int eventCode, bool isInCombatMode)
         char smoothMessage[64];
         snprintf(smoothMessage, sizeof(smoothMessage), "Graphics: %s", kScalingNames[svga_scaling_mode()]);
         display_print(smoothMessage);
+        break;
+    }
+    case KEY_SHIFT_F8: {
+        // The graphics type: original / colours / upscaled (gfx.cc).
+        char gfxMessage[64];
+        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics type: %s", gfx_cycle_mode());
+        display_print(gfxMessage);
         break;
     }
     case KEY_F11:
