@@ -688,7 +688,15 @@ static Object* autotest_target(const std::string& name)
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "type_counts") {
+    if (cmd == "list_inven") {
+        // list_inven: what the player carries (pid, count, name).
+        Inventory* inventory = &(obj_dude->data.inventory);
+        for (int index = 0; index < inventory->length; index++) {
+            Object* item = inventory->items[index].item;
+            result_line("NOTE carries pid %d x%d %s", item->pid, inventory->items[index].quantity, object_name(item));
+        }
+        check_passed("list_inven");
+    } else if (cmd == "type_counts") {
         // type_counts: how many objects of each kind are on this floor, and the misc ones by pid.
         int counts[6] = { 0 };
         std::map<int, int> misc;

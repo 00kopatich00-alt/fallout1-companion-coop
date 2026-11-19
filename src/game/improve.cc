@@ -14,6 +14,9 @@
 #include "game/game.h"
 #include "game/gconfig.h"
 #include "game/item.h"
+#include "game/intface.h"
+#include "game/protinst.h"
+#include "game/inventry.h"
 #include "game/map.h"
 #include "game/mapedit.h"
 #include "game/object.h"
@@ -298,11 +301,42 @@ void improve_item_highlight()
     }
 }
 
+// Improvements > MODEST STARTING GEAR (Fixt, on unless switched off): Fixt hands out gear by the skills the
+// player tagged when the game starts in the Vault 13 cave (V13CAVE.SSL) -- a Flamethrower for Big Guns, a Laser
+// Pistol for Energy Weapons, Plasma Grenades, a Stealth Boy. Those four go back (their ammo stays, to sell);
+// the knife, club, knuckles, ammo, stimpaks and lockpicks stay.
+static void improve_modest_start_kit()
+{
+    if (!game_fixt_version || !game_improvement("modest_start", true) || map_get_index_number() != MAP_V13ENT
+        || improve_today() > 0 || obj_dude == NULL) {
+        return;
+    }
+    static const int strong[] = { 11, 16, 26, 54 }; // Flamethrower, Laser Pistol, Plasma Grenade, Stealth Boy
+    int removed = 0;
+    for (int pid : strong) {
+        Object* item;
+        while ((item = inven_pid_is_carried_ptr(obj_dude, pid)) != NULL) {
+            int quantity = item_count(obj_dude, item);
+            if (item_remove_mult(obj_dude, item, quantity) != 0) {
+                break;
+            }
+            obj_connect(item, obj_dude->tile, obj_dude->elevation, NULL);
+            obj_destroy(item);
+            removed += quantity;
+        }
+    }
+    if (removed > 0) {
+        debug_printf("\nCoop-improve: modest starting gear: %d strong item(s) taken back\n", removed);
+        intface_update_items(false);
+    }
+}
+
 void improve_map_entered()
 {
     if (mapedit_in_session() || coopnet_get_role() == CoopRole::Client) {
         return;
     }
+    improve_modest_start_kit();
     if (game_improvement("restock")) {
         improve_restock();
     }
