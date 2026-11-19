@@ -136,6 +136,7 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/clues.h"
     "src/game/achieve.cc"
     "src/game/survival.cc"
+    "src/game/updater.cc"
     "src/game/coopnet_tr.cc"
     "src/game/achieve.h"
     "src/game/npcs.cc"
@@ -321,6 +322,7 @@ endif()
 if(WIN32)
     target_link_libraries(${EXECUTABLE_NAME}
         winmm
+        winhttp
         ws2_32
     )
 endif()

@@ -14,6 +14,7 @@
 #include "game/options.h"
 #include "game/palette.h"
 #include "game/version.h"
+#include "game/updater.h"
 #include "platform_compat.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -605,6 +606,83 @@ static int main_menu_choice(const char* title, const char* const* labels, int co
     return main_menu_list(title, labels, NULL, count, 0);
 }
 
+// Coop: a one-line notice box while something slow runs (asking GitHub, downloading).
+static int main_menu_notice(const char* text)
+{
+    const int width = 420;
+    const int height = 50;
+    int win = win_add((screenGetWidth() - width) / 2, (screenGetHeight() - height) / 2, width, height, colorTable[0], WINDOW_MODAL | WINDOW_MOVE_ON_TOP);
+    if (win != -1) {
+        unsigned char* buf = win_get_buf(win);
+        buf_fill(buf, width, height, width, colorTable[0]);
+        draw_box(buf, width, 0, 0, width - 1, height - 1, colorTable[21091]);
+        int oldFont = text_curr();
+        text_font(101);
+        text_to_buf(buf + width * 20 + (width - text_width(text)) / 2, text, width - 20, width, colorTable[32767]);
+        text_font(oldFont);
+        win_draw(win);
+        renderPresent();
+    }
+    return win;
+}
+
+// Coop: UPDATE in the mod menu: the newest release of the mod from GitHub, put in place once the game closes
+// (saves, settings, achievements, co-op characters and your own maps are kept). Returns true when the game must
+// close for the update.
+static bool main_menu_update()
+{
+    const bool russian = main_menu_russian();
+    int notice = main_menu_notice(russian ? "\xCF\xF0\xEE\xE2\xE5\xF0\xEA\xE0 \xEE\xE1\xED\xEE\xE2\xEB\xE5\xED\xE8\xE9..." : "Checking for updates...");
+    UpdaterRelease release;
+    std::string error;
+    bool fetched = updater_fetch_latest(&release, &error);
+    if (notice != -1) {
+        win_delete(notice);
+    }
+    char line[160];
+    char about[1200];
+    const char* title = russian ? "\xCE\xC1\xCD\xCE\xC2\xCB\xC5\xCD\xC8\xC5" : "UPDATE";
+    if (!fetched) {
+        snprintf(about, sizeof(about), russian ? "\xCD\xE5 \xF3\xE4\xE0\xEB\xEE\xF1\xFC \xEF\xF0\xEE\xE2\xE5\xF0\xE8\xF2\xFC \xEE\xE1\xED\xEE\xE2\xEB\xE5\xED\xE8\xFF: %s." : "Couldn't check for updates: %s.", error.c_str());
+        const char* labels[] = { russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK" };
+        const char* abouts[] = { about };
+        main_menu_list(title, labels, abouts, 1, 0);
+        return false;
+    }
+    if (updater_compare(release.tag.c_str(), updater_current_version()) <= 0) {
+        snprintf(about, sizeof(about), russian ? "\xD3 \xE2\xE0\xF1 \xF1\xE0\xEC\xE0\xFF \xED\xEE\xE2\xE0\xFF \xE2\xE5\xF0\xF1\xE8\xFF \xEC\xEE\xE4\xE0 (%s)." : "You have the newest version of the mod (%s).", updater_current_version());
+        const char* labels[] = { russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK" };
+        const char* abouts[] = { about };
+        main_menu_list(title, labels, abouts, 1, 0);
+        return false;
+    }
+    snprintf(line, sizeof(line), russian ? "\xD1\xCA\xC0\xD7\xC0\xD2\xDC \xC8 \xD3\xD1\xD2\xC0\xCD\xCE\xC2\xC8\xD2\xDC %s" : "DOWNLOAD AND INSTALL %s", release.tag.c_str());
+    snprintf(about, sizeof(about), russian
+            ? "\xC5\xF1\xF2\xFC \xED\xEE\xE2\xE0\xFF \xE2\xE5\xF0\xF1\xE8\xFF: %s (\xF3 \xE2\xE0\xF1 %s). \xC8\xE3\xF0\xE0 \xE7\xE0\xEA\xF0\xEE\xE5\xF2\xF1\xFF, \xEE\xE1\xED\xEE\xE2\xE8\xF2\xF1\xFF \xE8 \xE7\xE0\xEF\xF3\xF1\xF2\xE8\xF2\xF1\xFF \xF1\xED\xEE\xE2\xE0. \xD1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xFF, \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE8, \xE4\xEE\xF1\xF2\xE8\xE6\xE5\xED\xE8\xFF, \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE8 \xE8 \xE2\xE0\xF8\xE8 \xEA\xE0\xF0\xF2\xFB \xEE\xF1\xF2\xE0\xED\xF3\xF2\xF1\xFF.\n%s"
+            : "A new version is out: %s (you have %s). The game closes, updates and starts again. Saves, settings, achievements, characters and your own maps stay.\n%s",
+        release.tag.c_str(), updater_current_version(), release.notes.substr(0, 700).c_str());
+    const char* labels[] = { line, russian ? "\xCD\xC5 \xD1\xC5\xC9\xD7\xC0\xD1" : "NOT NOW" };
+    const char* abouts[] = { about, about };
+    if (main_menu_list(title, labels, abouts, 2, 0) != 0) {
+        return false;
+    }
+    compat_mkdir("UPDATE");
+    notice = main_menu_notice(russian ? "\xC7\xE0\xE3\xF0\xF3\xE7\xEA\xE0 \xEE\xE1\xED\xEE\xE2\xEB\xE5\xED\xE8\xFF..." : "Downloading the update...");
+    std::string zip = "UPDATE\\FalloutCoopMod.zip";
+    bool done = updater_download(release.zipUrl, zip, &error) && updater_start_install(zip, &error);
+    if (notice != -1) {
+        win_delete(notice);
+    }
+    if (!done) {
+        snprintf(about, sizeof(about), russian ? "\xCE\xE1\xED\xEE\xE2\xEB\xE5\xED\xE8\xE5 \xED\xE5 \xF3\xE4\xE0\xEB\xEE\xF1\xFC: %s." : "The update failed: %s.", error.c_str());
+        const char* backLabels[] = { russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK" };
+        const char* backAbouts[] = { about };
+        main_menu_list(title, backLabels, backAbouts, 1, 0);
+        return false;
+    }
+    return true;
+}
+
 // Coop: the mod menu (F9): co-op and the map editor now, more later. Returns the main menu result of the
 // chosen entry, or -1 for Back (or Escape).
 static int main_menu_mod_menu()
@@ -616,6 +694,7 @@ static int main_menu_mod_menu()
         russian ? "\xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0" : "PLAY THE DEMO",
         russian ? "\xC4\xCE\xD1\xD2\xC8\xC6\xC5\xCD\xC8\xDF" : "ACHIEVEMENTS",
         russian ? "\xCF\xCE\xCC\xCE\xD9\xDC" : "HELP",
+        russian ? "\xCE\xC1\xCD\xCE\xC2\xCB\xC5\xCD\xC8\xC5" : "UPDATE",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
@@ -624,12 +703,13 @@ static int main_menu_mod_menu()
         russian ? "\xC4\xE5\xEC\xEE\xE2\xE5\xF0\xF1\xE8\xFF Fallout 1997 \xE3\xEE\xE4\xE0: \xD1\xE2\xE0\xEB\xEA\xE0, \xEE\xF2\xE4\xE5\xEB\xFC\xED\xFB\xE9 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6." : "The 1997 Fallout demo: Junktown (Scrapheap), its own character.",
         russian ? "\xD7\xF2\xEE \xE2\xFB \xF3\xE6\xE5 \xF1\xE4\xE5\xEB\xE0\xEB\xE8 \xE2 \xEC\xEE\xE4\xE5 \xE8 \xF7\xF2\xEE \xE5\xF9\xE5 \xEC\xEE\xE6\xED\xEE." : "What you have done in the mod so far, and what is still to do.",
         russian ? "\xD7\xF2\xEE \xFD\xF2\xEE \xE7\xE0 \xEC\xEE\xE4, \xEA\xE0\xEA \xE8\xE3\xF0\xE0\xF2\xFC \xE2\xEC\xE5\xF1\xF2\xE5, \xF1\xEF\xEE\xF1\xEE\xE1\xFB \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF, \xEA\xEB\xE0\xE2\xE8\xF8\xE8, \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0." : "What this mod is, how to play together, the ways to connect, keys, the editor.",
+        russian ? "\xCF\xF0\xEE\xE2\xE5\xF0\xE8\xF2\xFC, \xE2\xFB\xF8\xEB\xE0 \xEB\xE8 \xED\xEE\xE2\xE0\xFF \xE2\xE5\xF0\xF1\xE8\xFF \xEC\xEE\xE4\xE0, \xE8 \xF3\xF1\xF2\xE0\xED\xEE\xE2\xE8\xF2\xFC \xE5\xE5. \xD1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xFF \xE8 \xE2\xE0\xF8\xE8 \xEA\xE0\xF0\xF2\xFB \xEE\xF1\xF2\xE0\xED\xF3\xF2\xF1\xFF." : "See whether a new version of the mod is out, and install it. Saves and your own maps stay.",
         NULL,
     };
-    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -3, -1 };
+    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -3, -4, -1 };
     int last = 0;
     for (;;) {
-        int choice = main_menu_list(russian ? "\xCC\xC5\xCD\xDE \xCC\xCE\xC4\xC0" : "MOD MENU", labels, abouts, 6, last);
+        int choice = main_menu_list(russian ? "\xCC\xC5\xCD\xDE \xCC\xCE\xC4\xC0" : "MOD MENU", labels, abouts, 7, last);
         last = choice >= 0 ? choice : last;
         if (choice >= 0 && results[choice] == -2) {
             achieve_show_list();
@@ -637,6 +717,12 @@ static int main_menu_mod_menu()
         }
         if (choice >= 0 && results[choice] == -3) {
             main_menu_help();
+            continue;
+        }
+        if (choice >= 0 && results[choice] == -4) {
+            if (main_menu_update()) {
+                return MAIN_MENU_EXIT;
+            }
             continue;
         }
         return choice >= 0 ? results[choice] : -1;
