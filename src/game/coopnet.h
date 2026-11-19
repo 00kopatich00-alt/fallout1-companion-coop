@@ -86,6 +86,8 @@ void coopnet_host_skill_success(Object* critter, int skill);
 // For the shared world's copy (coopworld.cc): send to one seat (skipped, false, when its line is full), whether a
 // seat has a friend playing, the map's name, whether this is a quiet moment for a save (no fight, no conversation,
 // no screen driven by a friend), let the network breathe while waiting, and the wire's packing.
+// Server (--server-adopt): the loaded player's character becomes seat 1's (its owner joins and plays it).
+void coopnet_server_adopt_player();
 // Main loop: handing the host role over (the friend taking over loads the world; the others reconnect).
 void coopnet_main_tick();
 bool coopnet_world_send(int slot, uint8_t type, const void* payload, uint16_t payloadLen);

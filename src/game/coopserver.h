@@ -10,6 +10,9 @@ struct Object;
 //   --server-load=world   the world copy (SAVEGAME\WRLD01), else --server-load=<slot number>
 //   --server-port=<port>  (29999)
 //   --server-idle=<s>     with nobody connected that long it saves the world and closes (600)
+//   --server-adopt        the loaded game is a player's: that player's character goes to seat 1 (they join and
+//                         play it), the observer keeps nothing
+//   --server-saves=<dir>  the save folder (a test's SAVETEST)
 // It runs only while it is wanted: when the last friend has been gone for the idle time it saves and stops. Its
 // own character is an observer: invisible, never hurt, never in anyone's way, always beside the first friend.
 void coopserver_parse_command_line(int argc, char** argv);
@@ -19,6 +22,11 @@ bool coopserver_load_world();
 void coopserver_start_hosting();
 // The main loop, every frame.
 void coopserver_tick();
+// The save folder given with --server-saves, or NULL.
+const char* coopserver_save_folder();
+// A player's game: start a server on this PC for the world being played (saved first as the world copy) -- a
+// hidden copy of the game -- and join it. False when it could not be started.
+bool coopserver_spawn_for_this_world(int port);
 // The observer (the server's own character): nothing hurts it.
 bool coopserver_protects(Object* critter);
 

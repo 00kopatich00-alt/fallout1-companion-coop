@@ -5,6 +5,12 @@
 
 #include <SDL.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+#include "game/coop_autotest.h"
+
 #include "game/coopnet.h"
 #include "game/coopworld.h"
 #include "game/critter.h"
@@ -25,6 +31,8 @@ static unsigned int server_idle_ms = 600000;
 static unsigned int server_empty_since = 0;
 static bool server_had_friends = false;
 static unsigned int server_last_report = 0;
+static bool server_adopt = false;
+static char server_saves[32] = "";
 
 void coopserver_parse_command_line(int argc, char** argv)
 {
@@ -35,6 +43,10 @@ void coopserver_parse_command_line(int argc, char** argv)
             snprintf(server_load, sizeof(server_load), "%s", argv[i] + 14);
         } else if (strncmp(argv[i], "--server-port=", 14) == 0) {
             server_port = atoi(argv[i] + 14);
+        } else if (strcmp(argv[i], "--server-adopt") == 0) {
+            server_adopt = true;
+        } else if (strncmp(argv[i], "--server-saves=", 15) == 0) {
+            snprintf(server_saves, sizeof(server_saves), "%s", argv[i] + 15);
         } else if (strncmp(argv[i], "--server-idle=", 14) == 0) {
             server_idle_ms = static_cast<unsigned int>(atoi(argv[i] + 14)) * 1000u;
         }
@@ -54,7 +66,7 @@ bool coopserver_load_world()
 {
     int rc;
     if (strcmp(server_load, "world") == 0) {
-        rc = ls_world_load();
+        rc = ls_world_load(false);
     } else {
         rc = ls_test_quick(atoi(server_load) - 1, true);
     }
@@ -62,8 +74,16 @@ bool coopserver_load_world()
     return rc == 1;
 }
 
+const char* coopserver_save_folder()
+{
+    return server_active && server_saves[0] != '\0' ? server_saves : NULL;
+}
+
 void coopserver_start_hosting()
 {
+    if (server_adopt) {
+        coopnet_server_adopt_player();
+    }
     coopnet_start_host(server_port);
     server_empty_since = get_time();
     debug_printf("\nCoop-server: ready, hosting on port %d (map %s)\n", server_port, map_data.name);
@@ -133,6 +153,39 @@ void coopserver_tick()
         server_last_report = now;
         debug_printf("\nCoop-server: map %s, %s\n", map_data.name, leader != NULL ? "friends playing" : "empty");
     }
+}
+
+bool coopserver_spawn_for_this_world(int port)
+{
+#ifdef _WIN32
+    if (ls_world_save() != 1) {
+        debug_printf("\nCoop-server: the world could not be saved for the server\n");
+        return false;
+    }
+    char exe[MAX_PATH];
+    if (GetModuleFileNameA(NULL, exe, sizeof(exe)) == 0) {
+        return false;
+    }
+    char command[MAX_PATH + 256];
+    snprintf(command, sizeof(command), "\"%s\" --coop-server --server-load=world --server-adopt --server-port=%d --coop-debug --coop-name=SERVER%s",
+        exe, port, autotest_active() ? " --server-saves=SAVETEST --server-idle=25" : "");
+    STARTUPINFOA startup;
+    memset(&startup, 0, sizeof(startup));
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process;
+    memset(&process, 0, sizeof(process));
+    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process)) {
+        debug_printf("\nCoop-server: could not start the server (error %lu)\n", GetLastError());
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    debug_printf("\nCoop-server: started a server for this world (port %d)\n", port);
+    return true;
+#else
+    (void)port;
+    return false;
+#endif
 }
 
 bool coopserver_protects(Object* critter)

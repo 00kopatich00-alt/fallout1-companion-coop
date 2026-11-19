@@ -172,7 +172,7 @@ static bool coopworld_make_snapshot(const char* reason)
         return false;
     }
     char folder[260];
-    ls_world_folder(folder, sizeof(folder));
+    ls_world_folder(folder, sizeof(folder), false);
     std::vector<unsigned char> raw;
     if (!coopworld_pack_folder(folder, raw)) {
         debug_printf("\nCoop-world: the copy's folder %s could not be read\n", folder);
@@ -378,7 +378,7 @@ void coopworld_client_message(uint8_t type, const unsigned char* payload, int pa
             return;
         }
         char folder[260];
-        ls_world_folder(folder, sizeof(folder));
+        ls_world_folder(folder, sizeof(folder), true);
         if (!coopworld_unpack_folder(raw, folder)) {
             debug_printf("\nCoop-world: copy %d could not be written to %s\n", end.id, folder);
             return;

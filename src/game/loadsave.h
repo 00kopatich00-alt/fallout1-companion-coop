@@ -28,10 +28,11 @@ void ls_autosave();
 int ls_test_quick(int slot, bool load);
 // Coop: the shared world's copy, WRLD01 in the save folder (never on the load/save screen): the host saves it
 // quietly and sends it to the friends; the friend who takes over as host loads it.
+// WRLD01 is the copy this PC made (as the host or a server), WRLD02 the one it received as a friend -- apart, so
+// a server and a player's game in the same folder never write over each other's.
 int ls_world_save();
-int ls_world_load();
-// The folder of that copy (patches\<save folder>\WRLD01), and the save folder alone.
-void ls_world_folder(char* out, size_t size);
+int ls_world_load(bool received);
+void ls_world_folder(char* out, size_t size, bool received);
 int LoadGame(int mode);
 int isLoadingGame();
 void KillOldMaps();

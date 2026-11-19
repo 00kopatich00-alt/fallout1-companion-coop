@@ -2607,8 +2607,14 @@ void coopnet_parse_command_line(int argc, char** argv)
     // a log to send, and the crash handler appends to this same file.
     // The previous launch's log is kept as coopnet_debug.prev.log (a crash followed by a
     // restart used to overwrite the very file that explained the crash).
-    log_keep_previous("coopnet_debug.log", "coopnet_debug.prev.log");
-    debug_register_log("coopnet_debug.log", "wt");
+    // A server started from a player's game runs in the same folder: its log apart.
+    if (coopserver_active()) {
+        log_keep_previous("coopserver_debug.log", "coopserver_debug.prev.log");
+        debug_register_log("coopserver_debug.log", "wt");
+    } else {
+        log_keep_previous("coopnet_debug.log", "coopnet_debug.prev.log");
+        debug_register_log("coopnet_debug.log", "wt");
+    }
 
     if (g_coopAllowMultipleInstances) {
 #ifdef _WIN32
@@ -12546,6 +12552,17 @@ void coopnet_open_menu()
                 // Another connection type (hosting goes on).
                 mode = COOP_MENU_HOST_TYPE;
                 needRedraw = true;
+            } else if (mode == COOP_MENU_PICK && lower == 'v' && g_coopRole == CoopRole::None) {
+                // A server for this world on this PC (a hidden copy of the game), and this game joins it.
+                if (coopserver_spawn_for_this_world(kCoopDefaultPort)) {
+                    coopnet_status(COOP_STATUS_GOOD, coopnet_tr("A server now runs this world on this PC (no window). You join it like everyone else."));
+                    coopnet_status(COOP_STATUS_INFO, coopnet_tr("Friends join this PC's address. The server closes itself 10 minutes after the last player leaves."));
+                    coopnet_start_client("127.0.0.1", kCoopDefaultPort);
+                    mode = COOP_MENU_JOIN;
+                } else {
+                    coopnet_status(COOP_STATUS_BAD, coopnet_tr("The server could not be started."));
+                }
+                needRedraw = true;
             } else if (mode == COOP_MENU_PICK && (lower == 'j' || key == COOP_MENU_KEY_MIDDLE)) {
                 mode = COOP_MENU_JOIN;
                 page = 0;
@@ -12656,6 +12673,7 @@ void coopnet_open_menu()
                     coopnet_menu_push_line(header, "", colWhite);
                     coopnet_menu_push_line(header, coopnet_tr("   H  -  host a game"), colGreen);
                     coopnet_menu_push_line(header, coopnet_tr("   J  -  join a friend's game"), colGreen);
+                    coopnet_menu_push_line(header, coopnet_tr("   V  -  start a server for this world (nobody is the host)"), colGreen);
                 } else if (mode == COOP_MENU_HOST_TYPE) {
                     coopnet_menu_push_line(header, coopnet_tr("HOW WILL YOUR FRIEND CONNECT?  (press the number)"), colWhite);
                     coopnet_menu_push_line(header, "", colWhite);
@@ -13575,13 +13593,42 @@ static void coopnet_takeover_swap()
         loaded ? "restored" : "kept", oldName, seat + 1);
 }
 
+void coopnet_server_adopt_player()
+{
+    const int seat = 0;
+    CoopProfileFile owner;
+    memset(&owner, 0, sizeof(owner));
+    owner.magic = kCoopProfileMagic;
+    owner.version = kCoopProfileVersion;
+    owner.valid = 1;
+    owner.hp = obj_dude->data.critter.hp;
+    critter_capture_body_effects(obj_dude, &owner.effects);
+    coopnet_build_inventory_snapshot(obj_dude, owner.sync);
+    coopnet_client_build_blob(owner.character, 0);
+    CoopCharacter numbers;
+    coopnet_build_character_msg(numbers);
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        snprintf(g_coopCompanionName_[slot], sizeof(g_coopCompanionName_[slot]), "%s", "Companion");
+    }
+    snprintf(g_coopCompanionName_[seat], sizeof(g_coopCompanionName_[seat]), "%s", critter_name(obj_dude));
+    g_coopHostProfile_[seat] = owner;
+    g_coopHostProfileValid_[seat] = true;
+    g_coopHostCharRecord_[seat] = owner.character;
+    g_coopCharMsg_[seat] = numbers;
+    g_coopCharKnown_[seat] = true;
+    g_coopCharSig_[seat] = 0;
+    // The observer keeps nothing (the items are the owner's, in its seat).
+    obj_inven_free(&(obj_dude->data.inventory));
+    debug_printf("\nCoop-server: %s's character (%d items) waits in seat 1 for its player\n", critter_name(obj_dude), owner.sync.itemCount);
+}
+
 // The main loop: the friend taking over loads the world here (a load is safe only between frames), and a
 // friend following the new host starts connecting once it had a moment.
 void coopnet_main_tick()
 {
     if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {
         g_coopTakeoverPending = false;
-        if (ls_world_load() != 1) {
+        if (ls_world_load(true) != 1) {
             coopnet_status(COOP_STATUS_BAD, "The world copy could not be loaded: nobody hosts now.");
             debug_printf("\nCoop-handover: the world copy did not load\n");
             return;

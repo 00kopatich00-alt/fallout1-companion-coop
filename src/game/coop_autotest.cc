@@ -707,6 +707,15 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         debug_printf("\nAutotest: crash_exit\n");
         fflush(NULL);
         _exit(3);
+    } else if (cmd == "start_server") {
+        // start_server: as the co-op screen's V -- a server for this world on this PC, and this game joins it.
+        g_actionMark = log_position();
+        g_haveActionMark = true;
+        if (coopserver_spawn_for_this_world(29999) && coopnet_start_client("127.0.0.1", 29999)) {
+            check_passed("start_server");
+        } else {
+            check_failed("start_server: the server could not be started");
+        }
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
         check_passed("whoami");

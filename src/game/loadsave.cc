@@ -1,4 +1,5 @@
 #include "game/loadsave.h"
+#include "game/coopserver.h"
 #include "game/coop_autotest.h"
 
 #include <assert.h>
@@ -63,6 +64,10 @@ namespace fallout {
 // regular saves.
 static const char* ls_save_folder()
 {
+    // A server started from a test game uses that test's folder (--server-saves).
+    if (coopserver_save_folder() != NULL) {
+        return coopserver_save_folder();
+    }
     // A test run (autotest) saves only in its own folder: its saves and autosaves never mix with the player's.
     if (autotest_active()) {
         return game_cheated ? "SAVETESTC" : "SAVETEST";
@@ -401,13 +406,13 @@ int ls_test_quick(int slot, bool load)
 }
 
 // Coop: the co-op world's copy (see loadsave.h).
-static int ls_world_quick(bool load)
+static int ls_world_quick(bool load, bool received)
 {
     int savedPage = ls_page;
     int savedCursor = slot_cursor;
     bool savedQuick = quick_done;
     ls_page = LS_PAGE_WORLD;
-    slot_cursor = 0;
+    slot_cursor = received ? 1 : 0;
     quick_done = true;
     int rc;
     if (load) {
@@ -425,21 +430,21 @@ static int ls_world_quick(bool load)
 
 int ls_world_save()
 {
-    return ls_world_quick(false);
+    return ls_world_quick(false, false);
 }
 
-int ls_world_load()
+int ls_world_load(bool received)
 {
-    return ls_world_quick(true);
+    return ls_world_quick(true, received);
 }
 
-void ls_world_folder(char* out, size_t size)
+void ls_world_folder(char* out, size_t size, bool received)
 {
     char* patchesPath = NULL;
     if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patchesPath) || patchesPath == NULL) {
         patchesPath = const_cast<char*>("DATA");
     }
-    snprintf(out, size, "%s\\%s\\WRLD01", patchesPath, ls_save_folder());
+    snprintf(out, size, "%s\\%s\\WRLD%.2d", patchesPath, ls_save_folder(), received ? 2 : 1);
 }
 
 // Coop: an autosave after a change of map -- on the AUTOSAVES page, in an empty slot or else the oldest one,
