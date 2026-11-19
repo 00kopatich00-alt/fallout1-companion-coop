@@ -42,6 +42,18 @@ int game_mode_water_days()
     return mode_water;
 }
 
+bool game_mode_water_pick_pending()
+{
+    return mode_water < 0 && game_mode_allowed();
+}
+
+void game_mode_set_water_now(int days)
+{
+    mode_water = days;
+    game_set_global_var(GVAR_VAULT_WATER, days <= 0 ? kNoDeadline : days);
+    debug_printf("\nCoop-modes: the player picked %d days of water for Vault 13\n", days);
+}
+
 void game_mode_set_pending(bool hardcore, bool survival, int waterDays)
 {
     pending_set = true;
@@ -64,7 +76,7 @@ void game_mode_apply_pending()
 
 void game_mode_new_game_started()
 {
-    if (!game_mode_allowed() || mode_water == kDefaultWater) {
+    if (!game_mode_allowed() || mode_water == kDefaultWater || mode_water < 0) {
         return;
     }
     game_set_global_var(GVAR_VAULT_WATER, mode_water <= 0 ? kNoDeadline : mode_water);
@@ -79,6 +91,9 @@ void game_mode_set(const char* name, int value)
         mode_survival = value != 0;
     } else if (strcmp(name, "water") == 0) {
         mode_water = value;
+    } else if (strcmp(name, "pick_water") == 0) {
+        // As the GAME MODES screen with PICK THE WATER DEADLINE on: the next new game asks.
+        game_mode_set_pending(false, false, value != 0 ? -1 : kDefaultWater);
     }
 }
 

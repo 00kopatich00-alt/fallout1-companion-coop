@@ -14,6 +14,9 @@ namespace fallout {
 bool game_mode_hardcore();
 bool game_mode_survival();
 int game_mode_water_days();
+// The player picks the deadline right after the start (the mode is on and has not been answered yet).
+bool game_mode_water_pick_pending();
+void game_mode_set_water_now(int days);
 
 // The screen's choice, waiting for the new game (improve_reset() clears the modes before it starts).
 void game_mode_set_pending(bool hardcore, bool survival, int waterDays);

@@ -424,6 +424,12 @@ int gnw_main(int argc, char** argv)
                     // the music the movie stopped.
                     tile_refresh_display();
                     PlayCityMapMusic();
+                    // Coop: game mode PICK THE WATER DEADLINE -- the player chooses now, right after the start.
+                    if (game_mode_water_pick_pending()) {
+                        mouse_show();
+                        main_menu_water_deadline();
+                        tile_refresh_display();
+                    }
                     main_game_loop();
                     palette_fade_to(white_palette);
                     coopnet_end_session();
