@@ -12,6 +12,7 @@ namespace fallout {
 static const int kNoDeadline = 64000;
 static const int kDefaultWater = 150;
 
+bool game_mode_test_start_screen = false;
 static bool mode_hardcore = false;
 static bool mode_survival = false;
 static int mode_water = kDefaultWater;
@@ -91,6 +92,9 @@ void game_mode_set(const char* name, int value)
         mode_survival = value != 0;
     } else if (strcmp(name, "water") == 0) {
         mode_water = value;
+    } else if (strcmp(name, "start_screen") == 0) {
+        // Autotest: show the start screen anyway (tests skip it).
+        game_mode_test_start_screen = value != 0;
     } else if (strcmp(name, "pick_water") == 0) {
         // As the GAME MODES screen with PICK THE WATER DEADLINE on: the next new game asks.
         game_mode_set_pending(false, false, value != 0 ? -1 : kDefaultWater);

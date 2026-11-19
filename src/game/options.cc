@@ -1945,6 +1945,27 @@ static void JustUpdate()
 }
 
 // 0x4848C8
+// Coop: the start screen's difficulties (GAME MODES, before a new character): set as the Preferences
+// screen sets them, and kept in fallout.cfg.
+int options_get_game_difficulty()
+{
+    return game_difficulty;
+}
+
+int options_get_combat_difficulty()
+{
+    return combat_difficulty;
+}
+
+void options_set_difficulties(int gameDifficulty, int combatDifficulty)
+{
+    game_difficulty = std::clamp(gameDifficulty, 0, 2);
+    combat_difficulty = std::clamp(combatDifficulty, 0, 2);
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, game_difficulty);
+    config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, combat_difficulty);
+    gconfig_save();
+}
+
 int save_options(DB_FILE* stream)
 {
     float textBaseDelay = (float)text_delay;

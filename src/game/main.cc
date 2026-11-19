@@ -393,9 +393,9 @@ int gnw_main(int argc, char** argv)
                 gmovie_play(MOVIE_INTRO, GAME_MOVIE_PAUSE_MUSIC);
                 break;
             case MAIN_MENU_NEW_GAME:
-                // Coop: Fixt's game modes come first (hardcore, survival, the water deadline). Autotests skip the
+                // Coop: the start screen comes first: the difficulties, and Fixt's modes. Autotests skip the
                 // screen (their keys would land in it); they set modes with "game_mode".
-                if (game_fixt_version && !autotest_active()) {
+                if (!autotest_active() || game_mode_test_start_screen) {
                     mouse_show();
                     bool modesPicked = main_menu_game_modes();
                     mouse_hide();

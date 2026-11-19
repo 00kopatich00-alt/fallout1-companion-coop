@@ -12,6 +12,8 @@ namespace fallout {
 //   SURVIVAL  hunger and thirst (survival.cc);
 //   WATER     the days Vault 13's water lasts (Fixt's default 150; 0 = no deadline).
 bool game_mode_hardcore();
+// Autotest: show the start screen even in a test.
+extern bool game_mode_test_start_screen;
 bool game_mode_survival();
 int game_mode_water_days();
 // The player picks the deadline right after the start (the mode is on and has not been answered yet).
