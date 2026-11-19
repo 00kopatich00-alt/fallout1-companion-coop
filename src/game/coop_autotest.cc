@@ -4,6 +4,7 @@
 #include "game/improve.h"
 #include "plib/gnw/input.h"
 #include "game/coop_autotest.h"
+#include "game/achieve.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -689,7 +690,11 @@ static Object* autotest_target(const std::string& name)
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "game_mode" && w.size() >= 3) {
+    if (cmd == "friend_skill_ok" && w.size() >= 2) {
+        // friend_skill_ok <skill>: (host) as if the first friend's character just used that skill with success.
+        achieve_skill_success(coopnet_get_companion_slot(0), atoi(w[1].c_str()));
+        check_passed("friend_skill_ok " + w[1]);
+    } else if (cmd == "game_mode" && w.size() >= 3) {
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
         check_passed("game_mode " + w[1] + " " + w[2]);

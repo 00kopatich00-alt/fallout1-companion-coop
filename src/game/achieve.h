@@ -13,6 +13,10 @@ void achieve_unlock(const char* id);
 // A skill used with success by the player (First Aid, Doctor, Lockpick, Science, Repair, Steal): counted for
 // the skill achievements (the counts are kept in ACHIEVEMENTS.TXT too).
 void achieve_skill_used(int skill);
+// The same for whoever used it: the player (counted here) or, on the host, a co-op friend's character (that
+// friend's game is told). Anyone else is ignored.
+struct Object;
+void achieve_skill_success(Object* critter, int skill);
 // The list (main menu: MOD MENU > ACHIEVEMENTS).
 void achieve_show_list();
 

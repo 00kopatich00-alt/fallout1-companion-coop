@@ -238,6 +238,18 @@ void achieve_skill_used(int skill)
     if (achieve_skill_counts[SKILL_STEAL] >= 10) achieve_unlock("skill_steal");
 }
 
+void achieve_skill_success(Object* critter, int skill)
+{
+    if (critter == NULL) {
+        return;
+    }
+    if (critter == obj_dude) {
+        achieve_skill_used(skill);
+    } else {
+        coopnet_host_skill_success(critter, skill);
+    }
+}
+
 // A quest of the Pip-Boy's list is done when its variable is 2 or more (1: still open).
 static int achieve_quests_done()
 {

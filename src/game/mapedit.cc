@@ -1757,6 +1757,10 @@ static void mapedit_new_map()
     char name[16];
     int number;
     for (number = 1; number < 100; number++) {
+        // MYMAP50..79 belong to the mod's own locations (the updater replaces them): a new map never takes one.
+        if (number >= MAP_MOD_FIRST && number <= MAP_MOD_LAST) {
+            continue;
+        }
         snprintf(name, sizeof(name), "MYMAP%02d.MAP", number);
         DB_FILE* stream = db_fopen(mapedit_editor_file(name).c_str(), "rb");
         if (stream == NULL) {
@@ -1765,7 +1769,7 @@ static void mapedit_new_map()
         db_fclose(stream);
     }
     if (number == 100) {
-        mapedit_say("Editor: there are already 99 maps of your own.");
+        mapedit_say("Editor: there are already 69 maps of your own.");
         return;
     }
     // Settings or characters left behind by an earlier map of this number (deleted, or never saved) would come

@@ -193,6 +193,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_OBJ_ANIM = 66, // host -> client, a one-off animation of a mirrored character (ladder climb) -- see CoopObjAnim
     COOP_MSG_PLAYER_LIST = 81, // host -> client, every second: each player's name, hit points, whose turn (CoopPlayerList)
     COOP_MSG_CHAT = 80, // either way, a chat line (CoopChat): a friend's goes to the host, which shows it and passes it on to the others
+    COOP_MSG_SKILL_DONE = 82, // host -> client, the friend's character just used a skill with success (int32 skill) -- for the skill achievements
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
 
@@ -9514,6 +9515,11 @@ static void coopnet_poll_client()
                 g_coopRemotePalDirty = true;
             } else if (type == COOP_MSG_REMOTE_END) {
                 coopnet_remote_client_end();
+            } else if (type == COOP_MSG_SKILL_DONE && payloadLen == sizeof(int32_t)) {
+                int32_t skill;
+                memcpy(&skill, payload, sizeof(skill));
+                debug_printf("\nCoop: the host says skill %d worked\n", skill);
+                achieve_skill_used(skill);
             } else if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
                 CoopChat chat;
                 memcpy(&chat, payload, sizeof(chat));
@@ -10642,6 +10648,22 @@ static CoopProfileFile g_coopHostProfile_[kCoopMaxPeers];
 // every object, so the companion pointer and every mirror-table entry dangle:
 // the client's HUD read a dead object ("broken hp counter") until the next map
 // change. Reset them and ask for / do a fresh sync.
+// Host: a skill used with success by a friend's character (its body in the host's world): that friend's
+// game counts it for its own skill achievements (the roll happens here, so the friend's game never sees it).
+void coopnet_host_skill_success(Object* critter, int skill)
+{
+    if (g_coopRole != CoopRole::Host) {
+        return;
+    }
+    int slot = coopnet_slot_of_companion(critter);
+    if (slot < 0 || g_coopConnState_[slot] != CoopConnState::Connected) {
+        return;
+    }
+    int32_t value = skill;
+    coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_SKILL_DONE, &value, sizeof(value));
+    debug_printf("\nCoop: told friend %d its skill %d worked\n", slot, skill);
+}
+
 void coopnet_host_notify_xp(int xp)
 {
     COOP_EACH_PEER(coopnet_host_notify_xp(xp));

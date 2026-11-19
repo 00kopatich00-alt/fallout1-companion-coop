@@ -360,11 +360,10 @@ static void op_roll_vs_skill(Program* program)
             Script* script;
             if (scr_ptr(sid, &script) != -1) {
                 roll = skill_result(object, skill, modifier, &(script->howMuch));
-                // Coop: the player's script skill uses (picking locks, Science on computers, Repair) count for
+                // Coop: the player's (or a co-op friend's) script skill uses (picking locks, Science on computers, Repair) count for
                 // the skill achievements.
-                if (object == obj_dude && roll >= ROLL_SUCCESS
-                    && (skill == SKILL_LOCKPICK || skill == SKILL_SCIENCE || skill == SKILL_REPAIR)) {
-                    achieve_skill_used(skill);
+                if (roll >= ROLL_SUCCESS && (skill == SKILL_LOCKPICK || skill == SKILL_SCIENCE || skill == SKILL_REPAIR)) {
+                    achieve_skill_success(object, skill);
                 }
             }
         }

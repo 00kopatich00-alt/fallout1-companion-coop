@@ -80,6 +80,8 @@ void coopnet_end_session();
 // stat_pc_add_experience() with the raw amount). The client gets the same
 // gain and levels up on its own PC. No-op unless hosting with a client.
 void coopnet_host_notify_xp(int xp);
+// Host: a friend's character used a skill with success -- that friend's game counts it (achievements).
+void coopnet_host_skill_success(Object* critter, int skill);
 
 // Client: the character screen was just closed -- skill points, perks or traits
 // may have changed, so tell the host and update the character file.

@@ -111,6 +111,10 @@ int map_scroll(int dx, int dy);
 char* map_file_path(char* name);
 // Coop: maps of your own (MYMAPnn, map editor); an exit grid leads to one with map number MAP_OWN_BASE + nn.
 #define MAP_OWN_BASE 200
+// MYMAP50..79 are the mod's own locations (the alien caves...), shipped and updated with the mod; the player's
+// maps are the other numbers (the updater keeps those, and NEW never picks one of these).
+#define MAP_MOD_FIRST 50
+#define MAP_MOD_LAST 79
 bool map_is_own_name(const char* name);
 bool map_is_own();
 // True while a map of your own is being loaded (it runs no map script).

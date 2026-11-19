@@ -260,6 +260,7 @@ bool updater_start_install(const std::string& zipPath, std::string* error)
     }
     // Waits for the game to close, unpacks the update, copies it over the game folder -- never over saves,
     // settings, achievements, co-op characters or the player's own maps and characters -- and starts the game.
+    // MYMAP50..79 are the mod's own locations (MAP_MOD_FIRST..MAP_MOD_LAST): those are updated like the rest.
     fputs("param([int]$GamePid, [string]$Game, [string]$Zip)\n"
           "$log = Join-Path $Game 'UPDATE\\update.log'\n"
           "\"update started $(Get-Date)\" | Out-File $log\n"
@@ -268,7 +269,7 @@ bool updater_start_install(const std::string& zipPath, std::string* error)
           "$tmp = Join-Path $Game 'UPDATE\\unpacked'\n"
           "if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }\n"
           "Expand-Archive -Path $Zip -DestinationPath $tmp -Force\n"
-          "$keep = @('*\\SAVEGAME\\*', '*\\SAVETEST\\*', '*\\COOPCHARS\\*', '*\\EDITOR\\MYMAP*', '*\\EDITOR\\NPC\\*', '*\\EDITOR\\PLACES.TXT', '*\\EDITOR\\FAVS.TXT')\n"
+          "$keep = @('*\\SAVEGAME\\*', '*\\SAVETEST\\*', '*\\COOPCHARS\\*', '*\\EDITOR\\MYMAP[0-4]*', '*\\EDITOR\\MYMAP[89]*', '*\\EDITOR\\NPC\\*', '*\\EDITOR\\PLACES.TXT', '*\\EDITOR\\FAVS.TXT')\n"
           "$keepNames = @('fallout.cfg', 'f1_res.ini', 'ACHIEVEMENTS.TXT')\n"
           "Get-ChildItem $tmp -Recurse -File | ForEach-Object {\n"
           "  $rel = $_.FullName.Substring($tmp.Length + 1)\n"
