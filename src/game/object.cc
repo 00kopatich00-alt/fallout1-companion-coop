@@ -776,6 +776,17 @@ int obj_save(DB_FILE* stream)
 }
 
 // 0x47B350
+// Coop: the cursor pictures of arrow mode (action pick 282, action menu 283, to-hit 284) belong on top of
+// everything; the hex cursor (move mode) stays on the ground under people.
+static bool obj_mouse_flat_on_top(Object* cursor)
+{
+    if (FID_TYPE(cursor->fid) != OBJ_TYPE_INTERFACE) {
+        return false;
+    }
+    int number = cursor->fid & 0xFFF;
+    return number == 282 || number == 283 || number == 284;
+}
+
 void obj_render_pre_roof(Rect* rect, int elevation)
 {
     if (!objInitialized) {
@@ -815,6 +826,8 @@ void obj_render_pre_roof(Rect* rect, int elevation)
 
     outlineCount = 0;
 
+    Object* deferredCursor = NULL;
+    int deferredCursorLight = 0;
     int renderCount = 0;
     for (int i = 0; i < updateHexArea; i++) {
         int offsetIndex = *orders++;
@@ -839,7 +852,13 @@ void obj_render_pre_roof(Rect* rect, int elevation)
                         break;
                     }
 
-                    if ((objectListNode->obj->flags & OBJECT_HIDDEN) == 0) {
+                    // Coop: the arrow-mode cursor (arrow + action icon) is drawn last, below: drawn here in tile
+                    // order, a body or an item lying on a later tile covered it -- the cursor seemed to vanish
+                    // over corpses and things on the ground.
+                    if (objectListNode->obj == obj_mouse_flat && obj_mouse_flat_on_top(obj_mouse_flat)) {
+                        deferredCursor = obj_mouse_flat;
+                        deferredCursorLight = lightIntensity;
+                    } else if ((objectListNode->obj->flags & OBJECT_HIDDEN) == 0) {
                         obj_render_object(objectListNode->obj, &updatedRect, lightIntensity);
 
                         if ((objectListNode->obj->outline & OUTLINE_TYPE_MASK) != 0) {
@@ -888,6 +907,11 @@ void obj_render_pre_roof(Rect* rect, int elevation)
             objectListNode = objectListNode->next;
         }
     }
+
+    if (deferredCursor != NULL && (deferredCursor->flags & OBJECT_HIDDEN) == 0) {
+        obj_render_object(deferredCursor, &updatedRect, LIGHT_LEVEL_MAX);
+    }
+    (void)deferredCursorLight;
 }
 
 // Coop: where each friend's name label goes -- centred above the character's picture, and moved up

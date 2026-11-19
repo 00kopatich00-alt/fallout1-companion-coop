@@ -733,6 +733,26 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("corpse_here: no critter");
         }
+    } else if (cmd == "arrow_mode") {
+        // arrow_mode: the right-click arrow (command) cursor, as the player switches to it.
+        gmouse_3d_set_mode(GAME_MOUSE_MODE_ARROW);
+        check_passed("arrow_mode");
+    } else if (cmd == "item_here" && w.size() >= 2) {
+        // item_here <item pid>: an item on the ground 3 tiles from the player, and the mouse on it.
+        Object* item = NULL;
+        int tile = tile_num_in_direction(obj_dude->tile, 4, 3);
+        if (obj_pid_new(&item, atoi(w[1].c_str())) != -1 && item != NULL) {
+            Rect rect;
+            obj_move_to_tile(item, tile, obj_dude->elevation, &rect);
+            int x = 0;
+            int y = 0;
+            tile_coord(item->tile, &x, &y, item->elevation);
+            g_steps.push_back({ 0, STEP_MOUSE_MOVE, x + 16, y + 8 });
+            result_line("NOTE item at tile %d, screen %d,%d", item->tile, x + 16, y + 8);
+            check_passed("item_here");
+        } else {
+            check_failed("item_here: no item");
+        }
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
         check_passed("whoami");
