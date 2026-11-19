@@ -6,6 +6,7 @@
 #include "game/coop_autotest.h"
 #include "game/achieve.h"
 #include "game/gfx.h"
+#include "game/gfx_hdtool.h"
 #include "game/coopserver.h"
 
 #include <algorithm>
@@ -2777,7 +2778,7 @@ bool autotest_active()
 bool autotest_hidden()
 {
     // A server (coopserver.cc) has no window either.
-    return (g_active && g_hidden) || coopserver_active();
+    return (g_active && g_hidden) || coopserver_active() || gfx_hdtool_active();
 }
 
 int autotest_mouse_buttons()

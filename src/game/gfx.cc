@@ -1,4 +1,5 @@
 #include "game/gfx.h"
+#include "game/gfx_hd.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -18,6 +19,7 @@
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
+#include "plib/gnw/mouse.h"
 #include "plib/gnw/svga.h"
 
 namespace fallout {
@@ -39,6 +41,7 @@ static std::vector<uint16_t> grid_rgb; // final multiplier per point and channel
 static std::vector<uint8_t> grid_roof;  // a roof is drawn at this point
 static std::vector<uint8_t> mask;      // 1 = this pixel shows the world
 static std::vector<uint32_t> lit;      // the lit picture handed to the screen
+static std::vector<uint32_t> big;      // UPSCALED: the 2x picture
 static std::vector<uint32_t> last_frame; // the last picture shown (lit or not), for tests
 static int last_w = 0;
 static int last_h = 0;
@@ -311,17 +314,19 @@ static bool gfx_build_mask(int width, int height)
     return true;
 }
 
-static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch);
+static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight);
 
-static const void* gfx_present_filter(const void* pixels, int pitch, int width, int height, int* outPitch)
+static const void* gfx_present_filter(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight)
 {
-    const void* shown = gfx_present_filter_inner(pixels, pitch, width, height, outPitch);
+    *outWidth = width;
+    *outHeight = height;
+    const void* shown = gfx_present_filter_inner(pixels, pitch, width, height, outPitch, outWidth, outHeight);
     int shownPitch = shown == pixels ? pitch : *outPitch;
-    last_w = width;
-    last_h = height;
-    last_frame.resize(static_cast<size_t>(width) * height);
-    for (int y = 0; y < height; y++) {
-        memcpy(&last_frame[static_cast<size_t>(y) * width], static_cast<const uint8_t*>(shown) + static_cast<size_t>(y) * shownPitch, static_cast<size_t>(width) * 4);
+    last_w = *outWidth;
+    last_h = *outHeight;
+    last_frame.resize(static_cast<size_t>(last_w) * last_h);
+    for (int y = 0; y < last_h; y++) {
+        memcpy(&last_frame[static_cast<size_t>(y) * last_w], static_cast<const uint8_t*>(shown) + static_cast<size_t>(y) * shownPitch, static_cast<size_t>(last_w) * 4);
     }
     return shown;
 }
@@ -369,7 +374,7 @@ bool gfx_save_last_frame(const char* path)
     return true;
 }
 
-static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch)
+static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight)
 {
     if (gfx_mode_value == GFX_ORIGINAL || obj_dude == NULL || map_data.name[0] == '\0' || !win_is_shown(display_win)) {
         return pixels;
@@ -378,6 +383,65 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
         return pixels;
     }
     gfx_build_light(width, height);
+
+    // UPSCALED: a picture twice the size -- the world from the 2x shadow, everything else (interface, menus, the
+    // mouse pointer) the normal picture doubled.
+    int shadowW = 0;
+    int shadowH = 0;
+    const uint8_t* shadowPx = gfx_mode_value == GFX_UPSCALED && gfx_hd_active() ? gfx_hd_shadow(&shadowW, &shadowH) : NULL;
+    if (shadowPx != NULL) {
+        Rect pointer;
+        mouse_get_rect(&pointer);
+        uint32_t palette[256];
+        svga_current_palette(palette);
+        int W = width * 2;
+        int H = height * 2;
+        big.resize(static_cast<size_t>(W) * H);
+        std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
+        for (int y = 0; y < height; y++) {
+            const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
+            const uint8_t* m = &mask[static_cast<size_t>(y) * width];
+            int gy = y / kCell;
+            int fy = (y % kCell) * 256 / kCell;
+            const uint16_t* a = &grid_rgb[static_cast<size_t>(gy) * grid_w * 3];
+            const uint16_t* b = &grid_rgb[static_cast<size_t>(std::min(gy + 1, grid_h - 1)) * grid_w * 3];
+            for (int i = 0; i < grid_w * 3; i++) {
+                lightRow[i] = static_cast<uint16_t>((a[i] * (256 - fy) + b[i] * fy) >> 8);
+            }
+            bool pointerRow = y >= pointer.uly && y <= pointer.lry;
+            for (int x = 0; x < width; x++) {
+                uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
+                uint32_t* out1 = out0 + W;
+                bool world = m[x] && !(pointerRow && x >= pointer.ulx && x <= pointer.lrx) && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH;
+                if (!world) {
+                    out0[0] = out0[1] = out1[0] = out1[1] = src[x];
+                    continue;
+                }
+                int gx = x / kCell;
+                int fx = (x % kCell) * 256 / kCell;
+                const uint16_t* l0 = &lightRow[gx * 3];
+                const uint16_t* l1 = &lightRow[std::min(gx + 1, grid_w - 1) * 3];
+                int lr = (l0[0] * (256 - fx) + l1[0] * fx) >> 8;
+                int lg = (l0[1] * (256 - fx) + l1[1] * fx) >> 8;
+                int lb = (l0[2] * (256 - fx) + l1[2] * fx) >> 8;
+                const uint8_t* s0 = &shadowPx[static_cast<size_t>(y * 2) * shadowW + x * 2];
+                const uint8_t* s1 = s0 + shadowW;
+                uint8_t idx[4] = { s0[0], s0[1], s1[0], s1[1] };
+                uint32_t* outs[4] = { &out0[0], &out0[1], &out1[0], &out1[1] };
+                for (int k = 0; k < 4; k++) {
+                    uint32_t p = palette[idx[k]];
+                    int r = std::min(255, static_cast<int>(((p >> 16) & 255) * lr) >> 8);
+                    int g = std::min(255, static_cast<int>(((p >> 8) & 255) * lg) >> 8);
+                    int bl = std::min(255, static_cast<int>((p & 255) * lb) >> 8);
+                    *outs[k] = 0xFF000000u | (r << 16) | (g << 8) | bl;
+                }
+            }
+        }
+        *outWidth = W;
+        *outHeight = H;
+        *outPitch = W * 4;
+        return big.data();
+    }
 
     lit.resize(static_cast<size_t>(width) * height);
     std::vector<uint16_t> row(static_cast<size_t>(grid_w) * 3);
@@ -463,6 +527,8 @@ void gfx_set_mode(int mode)
     gfx_mode_value = std::clamp(mode, 0, GFX_MODE_COUNT - 1);
     config_set_value(&game_config, "graphics", "mode", gfx_mode_value);
     gconfig_save();
+    // UPSCALED starts its 2x picture afresh (the whole view is drawn again into it).
+    gfx_hd_reset();
     tile_refresh_display();
     debug_printf("\nCoop-gfx: graphics type %s\n", kGfxNames[gfx_mode_value]);
 }

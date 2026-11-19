@@ -1,5 +1,6 @@
 #include "game/tile.h"
 #include "game/gfx.h"
+#include "game/gfx_hd.h"
 
 #include <assert.h>
 #include <algorithm>
@@ -635,6 +636,7 @@ static void refresh_game(Rect* rect, int elevation)
         rectGetHeight(&rectToUpdate),
         buf_full,
         0);
+    gfx_hd_fill(&rectToUpdate);
 
     square_render_floor(&rectToUpdate, elevation);
     obj_render_pre_roof(&rectToUpdate, elevation);
@@ -1400,8 +1402,12 @@ static void roof_draw(int fid, int x, int y, Rect* rect, int light)
                     eggBuf + eggWidth * (intersectedRect.uly - eggRect.uly) + (intersectedRect.ulx - eggRect.ulx),
                     eggWidth,
                     light);
+                gfx_hd_blit(fid, 0, 0, art_frame_data(tileFrm, 0, 0), tileWidth, tileHeight, x, y, &tileRect, GFX_HD_DARK, light,
+                    NULL, NULL, NULL, &eggRect, eggBuf, eggWidth);
             } else {
                 dark_trans_buf_to_buf(tileFrmBuffer, tileRect.lrx - tileRect.ulx + 1, tileRect.lry - tileRect.uly + 1, tileWidth, buf, tileRect.ulx, tileRect.uly, buf_full, light);
+                gfx_hd_blit(fid, 0, 0, art_frame_data(tileFrm, 0, 0), tileWidth, tileHeight, x, y, &tileRect, GFX_HD_DARK, light,
+                    NULL, NULL, NULL, NULL, NULL, 0);
             }
 
             art_ptr_unlock(eggFrmHandle);
@@ -1720,6 +1726,9 @@ void floor_draw(int fid, int x, int y, Rect* rect)
         if (v23 == 9) {
             unsigned char* frame_data = art_frame_data(art, 0, 0);
             dark_trans_buf_to_buf(frame_data + frameWidth * v78 + v79, v77, v76, frameWidth, buf, x, y, buf_full, verticies[0].intensity);
+            Rect hdClip = { x, y, x + v77 - 1, y + v76 - 1 };
+            gfx_hd_blit(fid, 0, 0, frame_data, frameWidth, frameHeight, x - v79, y - v78, &hdClip, GFX_HD_DARK, verticies[0].intensity,
+                NULL, NULL, NULL, NULL, NULL, 0);
             goto out;
         }
 
@@ -1831,6 +1840,11 @@ void floor_draw(int fid, int x, int y, Rect* rect)
             }
         }
 
+        {
+            Rect hdClip = { x, y, x + v77 - 1, y + v76 - 1 };
+            gfx_hd_blit(fid, 0, 0, art_frame_data(art, 0, 0), frameWidth, frameHeight, x - v79, y - v78, &hdClip, GFX_HD_FLOOR, 0,
+                NULL, NULL, &(intensity_map[160]), NULL, NULL, 0);
+        }
         unsigned char* v66 = buf + buf_full * y + x;
         unsigned char* v67 = art_frame_data(art, 0, 0) + frameWidth * v78 + v79;
         int* v68 = &(intensity_map[160 + 80 * v78]) + v79;

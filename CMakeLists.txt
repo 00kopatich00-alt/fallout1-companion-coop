@@ -65,6 +65,10 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/coopnet.cc"
     "src/game/coopworld.cc"
     "src/game/gfx.cc"
+    "src/game/gfx_hdtool.cc"
+    "src/game/gfx_hd.cc"
+    "src/game/gfx_hd.h"
+    "src/game/gfx_hdtool.h"
     "src/game/gfx.h"
     "src/game/coopserver.cc"
     "src/game/coopserver.h"
@@ -331,6 +335,8 @@ if(WIN32)
         winmm
         winhttp
         ws2_32
+        windowscodecs
+        ole32
     )
 endif()
 

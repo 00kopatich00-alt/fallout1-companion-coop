@@ -806,6 +806,23 @@ static void svga_copy_picture(SDL_Texture* texture)
 }
 
 static SvgaPresentFilter* gPresentFilter = NULL;
+static SDL_Texture* gSdlBigTexture = NULL;
+static int gSdlBigWidth = 0;
+static int gSdlBigHeight = 0;
+
+void svga_current_palette(uint32_t* rgb)
+{
+    if (gSdlSurface == NULL || gSdlSurface->format->palette == NULL) {
+        for (int i = 0; i < 256; i++) {
+            rgb[i] = 0;
+        }
+        return;
+    }
+    SDL_Color* colors = gSdlSurface->format->palette->colors;
+    for (int i = 0; i < 256; i++) {
+        rgb[i] = (static_cast<uint32_t>(colors[i].r) << 16) | (static_cast<uint32_t>(colors[i].g) << 8) | colors[i].b;
+    }
+}
 
 void svga_set_present_filter(SvgaPresentFilter* filter)
 {
@@ -823,8 +840,36 @@ void renderPresent()
 
     const void* presentPixels = gSdlTextureSurface->pixels;
     int presentPitch = gSdlTextureSurface->pitch;
+    int presentWidth = gSdlTextureSurface->w;
+    int presentHeight = gSdlTextureSurface->h;
     if (gPresentFilter != NULL) {
-        presentPixels = gPresentFilter(presentPixels, presentPitch, gSdlTextureSurface->w, gSdlTextureSurface->h, &presentPitch);
+        presentPixels = gPresentFilter(presentPixels, presentPitch, gSdlTextureSurface->w, gSdlTextureSurface->h, &presentPitch, &presentWidth, &presentHeight);
+    }
+
+    // A bigger picture (the 2x world, game/gfx_hd.cc): its own texture, shown in the same place -- on a 2x screen
+    // every pixel of it is one pixel of the monitor.
+    if (presentWidth != gSdlTextureSurface->w || presentHeight != gSdlTextureSurface->h) {
+        if (gSdlBigTexture == NULL || gSdlBigWidth != presentWidth || gSdlBigHeight != presentHeight) {
+            if (gSdlBigTexture != NULL) {
+                SDL_DestroyTexture(gSdlBigTexture);
+            }
+            gSdlBigTexture = SDL_CreateTexture(gSdlRenderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, presentWidth, presentHeight);
+            gSdlBigWidth = presentWidth;
+            gSdlBigHeight = presentHeight;
+            if (gSdlBigTexture != NULL) {
+                SDL_SetTextureScaleMode(gSdlBigTexture, SDL_ScaleModeLinear);
+            }
+        }
+        if (gSdlBigTexture != NULL) {
+            SDL_UpdateTexture(gSdlBigTexture, NULL, presentPixels, presentPitch);
+            SDL_RenderClear(gSdlRenderer);
+            svga_copy_picture(gSdlBigTexture);
+            drawFpsOverlaySdl();
+            SDL_RenderPresent(gSdlRenderer);
+            return;
+        }
+        presentPixels = gSdlTextureSurface->pixels;
+        presentPitch = gSdlTextureSurface->pitch;
     }
 
     if (gGpuGuardFrames >= 0 && ++gGpuGuardFrames >= 240) {

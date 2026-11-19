@@ -1,5 +1,6 @@
 #include "game/object.h"
 #include "game/gfx.h"
+#include "game/gfx_hd.h"
 
 #include <assert.h>
 #include <string.h>
@@ -1061,6 +1062,9 @@ void obj_render_post_roof(Rect* rect, int elevation)
         constrainedRect.lry = 0;
     }
 
+    // Coop (graphics, UPSCALED): what the outlines, floating text and names change is copied to the 2x picture.
+    gfx_hd_overlay_begin(&updatedRect, back_buf, buf_full);
+
     for (int index = 0; index < outlineCount; index++) {
         // Mouse hex cursor is a special case - should be shown without
         // constraining otherwise its hidden.
@@ -1073,6 +1077,7 @@ void obj_render_post_roof(Rect* rect, int elevation)
 
     text_object_render(&updatedRect);
     obj_render_friend_names(&updatedRect, elevation);
+    gfx_hd_overlay_end();
 
     ObjectListNode* objectListNode = floatingObjects;
     while (objectListNode != NULL) {
@@ -5008,6 +5013,8 @@ static void obj_render_object(Object* object, Rect* rect, int light)
             frameWidth,
             back_buf + buf_full * objectRect.uly + objectRect.ulx,
             buf_full);
+        gfx_hd_blit(object->fid, object->frame, object->rotation, src2, frameWidth, frameHeight, object->sx, object->sy, &objectRect,
+            GFX_HD_PLAIN, 0, NULL, NULL, NULL, NULL, NULL, 0);
         art_ptr_unlock(cacheEntry);
         return;
     }
@@ -5122,6 +5129,8 @@ static void obj_render_object(Object* object, Rect* rect, int light)
                         mask + eggWidth * (updatedEggRect.uly - eggRect.uly) + (updatedEggRect.ulx - eggRect.ulx),
                         eggWidth,
                         light);
+                    gfx_hd_blit(object->fid, object->frame, object->rotation, src2, frameWidth, frameHeight, object->sx, object->sy, &objectRect,
+                        GFX_HD_DARK, light, NULL, NULL, NULL, &eggRect, mask, eggWidth);
                     art_ptr_unlock(eggHandle);
                     art_ptr_unlock(cacheEntry);
                     return;
@@ -5129,6 +5138,24 @@ static void obj_render_object(Object* object, Rect* rect, int light)
 
                 art_ptr_unlock(eggHandle);
             }
+        }
+    }
+
+    // Coop (graphics, UPSCALED): the same picture at 2x (gfx_hd.cc).
+    {
+        const unsigned char* blend = NULL;
+        const unsigned char* gray = NULL;
+        int hdLight = light;
+        switch (object->flags & OBJECT_FLAG_0xFC000) {
+        case OBJECT_TRANS_RED: blend = redBlendTable; gray = commonGrayTable; break;
+        case OBJECT_TRANS_WALL: blend = wallBlendTable; gray = commonGrayTable; hdLight = 0x10000; break;
+        case OBJECT_TRANS_GLASS: blend = glassBlendTable; gray = glassGrayTable; break;
+        case OBJECT_TRANS_STEAM: blend = steamBlendTable; gray = commonGrayTable; break;
+        case OBJECT_TRANS_ENERGY: blend = energyBlendTable; gray = commonGrayTable; break;
+        }
+        if (blend != NULL) {
+            gfx_hd_blit(object->fid, object->frame, object->rotation, src2, frameWidth, frameHeight, object->sx, object->sy, &objectRect,
+                GFX_HD_TRANSLUCENT, hdLight, blend, gray, NULL, NULL, NULL, 0);
         }
     }
 
@@ -5150,6 +5177,8 @@ static void obj_render_object(Object* object, Rect* rect, int light)
         break;
     default:
         dark_trans_buf_to_buf(src, objectWidth, objectHeight, frameWidth, back_buf, objectRect.ulx, objectRect.uly, buf_full, light);
+        gfx_hd_blit(object->fid, object->frame, object->rotation, src2, frameWidth, frameHeight, object->sx, object->sy, &objectRect,
+            GFX_HD_DARK, light, NULL, NULL, NULL, NULL, NULL, 0);
         break;
     }
 

@@ -23,6 +23,7 @@
 #include "game/coopnet.h"
 #include "game/coopworld.h"
 #include "game/coopserver.h"
+#include "game/gfx_hdtool.h"
 #include "game/credits.h"
 #include "game/cycle.h"
 #include "game/endgame.h"
@@ -164,6 +165,10 @@ int gnw_main(int argc, char** argv)
     main_argc = argc;
     main_argv = argv;
     bool autoNewGame = false;
+    gfx_hdtool_parse(argc, argv);
+    if (gfx_hdtool_active()) {
+        autoNewGame = true; // no intro movies
+    }
     for (int arg = 1; arg < argc; arg++) {
         if (compat_stricmp(argv[arg], "-fixt") == 0) {
             game_fixt_version = true;
@@ -195,6 +200,14 @@ int gnw_main(int argc, char** argv)
     }
     startup_log("stage: reached the main menu");
     debug_printf("\nCoop-stage: main menu reached\n");
+
+    // Coop (graphics): making the 2x art pack (--hd-export / --hd-import): runs and quits.
+    if (gfx_hdtool_active()) {
+        int rc = gfx_hdtool_run();
+        main_exit_system();
+        autorun_mutex_destroy();
+        return rc;
+    }
 
     // Coop: a server (--coop-server) skips the menus: it loads its world, hosts it until it is not wanted any
     // more, and closes.

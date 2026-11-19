@@ -7,6 +7,8 @@
 #include "plib/gnw/rect.h"
 #include "plib/gnw/svga_types.h"
 
+#include <stdint.h>
+
 namespace fallout {
 
 extern Rect scr_size;
@@ -38,7 +40,10 @@ int svga_scaling_mode();
 void svga_toggle_fps_overlay();
 // Coop (graphics types, game/gfx.cc): changes the finished picture (32-bit) before it goes to the screen. Returns
 // the pixels to show (the same, or its own copy with *outPitch set).
-typedef const void* SvgaPresentFilter(const void* pixels, int pitch, int width, int height, int* outPitch);
+// It may hand back a bigger picture (*outWidth x *outHeight, e.g. the 2x world): it is shown in the same place.
+typedef const void* SvgaPresentFilter(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight);
+// The colours on screen right now (0x00RRGGBB), palette fades and colour cycling included.
+void svga_current_palette(uint32_t* rgb);
 void svga_set_present_filter(SvgaPresentFilter* filter);
 bool svga_fps_overlay_enabled();
 
