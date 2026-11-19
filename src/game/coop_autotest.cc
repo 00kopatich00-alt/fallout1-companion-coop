@@ -51,6 +51,7 @@
 #include "game/light.h"
 #include "game/stat.h"
 #include "game/loadsave.h"
+#include "game/gamemode.h"
 #include "game/gsound.h"
 #include "game/intface.h"
 #include "game/tile.h"
@@ -688,7 +689,11 @@ static Object* autotest_target(const std::string& name)
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "list_inven") {
+    if (cmd == "game_mode" && w.size() >= 3) {
+        // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
+        game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
+        check_passed("game_mode " + w[1] + " " + w[2]);
+    } else if (cmd == "list_inven") {
         // list_inven: what the player carries (pid, count, name).
         Inventory* inventory = &(obj_dude->data.inventory);
         for (int index = 0; index < inventory->length; index++) {

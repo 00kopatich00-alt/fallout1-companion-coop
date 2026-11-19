@@ -1,4 +1,7 @@
 #include "game/combatai.h"
+#include "game/gamemode.h"
+
+#include <vector>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -315,6 +318,20 @@ static AiPacket* ai_cap(Object* obj)
     int packet_num = obj->data.critter.combat.aiPacket;
     for (index = 0; index < num_caps; index++) {
         if (packet_num == cap[index].packet_num) {
+            // Coop: game mode HARDCORE -- anyone not on the player's side never runs and fights all out
+            // (Fixt's "Fearless" AI: min_to_hit and min_hp 0, nothing hurts too much, aggression 100).
+            if (game_mode_hardcore() && obj->data.critter.combat.team != 0) {
+                static std::vector<AiPacket> fearless;
+                if (static_cast<int>(fearless.size()) != num_caps) {
+                    fearless.assign(cap, cap + num_caps);
+                }
+                fearless[index] = cap[index];
+                fearless[index].min_to_hit = 0;
+                fearless[index].min_hp = 0;
+                fearless[index].hurt_too_much = 0;
+                fearless[index].aggression = 100;
+                return &(fearless[index]);
+            }
             return &(cap[index]);
         }
     }

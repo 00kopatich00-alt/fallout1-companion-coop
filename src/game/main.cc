@@ -31,6 +31,7 @@
 #include "game/gsound.h"
 #include "game/loadsave.h"
 #include "game/mainmenu.h"
+#include "game/gamemode.h"
 #include "game/map.h"
 #include "game/cheats.h"
 #include "game/improve.h"
@@ -392,6 +393,16 @@ int gnw_main(int argc, char** argv)
                 gmovie_play(MOVIE_INTRO, GAME_MOVIE_PAUSE_MUSIC);
                 break;
             case MAIN_MENU_NEW_GAME:
+                // Coop: Fixt's game modes come first (hardcore, survival, the water deadline). Autotests skip the
+                // screen (their keys would land in it); they set modes with "game_mode".
+                if (game_fixt_version && !autotest_active()) {
+                    mouse_show();
+                    bool modesPicked = main_menu_game_modes();
+                    mouse_hide();
+                    if (!modesPicked) {
+                        break;
+                    }
+                }
                 main_menu_hide(true);
                 main_menu_destroy();
                 if (select_character() == 2) {
@@ -399,10 +410,12 @@ int gnw_main(int argc, char** argv)
                     game_cheated = false;
                     cheats_reset();
                     improve_reset();
+                    game_mode_apply_pending();
                     // Coop: the map first, so friends can join the new game (the co-op screen opens),
                     // then the Overseer's intro -- which every friend who joined sees too.
                     roll_set_seed(-1);
                     main_load_new(mainMap);
+                    game_mode_new_game_started();
                     coopnet_new_game_lobby();
                     // Played over the loaded map: fade out of it, and back to the game's palette afterwards
                     // (without FADE_OUT the screen stays black once the movie ends or is skipped).

@@ -7,6 +7,7 @@
 #include "game/critter.h"
 #include "game/display.h"
 #include "game/game.h"
+#include "game/gamemode.h"
 #include "game/gconfig.h"
 #include "game/inventry.h"
 #include "game/item.h"
@@ -117,7 +118,7 @@ static void survival_say(int slot, const char* english, const char* russian)
 
 bool survival_enabled()
 {
-    return game_improvement("survival", false) && coopnet_get_role() != CoopRole::Client && !mapedit_in_session();
+    return game_mode_survival() && coopnet_get_role() != CoopRole::Client && !mapedit_in_session();
 }
 
 // 0 fine, 1 a warning, 2..4 the penalty stages (-1..-3).

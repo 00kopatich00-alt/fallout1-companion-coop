@@ -1,0 +1,32 @@
+#ifndef FALLOUT_GAME_GAMEMODE_H_
+#define FALLOUT_GAME_GAMEMODE_H_
+
+#include <stdio.h>
+
+namespace fallout {
+
+// Coop: game modes (Fallout Fixt), picked on the GAME MODES screen after New Game, before the character is made,
+// and kept with the playthrough (its saves' MOD.DAT):
+//   HARDCORE  enemies never flee and fight at full aggression (Fixt's "Fearless" AI), everyone but the players
+//             and their party has twice the hit points;
+//   SURVIVAL  hunger and thirst (survival.cc);
+//   WATER     the days Vault 13's water lasts (Fixt's default 150; 0 = no deadline).
+bool game_mode_hardcore();
+bool game_mode_survival();
+int game_mode_water_days();
+
+// The screen's choice, waiting for the new game (improve_reset() clears the modes before it starts).
+void game_mode_set_pending(bool hardcore, bool survival, int waterDays);
+void game_mode_apply_pending();
+// The new game's map is loaded: the water deadline goes into the game.
+void game_mode_new_game_started();
+// Autotest / direct set.
+void game_mode_set(const char* name, int value);
+
+void game_mode_reset();
+void game_mode_save(FILE* file);
+bool game_mode_load_word(const char* word, FILE* file);
+
+} // namespace fallout
+
+#endif /* FALLOUT_GAME_GAMEMODE_H_ */

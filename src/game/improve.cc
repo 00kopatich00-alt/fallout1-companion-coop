@@ -2,6 +2,7 @@
 #include "game/improve.h"
 #include "game/clues.h"
 #include "game/npcs.h"
+#include "game/gamemode.h"
 #include "game/survival.h"
 
 #include <stdio.h>
@@ -79,6 +80,7 @@ void improve_reset()
     npcs_reset();
     clues_reset();
     survival_reset();
+    game_mode_reset();
 }
 
 // MOD.DAT: plain text in the save slot -- "story_over 1", "merchant <map> <id> <day> <count> <pid> <qty>...".
@@ -114,7 +116,8 @@ void improve_save(const char* path)
     npcs_save(file);
     // The Pip-Boy's CLUES (clues.cc).
     clues_save(file);
-    // Hunger and thirst (survival.cc).
+    // The game modes (gamemode.cc), then hunger and thirst (survival.cc).
+    game_mode_save(file);
     survival_save(file);
     // The 1997 demo scripts' memory (scripts.cc).
     scr_demo_save_vars(file);
@@ -153,7 +156,7 @@ void improve_load(const char* path)
                 merchant.items.push_back(item);
             }
             improve_merchants.push_back(merchant);
-        } else if (!npcs_load_word(word, file) && !clues_load_word(word, file) && !survival_load_word(word, file) && !scr_demo_load_word(word, file)) {
+        } else if (!npcs_load_word(word, file) && !clues_load_word(word, file) && !survival_load_word(word, file) && !game_mode_load_word(word, file) && !scr_demo_load_word(word, file)) {
             break;
         }
     }

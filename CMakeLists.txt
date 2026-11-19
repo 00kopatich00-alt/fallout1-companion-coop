@@ -137,6 +137,7 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/achieve.cc"
     "src/game/survival.cc"
     "src/game/updater.cc"
+    "src/game/gamemode.cc"
     "src/game/coopnet_tr.cc"
     "src/game/achieve.h"
     "src/game/npcs.cc"

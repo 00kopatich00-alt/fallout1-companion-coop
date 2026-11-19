@@ -1,4 +1,5 @@
 #include "game/game.h"
+#include "game/gamemode.h"
 #include "game/survival.h"
 
 #include <ctype.h>
@@ -135,7 +136,7 @@ bool game_tough_npc(Object* critter)
         || coopnet_is_companion(critter) || isPartyMember(critter)) {
         return false;
     }
-    return game_improvement("tough_npcs", false);
+    return game_mode_hardcore();
 }
 
 bool game_demo_version = false;

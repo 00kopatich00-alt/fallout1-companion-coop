@@ -20,6 +20,7 @@
 #include "game/proto_types.h"
 #include "game/scripts.h"
 #include "game/stat.h"
+#include "game/gamemode.h"
 #include "game/modtext.h"
 #include "int/export.h"
 #include "game/survival.h"
@@ -273,7 +274,7 @@ void achieve_tick()
         }
     }
     if (towns.size() >= TOWN_COUNT) achieve_unlock("towns_all");
-    if (level >= 5 && game_improvement("tough_npcs", false)) achieve_unlock("tough_5");
+    if (level >= 5 && game_mode_hardcore()) achieve_unlock("tough_5");
     if (game_time() / GAME_TIME_TICKS_PER_DAY >= 30 && survival_enabled()) achieve_unlock("survival_30");
     if (level >= 10 && caps < 100) achieve_unlock("caps_lost");
 }
