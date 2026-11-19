@@ -1,6 +1,8 @@
 #include "game/coopnet.h"
 #include "game/modtext.h"
 #include "game/achieve.h"
+#include "game/coopworld.h"
+#include "game/loadsave.h"
 #include "game/mainmenu.h"
 #include "game/coopnet_lan.h"
 
@@ -193,6 +195,8 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_OBJ_ANIM = 66, // host -> client, a one-off animation of a mirrored character (ladder climb) -- see CoopObjAnim
     COOP_MSG_PLAYER_LIST = 81, // host -> client, every second: each player's name, hit points, whose turn (CoopPlayerList)
     COOP_MSG_CHAT = 80, // either way, a chat line (CoopChat): a friend's goes to the host, which shows it and passes it on to the others
+    COOP_MSG_SUCCESSION = 86, // host -> client, who takes over hosting if the host goes, in order (CoopSuccession)
+    COOP_MSG_HANDOVER = 87, // host -> client, "I'm leaving now": the first in the succession carries on hosting
     COOP_MSG_SKILL_DONE = 82, // host -> client, the friend's character just used a skill with success (int32 skill) -- for the skill achievements
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
@@ -236,6 +240,26 @@ struct CoopCharBlob {
     int32_t xp;
     int32_t blobLen;
     uint8_t blob[kCoopCharBlobMax];
+};
+
+// The order in which friends take over hosting (seat order), with the address the host sees each at -- the
+// others reconnect to the first one there. youAre: this friend's place in the list.
+struct CoopSuccessionEntry {
+    int32_t seat;
+    char name[32];
+    char addr[48];
+};
+
+struct CoopSuccession {
+    int32_t count;
+    int32_t youAre;
+    int32_t connType;
+    char hostName[32];
+    CoopSuccessionEntry entries[COOP_MAX_FRIENDS];
+};
+
+struct CoopHandover {
+    int32_t reserved;
 };
 
 // The client's own character, sent right after connecting. The numbers are the
@@ -977,6 +1001,13 @@ enum class CoopConnState {
 // slot, and the names below refer to the slot being handled (g_coopPeerIdx). A
 // client only ever uses slot 0.
 const int kCoopMaxPeers = COOP_MAX_FRIENDS; // COOP_PER_PEER below lists one value per seat: keep the two in step
+// Host: the address each friend's connection came from (for the succession).
+static char g_coopPeerAddr_[COOP_MAX_FRIENDS][48];
+// Client: handing the host role over (see the "Handing the host role over" section).
+static bool coopnet_client_follow_succession(const char* why);
+static bool g_coopHandoverNoted = false;
+static void coopnet_client_note_succession(const void* payload);
+static void coopnet_host_send_succession(bool force);
 // The initial value of a per-friend table: `x` once per seat (kCoopMaxPeers of them).
 #define COOP_PER_PEER(...) { __VA_ARGS__, __VA_ARGS__, __VA_ARGS__, __VA_ARGS__, __VA_ARGS__, __VA_ARGS__, __VA_ARGS__ }
 static int g_coopPeerIdx = 0;
@@ -6640,9 +6671,9 @@ static bool g_coopCharKnown_[kCoopMaxPeers] = COOP_PER_PEER(false);
 static uint32_t g_coopCharSig_[kCoopMaxPeers] = COOP_PER_PEER(0);
 #define g_coopCharSig g_coopCharSig_[g_coopPeerIdx]
 
-static void coopnet_client_send_character()
+// The player's character as the numbers a friend's character gets (see coopnet_host_apply_client_character()).
+static void coopnet_build_character_msg(CoopCharacter& msg)
 {
-    CoopCharacter msg;
     memset(&msg, 0, sizeof(msg));
     snprintf(msg.name, sizeof(msg.name), "%s", critter_name(obj_dude));
     for (int i = 0; i < 7; i++) {
@@ -6666,6 +6697,12 @@ static void coopnet_client_send_character()
     }
     msg.gender = stat_level(obj_dude, STAT_GENDER);
 
+}
+
+static void coopnet_client_send_character()
+{
+    CoopCharacter msg;
+    coopnet_build_character_msg(msg);
     // The client's own screen shows its character under its own name.
     snprintf(g_coopCompanionName, sizeof(g_coopCompanionName), "%s", msg.name);
 
@@ -6915,6 +6952,7 @@ static void coopnet_host_accept_connection()
     }
 
     g_coopPeerIdx = slot;
+    snprintf(g_coopPeerAddr_[slot], sizeof(g_coopPeerAddr_[slot]), "%s", fromText);
     if (replacing) {
         coopnet_status(COOP_STATUS_WARN, "Connection #%d arrived from %s with every seat taken - replacing friend %d's connection (the quietest).", g_coopHostIncomingAttempts, fromText, slot + 1);
         coopnet_close_socket(g_coopPeerSocket);
@@ -6950,13 +6988,27 @@ static void coopnet_host_seat_by_name(const char* name)
             target = t;
         }
     }
+    // A seat whose saved record (from the loaded save, or from the host who handed the world over) is this
+    // character: its profile -- items, hit points, progress -- is waiting there.
+    auto recordName = [](int t) -> const char* {
+        return g_coopHostCharRecord_[t].blobLen > 0 ? g_coopHostCharRecord_[t].name : NULL;
+    };
+    for (int t = 0; t < kCoopMaxPeers && target == -1; t++) {
+        if (t != here && g_coopCompanion_[t] == NULL
+            && (g_coopConnState_[t] == CoopConnState::Idle || g_coopConnState_[t] == CoopConnState::Listening)
+            && recordName(t) != NULL && strcmp(recordName(t), name) == 0) {
+            target = t;
+        }
+    }
     bool keptForOther = g_coopCompanion != NULL && strcmp(g_coopCompanionName, "Companion") != 0 && strcmp(g_coopCompanionName, name) != 0;
-    if (target == -1 && keptForOther) {
+    bool recordForOther = g_coopCompanion == NULL && recordName(here) != NULL && strcmp(recordName(here), name) != 0;
+    if (target == -1 && (keptForOther || recordForOther)) {
         for (int t = 0; t < kCoopMaxPeers && target == -1; t++) {
-            if (g_coopConnState_[t] == CoopConnState::Idle) {
+            if (g_coopConnState_[t] == CoopConnState::Idle && g_coopCompanion_[t] == NULL && recordName(t) == NULL) {
                 target = t;
             }
         }
+        keptForOther = true;
     }
     if (target == -1) {
         if (g_coopCompanion != NULL && strcmp(g_coopCompanionName, name) == 0) {
@@ -6967,6 +7019,7 @@ static void coopnet_host_seat_by_name(const char* name)
     }
 
     g_coopPeerSocket_[target] = g_coopPeerSocket_[here];
+    memcpy(g_coopPeerAddr_[target], g_coopPeerAddr_[here], sizeof(g_coopPeerAddr_[here]));
     memcpy(g_coopRecvBuffer_[target], g_coopRecvBuffer_[here], sizeof(g_coopRecvBuffer_[here]));
     g_coopRecvBufferLen_[target] = g_coopRecvBufferLen_[here];
     g_coopPeerClosed_[target] = g_coopPeerClosed_[here];
@@ -6980,7 +7033,8 @@ static void coopnet_host_seat_by_name(const char* name)
 
     g_coopPeerIdx = target;
     if (keptForOther && strcmp(g_coopCompanionName_[target], name) != 0) {
-        coopnet_status(COOP_STATUS_INFO, "%s takes seat %d (seat %d is kept for %s).", name, target + 1, here + 1, g_coopCompanionName_[here]);
+        const char* keptFor = g_coopCompanion_[here] != NULL ? g_coopCompanionName_[here] : (recordName(here) != NULL ? recordName(here) : "someone");
+        coopnet_status(COOP_STATUS_INFO, "%s takes seat %d (seat %d is kept for %s).", name, target + 1, here + 1, keptFor);
     } else {
         coopnet_status(COOP_STATUS_INFO, "%s is back: seat %d.", name, target + 1);
     }
@@ -7365,7 +7419,7 @@ static void coopnet_poll_host_slot()
         }
 
         uint32_t now = coopnet_now_ms();
-        if (now - g_coopLastRecvTimeMs > kCoopHeartbeatTimeoutMs || g_coopPeerClosed) {
+        if (now - g_coopLastRecvTimeMs > kCoopHeartbeatTimeoutMs || g_coopPeerClosed || g_coopHandoverNoted) {
             disconnected = true;
         }
 
@@ -9515,6 +9569,13 @@ static void coopnet_poll_client()
                 g_coopRemotePalDirty = true;
             } else if (type == COOP_MSG_REMOTE_END) {
                 coopnet_remote_client_end();
+            } else if (type == COOP_MSG_SUCCESSION && payloadLen == sizeof(CoopSuccession)) {
+                coopnet_client_note_succession(payload);
+            } else if (type == COOP_MSG_HANDOVER) {
+                debug_printf("\nCoop-handover: the host says it is leaving\n");
+                g_coopHandoverNoted = true;
+            } else if (type == COOP_MSG_WORLD_BEGIN || type == COOP_MSG_WORLD_CHUNK || type == COOP_MSG_WORLD_END) {
+                coopworld_client_message(type, payload, payloadLen);
             } else if (type == COOP_MSG_SKILL_DONE && payloadLen == sizeof(int32_t)) {
                 int32_t skill;
                 memcpy(&skill, payload, sizeof(skill));
@@ -9893,6 +9954,12 @@ static void coopnet_poll_client()
         }
 
         if (disconnected) {
+            // Another friend carries on hosting this world (or this PC does).
+            bool announced = g_coopHandoverNoted;
+            g_coopHandoverNoted = false;
+            if (coopnet_client_follow_succession(announced ? "it left the game" : "its game is gone")) {
+                return;
+            }
             coopnet_status(COOP_STATUS_BAD, "Lost connection to the host (%s).",
                 g_coopPeerClosed ? "the host closed the connection or its game exited" : "no data for 2 minutes");
             coopnet_shutdown();
@@ -10203,6 +10270,8 @@ void coopnet_poll()
     switch (g_coopRole) {
     case CoopRole::Host:
         coopnet_poll_host();
+        coopworld_host_tick();
+        coopnet_host_send_succession(false);
         break;
     case CoopRole::Client:
         coopnet_poll_client();
@@ -10662,6 +10731,56 @@ void coopnet_host_skill_success(Object* critter, int skill)
     int32_t value = skill;
     coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_SKILL_DONE, &value, sizeof(value));
     debug_printf("\nCoop: told friend %d its skill %d worked\n", slot, skill);
+}
+
+bool coopnet_world_send(int slot, uint8_t type, const void* payload, uint16_t payloadLen)
+{
+    if (g_coopRole != CoopRole::Host || slot < 0 || slot >= kCoopMaxPeers || g_coopConnState_[slot] != CoopConnState::Connected) {
+        return false;
+    }
+    CoopSlotScope scope;
+    g_coopPeerIdx = slot;
+    return coopnet_send_droppable(g_coopPeerSocket_[slot], type, payload, payloadLen);
+}
+
+bool coopnet_world_slot_ready(int slot)
+{
+    return g_coopRole == CoopRole::Host && slot >= 0 && slot < kCoopMaxPeers && g_coopConnState_[slot] == CoopConnState::Connected
+        && g_coopCompanion_[slot] != NULL;
+}
+
+void coopnet_world_map_name(char* out, size_t size)
+{
+    snprintf(out, size, "%s", map_data.name);
+}
+
+bool coopnet_world_safe_moment()
+{
+    if (isInCombat() || mapedit_in_session() || obj_dude == NULL || obj_dude->tile == -1 || critter_is_dead(obj_dude)
+        || map_data.name[0] == '\0') {
+        return false;
+    }
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopRemoteHostActive_[slot]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void coopnet_world_pump()
+{
+    SDL_Delay(2);
+}
+
+int coopnet_lz_pack(const uint8_t* in, int n, uint8_t* out, int cap)
+{
+    return coopnet_lz_compress(in, n, out, cap);
+}
+
+bool coopnet_lz_unpack(const uint8_t* in, int inLen, uint8_t* out, int outCap)
+{
+    return coopnet_lz_decompress(in, inLen, out, outCap);
 }
 
 void coopnet_host_notify_xp(int xp)
@@ -13120,6 +13239,310 @@ static bool coopnet_start_pending_host()
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Handing the host role over. Every friend keeps the newest copy of the world
+// (coopworld.cc) and the order in which friends take over (the "succession",
+// sent by the host every few seconds). When the host leaves -- on purpose
+// (it says so: COOP_MSG_HANDOVER, after one last copy) or not (its game is
+// gone) -- the first friend in that order loads the copy and hosts it, with
+// its own character as the player and the old host's character waiting in
+// the seat the friend had; the others reconnect to it.
+// ---------------------------------------------------------------------------
+
+static CoopSuccession g_coopSuccession;
+static bool g_coopSuccessionKnown = false;
+static bool g_coopHandoverAnnounced = false;
+static uint32_t g_coopSuccessionSentMs = 0;
+
+// The friend taking over: what it knew of its own character just before the load.
+static bool g_coopTakeoverPending = false;
+static CoopCharBlob g_coopTakeoverMine;
+static CoopInventorySync g_coopTakeoverMineSync;
+static int32_t g_coopTakeoverMineHp = 0;
+static int g_coopTakeoverConnType = 1;
+
+// A friend following the new host: where to, and when.
+static char g_coopFollowAddr[48] = "";
+static char g_coopFollowName[32] = "";
+static uint32_t g_coopFollowAtMs = 0;
+
+static void coopnet_host_send_succession(bool force)
+{
+    if (g_coopRole != CoopRole::Host) {
+        return;
+    }
+    uint32_t now = coopnet_now_ms();
+    if (!force && now - g_coopSuccessionSentMs < 3000) {
+        return;
+    }
+    g_coopSuccessionSentMs = now;
+    CoopSuccession list;
+    memset(&list, 0, sizeof(list));
+    list.connType = g_coopConnType;
+    snprintf(list.hostName, sizeof(list.hostName), "%s", obj_dude != NULL ? critter_name(obj_dude) : "Host");
+    for (int slot = 0; slot < kCoopMaxPeers && list.count < kCoopMaxPeers; slot++) {
+        if (!coopnet_world_slot_ready(slot)) {
+            continue;
+        }
+        CoopSuccessionEntry& entry = list.entries[list.count++];
+        entry.seat = slot;
+        snprintf(entry.name, sizeof(entry.name), "%s", g_coopCompanionName_[slot]);
+        snprintf(entry.addr, sizeof(entry.addr), "%s", g_coopPeerAddr_[slot]);
+    }
+    for (int index = 0; index < list.count; index++) {
+        list.youAre = index;
+        if (force) {
+            CoopSlotScope scope;
+            g_coopPeerIdx = list.entries[index].seat;
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_SUCCESSION, &list, sizeof(list));
+        } else {
+            coopnet_world_send(list.entries[index].seat, COOP_MSG_SUCCESSION, &list, sizeof(list));
+        }
+    }
+}
+
+// Host, leaving with friends still playing: one last copy of the world, the order of succession, and "I'm
+// going" to everyone, so the first friend carries on hosting. The host's own character is kept as a co-op
+// character file (COOPCHARS), to join the new host with it. False when there was nobody to hand over to.
+static bool coopnet_host_handover()
+{
+    if (g_coopRole != CoopRole::Host || obj_dude == NULL || critter_is_dead(obj_dude)) {
+        return false;
+    }
+    bool anyone = false;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        anyone = anyone || coopnet_world_slot_ready(slot);
+    }
+    if (!anyone) {
+        return false;
+    }
+    debug_printf("\nCoop-handover: the host is leaving, handing the world over\n");
+    if (coopnet_world_safe_moment()) {
+        coopworld_host_snapshot_and_flush(20000);
+    }
+    coopnet_host_send_succession(true);
+    CoopHandover note;
+    note.reserved = 0;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (coopnet_world_slot_ready(slot)) {
+            CoopSlotScope scope;
+            g_coopPeerIdx = slot;
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_HANDOVER, &note, sizeof(note));
+        }
+    }
+    // The host's character as a co-op character file: the join screen lists it.
+    char path[80];
+    coopnet_chars_ensure_dir();
+    coopnet_chars_path_for(critter_name(obj_dude), path, sizeof(path));
+    if (pc_coop_save_data(path) == 0) {
+        debug_printf("\nCoop-handover: the host's character kept as %s\n", path);
+    }
+    SDL_Delay(500);
+    return true;
+}
+
+// Client, the host is gone (it said so, or the connection died): follow the succession. True when it took
+// over the disconnect (the caller must not shut down on its own).
+static bool coopnet_client_follow_succession(const char* why)
+{
+    if (!g_coopSuccessionKnown || g_coopSuccession.count <= 0) {
+        return false;
+    }
+    const CoopSuccessionEntry& next = g_coopSuccession.entries[0];
+    if (g_coopSuccession.youAre == 0) {
+        if (!coopworld_client_has_world()) {
+            coopnet_status(COOP_STATUS_BAD, "The host left before its world reached this PC: nobody can carry on.");
+            return false;
+        }
+        // What this PC knows of its own character, before the world (and the old host's character) loads.
+        coopnet_client_build_blob(g_coopTakeoverMine, 0);
+        memset(&g_coopTakeoverMineSync, 0, sizeof(g_coopTakeoverMineSync));
+        g_coopTakeoverMineHp = 0;
+        if (g_coopCompanion != NULL) {
+            coopnet_build_inventory_snapshot(g_coopCompanion, g_coopTakeoverMineSync);
+            g_coopTakeoverMineHp = g_coopCompanion->data.critter.hp;
+        }
+        g_coopTakeoverConnType = g_coopSuccession.connType >= 1 && g_coopSuccession.connType <= 4 ? g_coopSuccession.connType : 1;
+        coopnet_status(COOP_STATUS_INFO, "%s left (%s). You are the host now: loading the world...", g_coopSuccession.hostName, why);
+        debug_printf("\nCoop-handover: taking over as the host (%s)\n", why);
+        g_coopSuccessionKnown = false;
+        g_coopClientRetrying = false;
+        g_coopAutoRejoin = false;
+        coopnet_shutdown();
+        g_coopTakeoverPending = true;
+        return true;
+    }
+    snprintf(g_coopFollowAddr, sizeof(g_coopFollowAddr), "%s", next.addr);
+    snprintf(g_coopFollowName, sizeof(g_coopFollowName), "%s", next.name);
+    coopnet_status(COOP_STATUS_INFO, "%s left (%s). %s carries on hosting: reconnecting to %s...", g_coopSuccession.hostName, why, next.name,
+        next.addr);
+    debug_printf("\nCoop-handover: following the new host %s at %s\n", next.name, next.addr);
+    g_coopSuccessionKnown = false;
+    g_coopClientRetrying = false;
+    g_coopAutoRejoin = false;
+    coopnet_shutdown();
+    g_coopFollowAtMs = coopnet_now_ms() + 4000; // the new host needs a moment to load the world
+    return true;
+}
+
+// Adds a saved inventory to a character (the player's, here), the way a friend's character gets its own.
+static void coopnet_give_inventory(Object* critter, const CoopInventorySync& sync)
+{
+    obj_inven_free(&(critter->data.inventory));
+    for (int i = 0; i < sync.itemCount; i++) {
+        Object* item = NULL;
+        if (obj_pid_new(&item, sync.items[i].pid) == -1) {
+            continue;
+        }
+        item->data.item.weapon.ammoQuantity = sync.items[i].dataA;
+        if (item_get_type(item) == ITEM_TYPE_WEAPON) {
+            item->data.item.weapon.ammoTypePid = sync.items[i].dataB;
+        }
+        item->flags |= (sync.items[i].flags & OBJECT_EQUIPPED);
+        item_add_force(critter, item, sync.items[i].quantity);
+        obj_disconnect(item, NULL); // (see coopnet_apply_companion_inventory())
+    }
+}
+
+// The friend taking over, right after the world loaded: the loaded player is the old host's character. Make
+// it this PC's own character, and keep the old host's in the seat this friend had (it gets it back by joining).
+static void coopnet_takeover_swap()
+{
+    const char* myName = g_coopTakeoverMine.name;
+    int seat = -1;
+    for (int slot = 0; slot < kCoopMaxPeers && seat == -1; slot++) {
+        if (g_coopHostCharRecord_[slot].blobLen > 0 && strcmp(g_coopHostCharRecord_[slot].name, myName) == 0) {
+            seat = slot;
+        }
+    }
+    for (int slot = 0; slot < kCoopMaxPeers && seat == -1; slot++) {
+        if (g_coopHostCharRecord_[slot].blobLen <= 0 && !g_coopHostProfileValid_[slot]) {
+            seat = slot;
+        }
+    }
+    if (seat == -1) {
+        seat = kCoopMaxPeers - 1;
+    }
+
+    // The old host's character, as a friend's saved profile.
+    CoopProfileFile old;
+    memset(&old, 0, sizeof(old));
+    old.magic = kCoopProfileMagic;
+    old.version = kCoopProfileVersion;
+    old.valid = 1;
+    old.hp = obj_dude->data.critter.hp;
+    critter_capture_body_effects(obj_dude, &old.effects);
+    coopnet_build_inventory_snapshot(obj_dude, old.sync);
+    coopnet_client_build_blob(old.character, 0);
+    char oldName[32];
+    snprintf(oldName, sizeof(oldName), "%s", critter_name(obj_dude));
+    CoopCharacter oldNumbers;
+    coopnet_build_character_msg(oldNumbers);
+
+    // This PC's character: the world's record of it (the authority), else what this PC had.
+    const CoopCharBlob& mine = g_coopHostCharRecord_[seat].blobLen > 0 ? g_coopHostCharRecord_[seat] : g_coopTakeoverMine;
+    bool loaded = false;
+    if (mine.blobLen > 0) {
+        coopnet_chars_ensure_dir();
+        DB_FILE* stream = db_fopen(kCoopCharTransferPath, "wb");
+        if (stream != NULL) {
+            db_fwrite(mine.blob, 1, static_cast<size_t>(mine.blobLen), stream);
+            db_fclose(stream);
+            loaded = pc_coop_load_data(kCoopCharTransferPath) == 0;
+        }
+    }
+    if (g_coopHostProfileValid_[seat]) {
+        coopnet_give_inventory(obj_dude, g_coopHostProfile_[seat].sync);
+        if (g_coopHostProfile_[seat].hp > 0) {
+            obj_dude->data.critter.hp = g_coopHostProfile_[seat].hp;
+        }
+        critter_restore_body_effects(obj_dude, &g_coopHostProfile_[seat].effects);
+    } else {
+        coopnet_give_inventory(obj_dude, g_coopTakeoverMineSync);
+        if (g_coopTakeoverMineHp > 0) {
+            obj_dude->data.critter.hp = g_coopTakeoverMineHp;
+        }
+    }
+    stat_recalc_derived(obj_dude);
+    proto_dude_update_gender();
+    int maxHp = stat_level(obj_dude, STAT_MAXIMUM_HIT_POINTS);
+    if (obj_dude->data.critter.hp > maxHp) {
+        obj_dude->data.critter.hp = maxHp;
+    }
+    if (obj_dude->data.critter.hp <= 0) {
+        obj_dude->data.critter.hp = 1;
+    }
+    coopnet_refresh_critter_fid(obj_dude);
+    intface_update_hit_points(false);
+    intface_update_items(false);
+    intface_update_ammo_lights();
+
+    // The old host waits in this seat. (The seats' names are this PC's from when it was a friend -- its own
+    // name in seat 1: start them afresh, or every friend coming back is told seat 1 is kept for this PC.)
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        snprintf(g_coopCompanionName_[slot], sizeof(g_coopCompanionName_[slot]), "%s", "Companion");
+    }
+    snprintf(g_coopCompanionName_[seat], sizeof(g_coopCompanionName_[seat]), "%s", oldName);
+    // Likewise the numbers kept for each seat's character: this PC's own were in seat 1.
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        g_coopCharKnown_[slot] = false;
+        g_coopCharSig_[slot] = 0;
+    }
+    g_coopCharMsg_[seat] = oldNumbers;
+    g_coopCharKnown_[seat] = true;
+    g_coopHostProfile_[seat] = old;
+    g_coopHostProfileValid_[seat] = true;
+    g_coopHostCharRecord_[seat] = old.character;
+    memset(&g_coopHostJoinBaseline_[seat], 0, sizeof(g_coopHostJoinBaseline_[seat]));
+    g_coopHostAcceptedXp_[seat] = -1;
+    debug_printf("\nCoop-handover: now playing %s (character %s), %s waits in seat %d\n", critter_name(obj_dude),
+        loaded ? "restored" : "kept", oldName, seat + 1);
+}
+
+// The main loop: the friend taking over loads the world here (a load is safe only between frames), and a
+// friend following the new host starts connecting once it had a moment.
+void coopnet_main_tick()
+{
+    if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {
+        g_coopTakeoverPending = false;
+        if (ls_world_load() != 1) {
+            coopnet_status(COOP_STATUS_BAD, "The world copy could not be loaded: nobody hosts now.");
+            debug_printf("\nCoop-handover: the world copy did not load\n");
+            return;
+        }
+        coopnet_takeover_swap();
+        g_coopPendingHostType = g_coopTakeoverConnType;
+        if (coopnet_start_pending_host()) {
+            coopnet_status(COOP_STATUS_GOOD, "You host the world now. Your friends are reconnecting.");
+            debug_printf("\nCoop-handover: hosting the world now\n");
+        }
+        return;
+    }
+    if (g_coopFollowAddr[0] != '\0' && g_coopRole == CoopRole::None && coopnet_now_ms() >= g_coopFollowAtMs) {
+        char addr[48];
+        snprintf(addr, sizeof(addr), "%s", g_coopFollowAddr);
+        g_coopFollowAddr[0] = '\0';
+        coopnet_start_client(addr, kCoopDefaultPort);
+    }
+}
+
+static void coopnet_client_note_succession(const void* payload)
+{
+    memcpy(&g_coopSuccession, payload, sizeof(g_coopSuccession));
+    g_coopSuccession.hostName[sizeof(g_coopSuccession.hostName) - 1] = '\0';
+    if (g_coopSuccession.count < 0 || g_coopSuccession.count > kCoopMaxPeers) {
+        g_coopSuccession.count = 0;
+    }
+    for (int index = 0; index < g_coopSuccession.count; index++) {
+        g_coopSuccession.entries[index].name[sizeof(g_coopSuccession.entries[index].name) - 1] = '\0';
+        g_coopSuccession.entries[index].addr[sizeof(g_coopSuccession.entries[index].addr) - 1] = '\0';
+    }
+    if (!g_coopSuccessionKnown) {
+        debug_printf("\nCoop-handover: succession known, %d friend(s), this PC is number %d\n", g_coopSuccession.count, g_coopSuccession.youAre + 1);
+    }
+    g_coopSuccessionKnown = true;
+}
+
 void coopnet_host_after_load()
 {
     if (coopnet_start_pending_host()) {
@@ -13154,6 +13577,10 @@ void coopnet_new_game_lobby()
 
 void coopnet_end_session()
 {
+    if (g_coopRole == CoopRole::Host) {
+        coopnet_host_handover();
+    }
+    coopworld_reset();
     if (g_coopRole == CoopRole::Client) {
         g_coopAutoRejoin = true;
     }

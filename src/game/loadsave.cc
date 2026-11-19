@@ -73,17 +73,21 @@ static const char* ls_save_folder()
 // Coop: pages of 10 slots (PageUp/PageDown on the load/save screen) for as many saves as wanted: page 0 is
 // SLOT01-SLOT10 as always, page n SLOTn1..; page -1 holds the autosaves (AUTO01-AUTO10, ls_autosave).
 #define LS_PAGE_AUTOSAVES (-1)
+#define LS_PAGE_WORLD (-2)
 #define LS_PAGE_LAST 98
 static int ls_page = 0;
 
 static const char* ls_slot_prefix()
 {
+    if (ls_page == LS_PAGE_WORLD) {
+        return "WRLD";
+    }
     return ls_page == LS_PAGE_AUTOSAVES ? "AUTO" : "SLOT";
 }
 
 static int ls_slot_number(int index)
 {
-    return ls_page == LS_PAGE_AUTOSAVES ? index + 1 : ls_page * 10 + index + 1;
+    return ls_page < 0 ? index + 1 : ls_page * 10 + index + 1;
 }
 
 // The autosave's own description ("AUTO: <map>"), put in by the quick save it uses.
@@ -394,6 +398,48 @@ int ls_test_quick(int slot, bool load)
     slot_cursor = savedCursor;
     quick_done = savedQuick;
     return rc;
+}
+
+// Coop: the co-op world's copy (see loadsave.h).
+static int ls_world_quick(bool load)
+{
+    int savedPage = ls_page;
+    int savedCursor = slot_cursor;
+    bool savedQuick = quick_done;
+    ls_page = LS_PAGE_WORLD;
+    slot_cursor = 0;
+    quick_done = true;
+    int rc;
+    if (load) {
+        rc = LoadGame(LOAD_SAVE_MODE_QUICK);
+    } else {
+        ls_forced_description = "CO-OP WORLD";
+        rc = SaveGame(LOAD_SAVE_MODE_QUICK);
+        ls_forced_description = NULL;
+    }
+    ls_page = savedPage;
+    slot_cursor = savedCursor;
+    quick_done = savedQuick;
+    return rc;
+}
+
+int ls_world_save()
+{
+    return ls_world_quick(false);
+}
+
+int ls_world_load()
+{
+    return ls_world_quick(true);
+}
+
+void ls_world_folder(char* out, size_t size)
+{
+    char* patchesPath = NULL;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patchesPath) || patchesPath == NULL) {
+        patchesPath = const_cast<char*>("DATA");
+    }
+    snprintf(out, size, "%s\\%s\\WRLD01", patchesPath, ls_save_folder());
 }
 
 // Coop: an autosave after a change of map -- on the AUTOSAVES page, in an empty slot or else the oldest one,

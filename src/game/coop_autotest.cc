@@ -690,7 +690,26 @@ static Object* autotest_target(const std::string& name)
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "friend_skill_ok" && w.size() >= 2) {
+    if (cmd == "mark") {
+        // mark: later wait_for lines only count what is logged from here on.
+        g_actionMark = log_position();
+        g_haveActionMark = true;
+        check_passed("mark");
+    } else if (cmd == "coop_leave") {
+        // coop_leave: this PC leaves the session the way the menu does (a host hands the world over).
+        g_actionMark = log_position();
+        g_haveActionMark = true;
+        coopnet_end_session();
+        check_passed("coop_leave");
+    } else if (cmd == "crash_exit") {
+        // crash_exit: the game is gone at once (a crash, the plug pulled): nothing is said to anyone.
+        debug_printf("\nAutotest: crash_exit\n");
+        fflush(NULL);
+        _exit(3);
+    } else if (cmd == "whoami") {
+        result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
+        check_passed("whoami");
+    } else if (cmd == "friend_skill_ok" && w.size() >= 2) {
         // friend_skill_ok <skill>: (host) as if the first friend's character just used that skill with success.
         achieve_skill_success(coopnet_get_companion_slot(0), atoi(w[1].c_str()));
         check_passed("friend_skill_ok " + w[1]);

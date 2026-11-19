@@ -26,6 +26,12 @@ int SaveGame(int mode);
 // Coop: an autosave after a change of map, on the AUTOSAVES page (AUTO01-AUTO10, the oldest replaced).
 void ls_autosave();
 int ls_test_quick(int slot, bool load);
+// Coop: the shared world's copy, WRLD01 in the save folder (never on the load/save screen): the host saves it
+// quietly and sends it to the friends; the friend who takes over as host loads it.
+int ls_world_save();
+int ls_world_load();
+// The folder of that copy (patches\<save folder>\WRLD01), and the save folder alone.
+void ls_world_folder(char* out, size_t size);
 int LoadGame(int mode);
 int isLoadingGame();
 void KillOldMaps();

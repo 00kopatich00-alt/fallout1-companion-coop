@@ -21,6 +21,7 @@
 #include "plib/gnw/crash_handler.h"
 #include "game/art.h"
 #include "game/coopnet.h"
+#include "game/coopworld.h"
 #include "game/credits.h"
 #include "game/cycle.h"
 #include "game/endgame.h"
@@ -752,6 +753,9 @@ static void main_game_loop()
         game_handle_input(keyCode, false);
 
         coopnet_poll();
+        // Coop: the shared world's copy for the friends, made at a quiet moment of the main loop.
+        coopworld_main_tick();
+        coopnet_main_tick();
 
         // Coop (Improvements: highlight): Shift held outlines the items lying about.
         improve_item_highlight();

@@ -83,6 +83,19 @@ void coopnet_host_notify_xp(int xp);
 // Host: a friend's character used a skill with success -- that friend's game counts it (achievements).
 void coopnet_host_skill_success(Object* critter, int skill);
 
+// For the shared world's copy (coopworld.cc): send to one seat (skipped, false, when its line is full), whether a
+// seat has a friend playing, the map's name, whether this is a quiet moment for a save (no fight, no conversation,
+// no screen driven by a friend), let the network breathe while waiting, and the wire's packing.
+// Main loop: handing the host role over (the friend taking over loads the world; the others reconnect).
+void coopnet_main_tick();
+bool coopnet_world_send(int slot, uint8_t type, const void* payload, uint16_t payloadLen);
+bool coopnet_world_slot_ready(int slot);
+void coopnet_world_map_name(char* out, size_t size);
+bool coopnet_world_safe_moment();
+void coopnet_world_pump();
+int coopnet_lz_pack(const uint8_t* in, int n, uint8_t* out, int cap);
+bool coopnet_lz_unpack(const uint8_t* in, int inLen, uint8_t* out, int outCap);
+
 // Client: the character screen was just closed -- skill points, perks or traits
 // may have changed, so tell the host and update the character file.
 void coopnet_on_character_screen_closed();
