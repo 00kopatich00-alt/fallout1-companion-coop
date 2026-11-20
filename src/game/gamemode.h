@@ -20,8 +20,16 @@ int game_mode_water_days();
 bool game_mode_water_pick_pending();
 void game_mode_set_water_now(int days);
 
+//   MY MAPS   your own content in this playthrough: your places on the world map, your edited copies of game
+//             maps (DATA\EDITOR\<MAP>.MAP), your characters' lines on game maps. Off: the game as it ships
+//             (the mod's own places stay). Saves from before it count as off.
+bool game_mode_my_maps();
+void game_mode_set_my_maps(bool on);
+// Your content counts now: MY MAPS is on, or the map editor is open.
+bool game_user_content();
+
 // The screen's choice, waiting for the new game (improve_reset() clears the modes before it starts).
-void game_mode_set_pending(bool hardcore, bool survival, int waterDays);
+void game_mode_set_pending(bool hardcore, bool survival, int waterDays, bool myMaps);
 void game_mode_apply_pending();
 // The new game's map is loaded: the water deadline goes into the game.
 void game_mode_new_game_started();

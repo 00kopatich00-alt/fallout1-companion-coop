@@ -1,4 +1,6 @@
 #include "game/achieve.h"
+#include "game/coopcontent.h"
+#include "game/gamemode.h"
 #include "game/npcs.h"
 #include "game/modtext.h"
 
@@ -128,7 +130,7 @@ static std::vector<std::string> npcs_split(const std::string& text, char separat
 static bool npcs_read(const char* file, NpcDef* def)
 {
     char path[COMPAT_MAX_PATH];
-    snprintf(path, sizeof(path), "EDITOR\\NPC\\%s.TXT", file);
+    snprintf(path, sizeof(path), "%s\\NPC\\%s.TXT", coopcontent_editor_dir(), file);
     DB_FILE* stream = db_fopen(path, "rt");
     if (stream == NULL) {
         return false;
@@ -269,8 +271,12 @@ static void npcs_ties_load()
         // that every map would then share.
         return;
     }
+    // Coop: your characters on a game map only in a playthrough with MY MAPS on (or in the editor).
+    if (!map_is_own_name(base.c_str()) && !game_user_content()) {
+        return;
+    }
     char path[COMPAT_MAX_PATH];
-    snprintf(path, sizeof(path), "EDITOR\\%s.NPC", base.c_str());
+    snprintf(path, sizeof(path), "%s\\%s.NPC", coopcontent_editor_dir(), base.c_str());
     DB_FILE* stream = db_fopen(path, "rt");
     if (stream == NULL) {
         return;
@@ -1077,6 +1083,10 @@ static std::string npcs_game_file(Object* critter)
 int npcs_talk_extra(Object* critter)
 {
     if (critter == NULL || FID_TYPE(critter->fid) != OBJ_TYPE_CRITTER || npcs_file_of(critter) != NULL) {
+        return 0;
+    }
+    // Coop: lines you added to the game's characters only in a playthrough with MY MAPS on (or in the editor).
+    if (!game_user_content()) {
         return 0;
     }
     std::string file = npcs_game_file(critter);

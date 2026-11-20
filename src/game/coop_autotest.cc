@@ -895,6 +895,15 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         // friend_skill_ok <skill>: (host) as if the first friend's character just used that skill with success.
         achieve_skill_success(coopnet_get_companion_slot(0), atoi(w[1].c_str()));
         check_passed("friend_skill_ok " + w[1]);
+    } else if (cmd == "places_count" && w.size() >= 2) {
+        // places_count <n>: the places of your own the world map shows now (MY MAPS decides, the mod's own always).
+        places_load();
+        int count = places_count();
+        if (count == atoi(w[1].c_str())) {
+            check_passed("places_count " + w[1]);
+        } else {
+            check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
+        }
     } else if (cmd == "game_mode" && w.size() >= 3) {
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));

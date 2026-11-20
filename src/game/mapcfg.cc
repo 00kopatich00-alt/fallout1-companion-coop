@@ -1,4 +1,6 @@
 #include "game/mapcfg.h"
+#include "game/coopcontent.h"
+#include "game/gamemode.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -86,8 +88,12 @@ static std::string mapcfg_map_base()
 static void mapcfg_read(const std::string& base, MapcfgSettings* settings)
 {
     *settings = MapcfgSettings();
+    // Coop: your settings for a game map (light, finds...) only in a playthrough with MY MAPS on (or the editor).
+    if (!map_is_own_name(base.c_str()) && !game_user_content()) {
+        return;
+    }
     char path[COMPAT_MAX_PATH];
-    snprintf(path, sizeof(path), "EDITOR\\%s.CFG", base.c_str());
+    snprintf(path, sizeof(path), "%s\\%s.CFG", coopcontent_editor_dir(), base.c_str());
     DB_FILE* stream = db_fopen(path, "rt");
     if (stream == NULL) {
         return;
