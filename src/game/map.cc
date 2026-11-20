@@ -1,8 +1,11 @@
 #include "game/map.h"
+#include "game/coopcontent.h"
+#include "game/gamemode.h"
 #include "game/npcs.h"
 #include "game/mapcfg.h"
 #include "game/mapedit.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -785,7 +788,7 @@ char* map_file_path(char* name)
         // visited it is kept in MAPS\ like any other map (its .SAV).
         size_t length = strlen(name);
         if (map_is_own_name(name) && length > 4 && compat_stricmp(name + length - 4, ".MAP") == 0) {
-            snprintf(map_path, sizeof(map_path), "EDITOR\\%s", name);
+            snprintf(map_path, sizeof(map_path), "%s\\%s", coopcontent_editor_dir(), name);
             return map_path;
         }
         // NOTE: Uppercased from "maps".
@@ -800,6 +803,15 @@ char* map_file_path(char* name)
 bool map_is_own_name(const char* name)
 {
     return compat_strnicmp(name, "MYMAP", 5) == 0;
+}
+
+bool map_is_mod_own_name(const char* name)
+{
+    if (!map_is_own_name(name) || strlen(name) < 7 || !isdigit(static_cast<unsigned char>(name[5])) || !isdigit(static_cast<unsigned char>(name[6]))) {
+        return false;
+    }
+    int number = (name[5] - '0') * 10 + (name[6] - '0');
+    return number >= 50 && number <= 79;
 }
 
 bool map_is_own()
@@ -872,6 +884,18 @@ int map_load(char* file_name)
 
     if (rc == -1) {
         file_path = map_file_path(file_name);
+        // Coop: a playthrough with MY MAPS on uses your edited copy of a game map (DATA\EDITOR\<MAP>.MAP) the
+        // first time it is visited; afterwards the map's own save is used, as for every map.
+        char editedPath[COMPAT_MAX_PATH];
+        if (!map_is_own_name(file_name) && game_user_content()) {
+            snprintf(editedPath, sizeof(editedPath), "%s\\%s", coopcontent_editor_dir(), file_name);
+            DB_FILE* edited = db_fopen(editedPath, "rb");
+            if (edited != NULL) {
+                db_fclose(edited);
+                file_path = editedPath;
+                debug_printf("\nCoop-mymaps: %s from your edited copy\n", file_name);
+            }
+        }
         stream = db_fopen(file_path, "rb");
         if (stream != NULL) {
             rc = map_load_file(stream);

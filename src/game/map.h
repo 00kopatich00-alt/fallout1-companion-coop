@@ -116,6 +116,8 @@ char* map_file_path(char* name);
 #define MAP_MOD_FIRST 50
 #define MAP_MOD_LAST 79
 bool map_is_own_name(const char* name);
+// Coop: one of the mod's own maps (MYMAP50-79: the alien caves...), always part of Fallout Fixt.
+bool map_is_mod_own_name(const char* name);
 bool map_is_own();
 // True while a map of your own is being loaded (it runs no map script).
 extern bool map_loading_own;

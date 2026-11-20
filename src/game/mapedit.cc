@@ -653,7 +653,7 @@ static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "NEW: a new empty map of your own.",
     "SAVE: saves the map (also Ctrl+S).",
     "PLAY: play-test the map (the world runs); the EDIT button brings the editor back.",
-    "WORLD: put this map on the world map: click the spot on the world map (again: it moves there). Ctrl+WORLD: take it off.",
+    "WORLD: put this map on the world map (again: it moves there). Ctrl+WORLD: take it off. On a game map: ORIGINAL - throw your copy away.",
     "ROOF: floors or roofs: the FLOOR tab's pictures paint the roof while this is on (yellow). Click again: floors.",
 };
 
@@ -869,6 +869,11 @@ static void mapedit_panel_draw()
             char text[16];
             snprintf(text, sizeof(text), "BRUSH %d", mapedit_brush);
             label = text;
+        }
+        // On a game map WORLD has nothing to do (only maps of your own go on the world map): it turns into
+        // ORIGINAL, which throws your copy of the map away.
+        if (button == BUTTON_WORLD && !map_is_own()) {
+            label = "ORIGINAL";
         }
         label = mapedit_fit(mod_text(label.c_str()), width - 2);
         text_to_buf(buf + pitch * (y + 4) + x + (width - text_width(label.c_str())) / 2, label.c_str(), width, pitch, active ? yellow : green);
@@ -1358,6 +1363,51 @@ static void mapedit_refreeze();
 static void mapedit_save();
 static bool mapedit_load_copy(const char* name);
 
+// ORIGINAL (WORLD on a game map): throws your copy of this game map away (kept as <MAP>.MAP.bak in the editor's
+// folder) and opens the game's own map again. Asks for a second click first.
+static void mapedit_revert_to_original()
+{
+    static unsigned int armedAt = 0;
+    static char armedMap[16] = "";
+    char name[16];
+    snprintf(name, sizeof(name), "%s", map_data.name);
+    std::string copy = mapedit_editor_file(name);
+    DB_FILE* probe = db_fopen(copy.c_str(), "rb");
+    if (probe == NULL) {
+        mapedit_say("Editor: this is the game's own map - there is no copy of yours to throw away.");
+        return;
+    }
+    db_fclose(probe);
+    if (strcmp(armedMap, name) != 0 || get_time() - armedAt > 6000) {
+        snprintf(armedMap, sizeof(armedMap), "%s", name);
+        armedAt = get_time();
+        char text[200];
+        snprintf(text, sizeof(text), "Editor: click ORIGINAL again to throw away your changes to %s and go back to the game's map (your copy is kept as %s.bak).", name, name);
+        mapedit_say(text);
+        return;
+    }
+    armedMap[0] = '\0';
+    char* patches = NULL;
+    std::string base = "DATA";
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches) && patches != NULL) {
+        base = patches;
+    }
+    std::string real = base + "\\" + copy;
+    remove((real + ".bak").c_str());
+    if (rename(real.c_str(), (real + ".bak").c_str()) != 0) {
+        mapedit_say("Editor: your copy could not be put aside.");
+        return;
+    }
+    map_load(name);
+    mapedit_last = NULL;
+    mapedit_undo_clear();
+    mapedit_selection.clear();
+    mapedit_refreeze();
+    char text[200];
+    snprintf(text, sizeof(text), "Editor: %s is the game's own map again (your copy: %s.bak in the editor's folder).", name, name);
+    mapedit_say(text);
+}
+
 // WORLD: puts the map of your own that is open on the world map. It is saved, the world map opens: travel to the
 // spot and click your party marker there; then the map opens again here.
 static void mapedit_put_on_world_map()
@@ -1721,7 +1771,12 @@ static void mapedit_save()
     mapedit_refreeze();
 
     char text[200];
-    snprintf(text, sizeof(text), rc == 0 ? "Editor: saved DATA\\%s" : "Editor: could not save DATA\\%s", path.c_str());
+    if (rc == 0 && !map_is_own()) {
+        // A game map: your copy, apart from the game's own; it plays only in a playthrough with MY MAPS on.
+        snprintf(text, sizeof(text), "Editor: saved your copy (DATA\\%s). The game plays it only with MY MAPS on (new game); ORIGINAL undoes it.", path.c_str());
+    } else {
+        snprintf(text, sizeof(text), rc == 0 ? "Editor: saved DATA\\%s" : "Editor: could not save DATA\\%s", path.c_str());
+    }
     display_print(text);
     if (rc == 0 && map_is_own()) {
         achieve_unlock("editor_map");
@@ -2520,6 +2575,10 @@ static void mapedit_button(int button)
         mapedit_set_on(false);
         return;
     case BUTTON_WORLD:
+        if (!map_is_own()) {
+            mapedit_revert_to_original();
+            break;
+        }
         // Ctrl+WORLD: off the world map again.
         if (keys[SDL_SCANCODE_LCTRL] != KEY_STATE_UP || keys[SDL_SCANCODE_RCTRL] != KEY_STATE_UP) {
             if (!map_is_own()) {

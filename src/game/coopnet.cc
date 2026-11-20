@@ -1,4 +1,5 @@
 #include "game/coopnet.h"
+#include "game/coopcontent.h"
 #include "game/modtext.h"
 #include "game/achieve.h"
 #include "game/coopworld.h"
@@ -308,7 +309,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 17; // 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 18; // 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -9611,6 +9612,8 @@ static void coopnet_poll_client()
                 g_coopHandoverNoted = true;
             } else if (type == COOP_MSG_WORLD_BEGIN || type == COOP_MSG_WORLD_CHUNK || type == COOP_MSG_WORLD_END) {
                 coopworld_client_message(type, payload, payloadLen);
+            } else if (type == COOP_MSG_CONTENT_BEGIN || type == COOP_MSG_CONTENT_CHUNK || type == COOP_MSG_CONTENT_END) {
+                coopcontent_client_message(type, payload, payloadLen);
             } else if (type == COOP_MSG_SKILL_DONE && payloadLen == sizeof(int32_t)) {
                 int32_t skill;
                 memcpy(&skill, payload, sizeof(skill));
@@ -10311,6 +10314,7 @@ void coopnet_poll()
     case CoopRole::Host:
         coopnet_poll_host();
         coopworld_host_tick();
+        coopcontent_host_tick();
         coopnet_host_send_succession(false);
         break;
     case CoopRole::Client:
@@ -13726,6 +13730,7 @@ void coopnet_end_session()
         coopnet_host_handover();
     }
     coopworld_reset();
+    coopcontent_reset();
     if (g_coopRole == CoopRole::Client) {
         g_coopAutoRejoin = true;
     }

@@ -1,4 +1,7 @@
 #include "game/places.h"
+#include "game/coopcontent.h"
+#include "game/gamemode.h"
+#include "game/map.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +31,10 @@ static bool places_picking = false;
 void places_load()
 {
     places_total = 0;
-    DB_FILE* stream = db_fopen(PLACES_FILE, "rt");
+    // Coop: a friend playing with the host's content reads the host's places.
+    char placesPath[64];
+    snprintf(placesPath, sizeof(placesPath), "%s\\PLACES.TXT", coopcontent_editor_dir());
+    DB_FILE* stream = db_fopen(placesPath, "rt");
     if (stream == NULL) {
         return;
     }
@@ -46,6 +52,10 @@ void places_load()
         }
         if (length == 0) {
             snprintf(place->name, sizeof(place->name), "%s", place->map);
+        }
+        // Coop: your own places only in a playthrough with MY MAPS on (or in the editor); the mod's own always.
+        if (!game_user_content() && !map_is_mod_own_name(place->map)) {
+            continue;
         }
         places_total++;
     }
