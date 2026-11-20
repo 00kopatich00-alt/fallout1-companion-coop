@@ -13593,6 +13593,24 @@ static void coopnet_takeover_swap()
         loaded ? "restored" : "kept", oldName, seat + 1);
 }
 
+void coopnet_save_player_character()
+{
+    if (obj_dude == NULL) {
+        return;
+    }
+    char path[80];
+    coopnet_chars_ensure_dir();
+    coopnet_chars_path_for(critter_name(obj_dude), path, sizeof(path));
+    if (pc_coop_save_data(path) == 0) {
+        debug_printf("\nCoop: the player's character kept as %s\n", path);
+    }
+}
+
+void coopnet_set_join_address(const char* address)
+{
+    snprintf(g_coopClientIp, sizeof(g_coopClientIp), "%s", address);
+}
+
 void coopnet_server_adopt_player()
 {
     const int seat = 0;

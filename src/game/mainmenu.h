@@ -45,6 +45,9 @@ int main_menu_pick_version(bool fixtNow);
 int main_menu_settings();
 // Coop: CO-OP on the main menu (host or join), then how friends connect (mainmenu.cc).
 int main_menu_coop();
+// Coop: a message with an OK button (main menu).
+void main_menu_message(const char* title, const char* text);
+void main_menu_no_server_world();
 int main_menu_coop_connection();
 // Coop: the GAME MODES screen before a new character (Fixt); false = back.
 bool main_menu_game_modes();

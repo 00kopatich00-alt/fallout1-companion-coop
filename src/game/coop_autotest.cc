@@ -893,6 +893,17 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         result_line("NOTE path from %d to %d: %d steps, blocked at the tile: %d", obj_dude->tile, tile, steps,
             obj_blocking_at(obj_dude, tile, obj_dude->elevation) != NULL ? 1 : 0);
         check_passed("path_len");
+    } else if (cmd == "continue_server") {
+        // continue_server: as the main menu's SERVER: CONTINUE ITS WORLD -- a server for the saved world, and join it.
+        g_actionMark = log_position();
+        g_haveActionMark = true;
+        if (!coopserver_world_exists()) {
+            check_failed("continue_server: no server world");
+        } else if (coopserver_spawn_saved_world(29999) && coopnet_start_client("127.0.0.1", 29999)) {
+            check_passed("continue_server");
+        } else {
+            check_failed("continue_server: could not start");
+        }
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
         check_passed("whoami");

@@ -27,6 +27,9 @@ const char* coopserver_save_folder();
 // A player's game: start a server on this PC for the world being played (saved first as the world copy) -- a
 // hidden copy of the game -- and join it. False when it could not be started.
 bool coopserver_spawn_for_this_world(int port);
+// Main menu: the world a server of this PC saved (SAVEGAME\WRLD01) -- is there one, and a server for it again.
+bool coopserver_world_exists();
+bool coopserver_spawn_saved_world(int port);
 // The observer (the server's own character): nothing hurts it.
 bool coopserver_protects(Object* critter);
 
