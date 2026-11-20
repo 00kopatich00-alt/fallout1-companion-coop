@@ -2809,7 +2809,17 @@ static void object_move(int index)
                 v10 = -1;
             } else {
                 obj_use_door(object, v12, 0);
-                if (object == obj_dude) {
+                // Coop: a door whose script refuses to open it (the Vault 13 door from outside, Fixt leaves it
+                // unlocked) neither opens nor starts opening: the walk stops at it -- it used to carry on and
+                // walk straight through the closed door.
+                if (!obj_is_open(v12) && !anim_busy(v12)) {
+                    obj_move_to_tile(object, object->tile, object->elevation, &temp);
+                    rect_min_bound(&dirty, &temp, &dirty);
+                    obj_set_frame(object, 0, &temp);
+                    rect_min_bound(&dirty, &temp, &dirty);
+                    sad_entry->field_20 = -1000;
+                    v10 = -1;
+                } else if (object == obj_dude) {
                     anim_auto_door_tile = v12->tile;
                     anim_auto_door_elevation = v12->elevation;
                     anim_auto_door_map = map_get_index_number();
