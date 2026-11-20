@@ -40,6 +40,7 @@ static bool hd_sheet_import = false;
 static int hd_chunk = 0;
 static bool hd_pack = false;
 static bool hd_import = false;
+static bool hd_missing_only = false;
 
 void gfx_hdtool_parse(int argc, char** argv)
 {
@@ -63,6 +64,8 @@ void gfx_hdtool_parse(int argc, char** argv)
         } else if (strcmp(argv[i], "--hd-pack") == 0) {
             // Every unpacked FRM of DATA_HD packed ("HDLZ"): the same pictures in less space.
             hd_pack = true;
+        } else if (strcmp(argv[i], "--hd-missing") == 0) {
+            hd_missing_only = true;
         } else if (strcmp(argv[i], "--hd-import") == 0) {
             hd_import = true;
         } else if (strncmp(argv[i], "--hd-dir=", 9) == 0) {
@@ -241,6 +244,13 @@ static int hd_run_export()
         for (int fid : fids) {
             if (!art_exists(fid)) {
                 continue;
+            }
+            // --hd-missing: only art that has no 2x file yet (a picture that failed before skipped its whole file).
+            if (hd_missing_only) {
+                char* artName = art_get_name(fid);
+                if (artName != NULL && std::filesystem::exists(std::string("DATA_HD\\") + artName)) {
+                    continue;
+                }
             }
             CacheEntry* handle = NULL;
             Art* art = art_ptr_lock(fid, &handle);
