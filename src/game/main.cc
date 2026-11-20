@@ -165,15 +165,12 @@ int gnw_main(int argc, char** argv)
     main_argc = argc;
     main_argv = argv;
     bool autoNewGame = false;
-<<<<<<< HEAD
     gfx_hdtool_parse(argc, argv);
     if (gfx_hdtool_active()) {
         autoNewGame = true; // no intro movies
     }
-=======
     // Coop: the main menu result to act on next without showing the menu (after a rebuild into the other version).
     int pendingRc = -1;
->>>>>>> a125d94 (Main menu: PLAY GAME, CO-OP, MAP EDITOR, EXTRAS, SETTINGS, EXIT (no F9 needed))
     for (int arg = 1; arg < argc; arg++) {
         if (compat_stricmp(argv[arg], "-fixt") == 0) {
             game_fixt_version = true;
