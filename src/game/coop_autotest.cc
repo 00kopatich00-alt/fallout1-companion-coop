@@ -792,7 +792,7 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
             if (distance > radius) {
                 continue;
             }
-            result_line("NOTE door pid %d tile %d distance %d open %d noblock %d frame %d", o->pid, o->tile, distance,
+            result_line("NOTE door pid %d art %s tile %d distance %d open %d noblock %d frame %d", o->pid, art_get_name(o->fid), o->tile, distance,
                 obj_is_open(o) ? 1 : 0, (o->flags & OBJECT_NO_BLOCK) != 0 ? 1 : 0, o->frame);
         }
         result_line("NOTE player at tile %d", obj_dude->tile);
@@ -843,6 +843,46 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
             register_end();
             check_passed("walk_through_door");
         }
+    } else if (cmd == "block_map" && w.size() >= 3) {
+        // block_map <tile> <radius>: the tiles around one, a row of text per hex row (screen left first):
+        // P player, D door, # blocked, E exit grid, r reachable by walking, . free but not reachable.
+        int center = atoi(w[1].c_str());
+        int radius = atoi(w[2].c_str());
+        int cx = center % 200;
+        int cy = center / 200;
+        for (int y = cy - radius; y <= cy + radius; y++) {
+            std::string row;
+            for (int x = cx + radius; x >= cx - radius; x--) {
+                int tile = y * 200 + x;
+                char c = '.';
+                if (x < 0 || x >= 200 || y < 0 || y >= 200) {
+                    c = ' ';
+                } else if (tile == obj_dude->tile) {
+                    c = 'P';
+                } else {
+                    Object* blocker = obj_blocking_at(obj_dude, tile, obj_dude->elevation);
+                    Proto* proto = NULL;
+                    bool door = blocker != NULL && PID_TYPE(blocker->pid) == OBJ_TYPE_SCENERY && proto_ptr(blocker->pid, &proto) != -1
+                        && proto != NULL && proto->scenery.type == SCENERY_TYPE_DOOR;
+                    bool exitGrid = false;
+                    for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL && !exitGrid; o = obj_find_next_at()) {
+                        exitGrid = o->tile == tile && o->pid >= 0x5000010 && o->pid <= 0x5000017;
+                    }
+                    if (door) {
+                        c = 'D';
+                    } else if (blocker != NULL) {
+                        c = '#';
+                    } else if (exitGrid) {
+                        c = 'E';
+                    } else if (make_path(obj_dude, obj_dude->tile, tile, NULL, 1) > 0) {
+                        c = 'r';
+                    }
+                }
+                row += c;
+            }
+            result_line("NOTE map %5d %s", y * 200 + cx, row.c_str());
+        }
+        check_passed("block_map");
     } else if (cmd == "where") {
         result_line("NOTE player at tile %d", obj_dude->tile);
         check_passed("where");

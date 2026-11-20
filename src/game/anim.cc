@@ -1812,6 +1812,13 @@ static bool anim_can_use_door(Object* critter, Object* door)
         return false;
     }
 
+    // Coop: the Vault 13 gear door (art v13secr2, outside on V13ENT and inside on VAULT13) is never walked open --
+    // nobody routes through it while it is shut. Fixt leaves it unlocked, so the walk went straight through it;
+    // it opens from its control panel (its script), and once open it is passed like any open door.
+    if (door->pid == 33554605) {
+        return false;
+    }
+
     if (FID_TYPE(critter->fid) != OBJ_TYPE_CRITTER) {
         return false;
     }
