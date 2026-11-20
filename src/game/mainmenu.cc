@@ -10,7 +10,9 @@
 #include "game/coop_autotest.h"
 #include "game/game.h"
 #include "game/gconfig.h"
+#include "game/gmovie.h"
 #include "game/gsound.h"
+#include "game/tile.h"
 #include "game/options.h"
 #include "game/palette.h"
 #include "game/version.h"
@@ -1577,6 +1579,61 @@ static int main_menu_fatal_error()
 static void main_menu_play_sound(const char* fileName)
 {
     gsound_play_sfx_file(fileName);
+}
+
+
+// Coop: MORE in the game's options (Esc during play): the settings, the improvements, achievements and help
+// without going back to the main menu. What only works after a restart says so.
+void main_menu_in_game_more()
+{
+    const bool russian = main_menu_russian();
+    const char* const labels[] = {
+        russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS",
+        russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF" : "IMPROVEMENTS",
+        russian ? "\xC4\xCE\xD1\xD2\xC8\xC6\xC5\xCD\xC8\xDF" : "ACHIEVEMENTS",
+        russian ? "\xCF\xCE\xCC\xCE\xD9\xDC" : "HELP",
+        russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+    };
+    const char* const abouts[] = {
+        russian ? "\xDF\xE7\xFB\xEA, \xF0\xE0\xE7\xEC\xE5\xF0 \xEE\xEA\xED\xE0 \xE8 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1\xE0, \xEF\xEE\xEB\xED\xFB\xE9 \xFD\xEA\xF0\xE0\xED. \xDF\xE7\xFB\xEA \xE8 \xF0\xE0\xE7\xEC\xE5\xF0 \xEC\xE5\xED\xFF\xFE\xF2\xF1\xFF \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB." : "Language, window and interface size, fullscreen. The language and the size change after the game is restarted.",
+        russian ? "\xD3\xEB\xF3\xF7\xF8\xE5\xED\xE8\xFF \xEC\xEE\xE4\xE0 (\xF0\xE0\xE1\xEE\xF2\xE0\xFE\xF2 \xE2 Fallout Fixt). \xCF\xEE\xF7\xF2\xE8 \xE2\xF1\xE5 \xE4\xE5\xE9\xF1\xF2\xE2\xF3\xFE\xF2 \xF1\xF0\xE0\xE7\xF3; \xEE\xE1\xEB\xE8\xEA \xE3\xE5\xF0\xEE\xFF, \xEA\xE0\xF0\xF2\xE8\xED\xEA\xE8 \xE8 \xE7\xE2\xF3\xEA\xE8 Fixt - \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB." : "The mod's improvements (they work in Fallout Fixt). Almost all of them work at once; the hero's look and Fixt's pictures and sounds after the game is restarted.",
+        russian ? "\xD7\xF2\xEE \xE2\xFB \xF3\xE6\xE5 \xF1\xE4\xE5\xEB\xE0\xEB\xE8 \xE2 \xEC\xEE\xE4\xE5 \xE8 \xF7\xF2\xEE \xE5\xF9\xE5 \xEC\xEE\xE6\xED\xEE." : "What you have done in the mod so far, and what is still to do.",
+        russian ? "\xD7\xF2\xEE \xFD\xF2\xEE \xE7\xE0 \xEC\xEE\xE4, \xEA\xE0\xEA \xE8\xE3\xF0\xE0\xF2\xFC \xE2\xEC\xE5\xF1\xF2\xE5, \xF1\xEF\xEE\xF1\xEE\xE1\xFB \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF, \xEA\xEB\xE0\xE2\xE8\xF8\xE8, \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0." : "What this mod is, how to play together, the ways to connect, keys, the editor.",
+        NULL,
+    };
+    const char* restartTitle = russian ? "\xCD\xD3\xC6\xC5\xCD \xCF\xC5\xD0\xC5\xC7\xC0\xCF\xD3\xD1\xCA" : "RESTART NEEDED";
+    const char* restartText = russian ? "\xD7\xE0\xF1\xF2\xFC \xE8\xE7\xEC\xE5\xED\xE5\xED\xE8\xE9 \xED\xE0\xF7\xED\xE5\xF2 \xE4\xE5\xE9\xF1\xF2\xE2\xEE\xE2\xE0\xF2\xFC \xF2\xEE\xEB\xFC\xEA\xEE \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB. \xD1\xEE\xF5\xF0\xE0\xED\xE8\xF2\xE5\xF1\xFC, \xE2\xFB\xE9\xE4\xE8\xF2\xE5 \xE2 \xE3\xEB\xE0\xE2\xED\xEE\xE5 \xEC\xE5\xED\xFE (\xE8\xEB\xE8 \xE7\xE0\xEA\xF0\xEE\xE9\xF2\xE5 \xE8\xE3\xF0\xF3) \xE8 \xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xE5\xF1\xFC \xF1\xED\xEE\xE2\xE0." : "Some of the changes only take effect after the game is restarted. Save, quit to the main menu (or close the game) and load again.";
+    int last = 0;
+    for (;;) {
+        int choice = main_menu_list(russian ? "\xC5\xD9\xC5" : "MORE", labels, abouts, 5, last);
+        last = choice >= 0 ? choice : last;
+        switch (choice) {
+        case 0: {
+            int changed = main_menu_settings();
+            if (changed == 1 || changed == 3) {
+                main_menu_message(restartTitle, restartText);
+            } else if (changed == 2) {
+                // PLAY THE INTRO: over the game, which is drawn again after it.
+                gmovie_play(MOVIE_INTRO, GAME_MOVIE_FADE_IN | GAME_MOVIE_FADE_OUT | GAME_MOVIE_PAUSE_MUSIC);
+                tile_refresh_display();
+            }
+            continue;
+        }
+        case 1:
+            if (main_menu_improvements()) {
+                main_menu_message(restartTitle, restartText);
+            }
+            continue;
+        case 2:
+            achieve_show_list();
+            continue;
+        case 3:
+            main_menu_help();
+            continue;
+        default:
+            return;
+        }
+    }
 }
 
 } // namespace fallout

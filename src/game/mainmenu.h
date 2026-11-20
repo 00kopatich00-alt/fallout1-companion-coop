@@ -55,6 +55,9 @@ int main_menu_coop();
 int main_menu_play(int* version);
 // Coop: EXTRAS: MAIN_MENU_INTRO / MAIN_MENU_CREDITS / MAIN_MENU_EXIT (after the update) or -1 for Back.
 int main_menu_extras();
+// Coop: MORE in the game's options (Esc): settings, improvements, achievements, help; warns when a change needs
+// a restart.
+void main_menu_in_game_more();
 // Coop: a message with an OK button (main menu).
 void main_menu_message(const char* title, const char* text);
 void main_menu_no_server_world();
