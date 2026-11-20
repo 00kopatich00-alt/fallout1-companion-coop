@@ -402,6 +402,20 @@ int gnw_main(int argc, char** argv)
                 if (coopChoice == -1 || connection == -1) {
                     continue;
                 }
+                if (coopChoice == 3) {
+                    // A server for the world it saved last time, and this PC joins it (the join screen, its address set).
+                    if (!coopserver_world_exists()) {
+                        mouse_show();
+                        main_menu_no_server_world();
+                        mouse_hide();
+                        continue;
+                    }
+                    if (!coopserver_spawn_saved_world(29999)) {
+                        continue;
+                    }
+                    coopnet_set_join_address("127.0.0.1");
+                    coopChoice = 2;
+                }
                 if (coopChoice != 2) {
                     coopnet_set_pending_host(connection);
                     mainMenuRc = coopChoice == 0 ? MAIN_MENU_NEW_GAME : MAIN_MENU_LOAD_GAME;

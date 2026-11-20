@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
 #include <SDL.h>
 
 #ifdef _WIN32
@@ -155,20 +157,48 @@ void coopserver_tick()
     }
 }
 
+static bool coopserver_spawn(int port, bool adopt);
+
 bool coopserver_spawn_for_this_world(int port)
 {
-#ifdef _WIN32
     if (ls_world_save() != 1) {
         debug_printf("\nCoop-server: the world could not be saved for the server\n");
         return false;
     }
+    // The player's character as a co-op character too: next time the world is continued from the main menu,
+    // the join screen has it.
+    coopnet_save_player_character();
+    return coopserver_spawn(port, true);
+}
+
+bool coopserver_world_exists()
+{
+    char folder[260];
+    ls_world_folder(folder, sizeof(folder), false);
+    std::string path = std::string(folder) + "\\SAVE.DAT";
+    FILE* stream = fopen(path.c_str(), "rb");
+    if (stream == NULL) {
+        return false;
+    }
+    fclose(stream);
+    return true;
+}
+
+bool coopserver_spawn_saved_world(int port)
+{
+    return coopserver_world_exists() && coopserver_spawn(port, false);
+}
+
+static bool coopserver_spawn(int port, bool adopt)
+{
+#ifdef _WIN32
     char exe[MAX_PATH];
     if (GetModuleFileNameA(NULL, exe, sizeof(exe)) == 0) {
         return false;
     }
     char command[MAX_PATH + 256];
-    snprintf(command, sizeof(command), "\"%s\" --coop-server --server-load=world --server-adopt --server-port=%d --coop-debug --coop-name=SERVER%s",
-        exe, port, autotest_active() ? " --server-saves=SAVETEST --server-idle=25" : "");
+    snprintf(command, sizeof(command), "\"%s\" --coop-server --server-load=world%s --server-port=%d --coop-debug --coop-name=SERVER%s%s",
+        exe, adopt ? " --server-adopt" : "", port, game_fixt_version ? " -fixt" : "", autotest_active() ? " --server-saves=SAVETEST --server-idle=25" : "");
     STARTUPINFOA startup;
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
