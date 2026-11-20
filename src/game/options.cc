@@ -17,6 +17,7 @@
 #include "game/graphlib.h"
 #include "game/gsound.h"
 #include "game/loadsave.h"
+#include "game/mainmenu.h"
 #include "game/message.h"
 #include "game/scripts.h"
 #include "game/textobj.h"
@@ -38,7 +39,8 @@ namespace fallout {
 #define PREFERENCES_WINDOW_WIDTH 640
 #define PREFERENCES_WINDOW_HEIGHT 480
 
-#define OPTIONS_WINDOW_BUTTONS_COUNT 10
+// Coop: six buttons (MORE added after PREFERENCES), each with its up and down picture.
+#define OPTIONS_WINDOW_BUTTONS_COUNT 12
 #define PRIMARY_OPTION_VALUE_COUNT 4
 #define SECONDARY_OPTION_VALUE_COUNT 2
 
@@ -427,6 +429,14 @@ int do_options()
                 // PREFERENCES
                 showPreferences = true;
                 break;
+            case KEY_UPPERCASE_M:
+            case KEY_LOWERCASE_M:
+                gsound_play_sfx_file("ib1p1xx1");
+                // FALLTHROUGH
+            case 505:
+                // Coop: MORE -- the mod's settings, improvements, achievements and help, in the game.
+                main_menu_in_game_more();
+                break;
             case KEY_PLUS:
             case KEY_EQUAL:
                 IncGamma();
@@ -517,12 +527,15 @@ static int OptnStart()
         memcpy(opbtns[index], opbmp[cycle + 1], ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width * ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].height);
     }
 
+    // Coop: one button more than the picture has room for: the window is one button (and its gap) taller.
+    const int slot = ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].height + 3;
+    const int panelHeight = ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].height + slot;
     int optionsWindowX = (screenGetWidth() - ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].width) / 2;
-    int optionsWindowY = (screenGetHeight() - ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].height) / 2 - 60;
+    int optionsWindowY = (screenGetHeight() - panelHeight) / 2 - 60;
     optnwin = win_add(optionsWindowX,
         optionsWindowY,
         ginfo[0].width,
-        ginfo[0].height,
+        panelHeight,
         256,
         WINDOW_MODAL | WINDOW_DONT_MOVE_TOP);
 
@@ -550,18 +563,37 @@ static int OptnStart()
     gmouse_set_cursor(MOUSE_CURSOR_ARROW);
 
     winbuf = win_get_buf(optnwin);
-    memcpy(winbuf, opbmp[OPTIONS_WINDOW_FRM_BACKGROUND], ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].width * ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].height);
+    // The picture down to the end of the third button's slot, that slot once more, then the rest of the picture.
+    {
+        const int width = ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].width;
+        const int height = ginfo[OPTIONS_WINDOW_FRM_BACKGROUND].height;
+        const int split = std::min(height, 17 + 3 * slot);
+        unsigned char* art = opbmp[OPTIONS_WINDOW_FRM_BACKGROUND];
+        buf_to_buf(art, width, split, width, winbuf, width);
+        buf_to_buf(art + width * (split - slot), width, slot, width, winbuf + width * split, width);
+        buf_to_buf(art + width * split, width, height - split, width, winbuf + width * (split + slot), width);
+    }
 
     text_font(103);
 
     int textY = (ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].height - text_height()) / 2 + 1;
     int buttonY = 17;
 
+    // SAVE, LOAD, PREFERENCES, MORE (the mod's), EXIT, DONE: their texts (options.msg 0-4) and button codes.
+    const int msgIndex[6] = { 0, 1, 2, -1, 3, 4 };
+    const int codes[6] = { 500, 501, 502, 505, 503, 504 };
     for (int index = 0; index < OPTIONS_WINDOW_BUTTONS_COUNT; index += 2) {
         char text[128];
 
-        const char* msg = getmsg(&optn_msgfl, &optnmesg, index / 2);
-        strcpy(text, msg);
+        if (msgIndex[index / 2] == -1) {
+            char* language = NULL;
+            bool russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+                && language != NULL && compat_stricmp(language, "russian") == 0;
+            strcpy(text, russian ? "\xC5\xD9\xC5" : "MORE");
+        } else {
+            const char* msg = getmsg(&optn_msgfl, &optnmesg, msgIndex[index / 2]);
+            strcpy(text, msg);
+        }
 
         int textX = (ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width - text_width(text)) / 2;
         if (textX < 0) {
@@ -571,7 +603,7 @@ static int OptnStart()
         text_to_buf(opbtns[index] + ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width * textY + textX, text, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, colorTable[18979]);
         text_to_buf(opbtns[index + 1] + ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width * textY + textX, text, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, colorTable[14723]);
 
-        int btn = win_register_button(optnwin, 13, buttonY, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].height, -1, -1, -1, index / 2 + 500, opbtns[index], opbtns[index + 1], NULL, 32);
+        int btn = win_register_button(optnwin, 13, buttonY, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].width, ginfo[OPTIONS_WINDOW_FRM_BUTTON_ON].height, -1, -1, -1, codes[index / 2], opbtns[index], opbtns[index + 1], NULL, 32);
         if (btn != -1) {
             win_register_button_sound_func(btn, gsound_lrg_butt_press, gsound_lrg_butt_release);
         }
