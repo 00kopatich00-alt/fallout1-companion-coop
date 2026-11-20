@@ -32,10 +32,11 @@ namespace fallout {
 #define MAIN_MENU_WINDOW_HEIGHT 480
 
 typedef enum MainMenuButton {
-    MAIN_MENU_BUTTON_INTRO,
-    MAIN_MENU_BUTTON_NEW_GAME,
-    MAIN_MENU_BUTTON_LOAD_GAME,
-    MAIN_MENU_BUTTON_CREDITS,
+    MAIN_MENU_BUTTON_PLAY,
+    MAIN_MENU_BUTTON_COOP,
+    MAIN_MENU_BUTTON_EDITOR,
+    MAIN_MENU_BUTTON_EXTRAS,
+    MAIN_MENU_BUTTON_SETTINGS,
     MAIN_MENU_BUTTON_EXIT,
     MAIN_MENU_BUTTON_COUNT,
 } MainMenuButton;
@@ -76,21 +77,25 @@ static bool main_menu_created = false;
 static unsigned int main_menu_timeout = 120000;
 
 // 0x505AA4
-// Coop: the first button is SETTINGS (O) in place of Intro, which the settings window plays now.
+// Coop: the mod's own six buttons: PLAY GAME (which Fallout, then a new game or a save; the demo), CO-OP,
+// MAP EDITOR, EXTRAS (achievements, help, update, intro, credits), SETTINGS, EXIT. (N and L still start a new
+// game and the save list straight away.)
 static int button_values[MAIN_MENU_BUTTON_COUNT] = {
-    KEY_LOWERCASE_O,
-    KEY_LOWERCASE_N,
-    KEY_LOWERCASE_L,
+    KEY_LOWERCASE_P,
     KEY_LOWERCASE_C,
+    KEY_LOWERCASE_M,
+    KEY_LOWERCASE_X,
+    KEY_LOWERCASE_S,
     KEY_LOWERCASE_E,
 };
 
 // 0x505AB8
 static int return_values[MAIN_MENU_BUTTON_COUNT] = {
+    MAIN_MENU_PLAY,
+    MAIN_MENU_COOP,
+    MAIN_MENU_EDITOR,
+    MAIN_MENU_EXTRAS,
     MAIN_MENU_OPTIONS,
-    MAIN_MENU_NEW_GAME,
-    MAIN_MENU_LOAD_GAME,
-    MAIN_MENU_CREDITS,
     MAIN_MENU_EXIT,
 };
 
@@ -152,6 +157,12 @@ int main_menu_create()
         MAIN_MENU_WINDOW_WIDTH,
         main_window_buf,
         MAIN_MENU_WINDOW_WIDTH);
+    // Coop: six buttons on a panel drawn for five: the last slot (rows 198-238) once more below it, then the
+    // panel's bottom edge (rows 239-254) -- copied from the art itself, so UPSCALED has them at 2x too.
+    buf_to_buf(background_data + MAIN_MENU_WINDOW_WIDTH * 198 + 402, 223, 41, MAIN_MENU_WINDOW_WIDTH,
+        main_window_buf + MAIN_MENU_WINDOW_WIDTH * 239 + 402, MAIN_MENU_WINDOW_WIDTH);
+    buf_to_buf(background_data + MAIN_MENU_WINDOW_WIDTH * 239 + 402, 223, 16, MAIN_MENU_WINDOW_WIDTH,
+        main_window_buf + MAIN_MENU_WINDOW_WIDTH * 280 + 402, MAIN_MENU_WINDOW_WIDTH);
     art_ptr_unlock(background_key);
 
     int oldFont = text_curr();
@@ -216,39 +227,34 @@ int main_menu_create()
 
     text_font(104);
 
+    const bool russian = main_menu_russian();
+    const char* const buttonLabels[MAIN_MENU_BUTTON_COUNT] = {
+        russian ? "\xC8\xC3\xD0\xC0\xD2\xDC" : "PLAY GAME",
+        russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP",
+        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR",
+        russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC8\xD2\xC5\xCB\xDC\xCD\xCE" : "EXTRAS",
+        russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS",
+        russian ? "\xC2\xDB\xD5\xCE\xC4" : "EXIT",
+    };
     for (int index = 0; index < MAIN_MENU_BUTTON_COUNT; index++) {
-        msg.num = 9 + index;
-        // Coop: the settings button has no text in misc.msg ("НАСТРОЙКИ" in cp1251 for Russian).
-        char settingsLabel[16];
-        if (index == 0) {
-            snprintf(settingsLabel, sizeof(settingsLabel), "%s", main_menu_russian() ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS");
-            msg.text = settingsLabel;
-        }
-        if (index == 0 || message_search(&misc_message_file, &msg)) {
-            len = text_width(msg.text);
-            text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * (42 * index - index + 46) + 520 - (len / 2),
-                msg.text,
-                MAIN_MENU_WINDOW_WIDTH - (520 - (len / 2)) - 1,
-                MAIN_MENU_WINDOW_WIDTH,
-                colorTable[21091]);
-        }
+        len = text_width(buttonLabels[index]);
+        text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * (42 * index - index + 46) + 520 - (len / 2),
+            buttonLabels[index],
+            MAIN_MENU_WINDOW_WIDTH - (520 - (len / 2)) - 1,
+            MAIN_MENU_WINDOW_WIDTH,
+            colorTable[21091]);
     }
 
-    // Coop: a small hint under the button panel for the mod menu (co-op, map editor).
+    // Coop: under the panel, which Fallout is running now (PLAY GAME or CO-OP switch it).
     text_font(103);
     {
-        // And which Fallout this is (New Game picks it).
-        const bool russian = main_menu_russian();
-        const char* hints[] = { russian ? "F9 - \xCC\xC5\xCD\xDE \xCC\xCE\xC4\xC0" : "F9 - MOD MENU",
-            game_fixt_version ? "FALLOUT FIXT" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL") };
-        for (int hint = 0; hint < 2; hint++) {
-            int hintLen = text_width(hints[hint]);
-            text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * (278 + hint * 18) + 520 - (hintLen / 2),
-                hints[hint],
-                MAIN_MENU_WINDOW_WIDTH - (520 - (hintLen / 2)) - 1,
-                MAIN_MENU_WINDOW_WIDTH,
-                colorTable[21091]);
-        }
+        const char* version = game_fixt_version ? "FALLOUT FIXT" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL");
+        int versionLen = text_width(version);
+        text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * 304 + 520 - (versionLen / 2),
+            version,
+            MAIN_MENU_WINDOW_WIDTH - (520 - (versionLen / 2)) - 1,
+            MAIN_MENU_WINDOW_WIDTH,
+            colorTable[21091]);
     }
 
     text_font(oldFont);
@@ -552,8 +558,8 @@ void main_menu_help_open(int topic)
     };
     const char* const abouts[] = {
         russian
-            ? "Fallout 1 \xE2\xE4\xE2\xEE\xE5\xEC \xE8 \xE1\xEE\xEB\xFC\xF8\xE5: \xE4\xEE 8 \xE8\xE3\xF0\xEE\xEA\xEE\xE2 \xEF\xF0\xEE\xF5\xEE\xE4\xFF\xF2 \xE8\xE3\xF0\xF3 \xE2\xEC\xE5\xF1\xF2\xE5, \xEA\xE0\xE6\xE4\xFB\xE9 \xF1\xE2\xEE\xE8\xEC \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE5\xEC, \xE2 \xEC\xE8\xF0\xE5 \xF5\xEE\xF1\xF2\xE0.\\n\xC4\xE2\xE5 \xE2\xE5\xF0\xF1\xE8\xE8 \xED\xE0 \xE2\xFB\xE1\xEE\xF0: \xEE\xF0\xE8\xE3\xE8\xED\xE0\xEB (\xEA\xE0\xEA \xE2 1997) \xE8 Fallout Fixt (\xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF \xE8 \xE4\xEE\xEF\xEE\xEB\xED\xE5\xED\xE8\xFF). \xC2\xF1\xE5 \xED\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 - \xE2 Fixt, \xE8 \xEA\xE0\xE6\xE4\xEE\xE5 \xEC\xEE\xE6\xED\xEE \xE2\xFB\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xE2 \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF\xD5.\\n\xC5\xF9\xE5: \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0 \xEA\xE0\xF0\xF2 (\xF1\xE2\xEE\xE8 \xEB\xEE\xEA\xE0\xF6\xE8\xE8 \xE8 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE8), \xE4\xE5\xEC\xEE 1997 \xE3\xEE\xE4\xE0, \xE4\xEE\xF1\xF2\xE8\xE6\xE5\xED\xE8\xFF.\\nF9 \xE2 \xE3\xEB\xE0\xE2\xED\xEE\xEC \xEC\xE5\xED\xFE - \xEC\xE5\xED\xFE \xEC\xEE\xE4\xE0; \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC \xE2\xF1\xE5\xE3\xE4\xE0 \xF2\xE0\xEC."
-            : "Fallout 1 for two and more: up to 8 players go through the game together, each with their own character, in the host's world.\nTwo versions to choose from: the Original (as in 1997) and Fallout Fixt (fixes and additions). All of the mod's extras are in Fixt, and each can be switched off in IMPROVEMENTS.\nAlso: a map editor (your own places and characters), the 1997 demo, achievements.\nF9 on the main menu: the mod menu - this help is always there.",
+            ? "Fallout 1 \xE2\xE4\xE2\xEE\xE5\xEC \xE8 \xE1\xEE\xEB\xFC\xF8\xE5: \xE4\xEE 8 \xE8\xE3\xF0\xEE\xEA\xEE\xE2 \xEF\xF0\xEE\xF5\xEE\xE4\xFF\xF2 \xE8\xE3\xF0\xF3 \xE2\xEC\xE5\xF1\xF2\xE5, \xEA\xE0\xE6\xE4\xFB\xE9 \xF1\xE2\xEE\xE8\xEC \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE5\xEC, \xE2 \xEC\xE8\xF0\xE5 \xF5\xEE\xF1\xF2\xE0.\\n\xC4\xE2\xE5 \xE2\xE5\xF0\xF1\xE8\xE8 \xED\xE0 \xE2\xFB\xE1\xEE\xF0: \xEE\xF0\xE8\xE3\xE8\xED\xE0\xEB (\xEA\xE0\xEA \xE2 1997) \xE8 Fallout Fixt (\xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF \xE8 \xE4\xEE\xEF\xEE\xEB\xED\xE5\xED\xE8\xFF). \xC2\xF1\xE5 \xED\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 - \xE2 Fixt, \xE8 \xEA\xE0\xE6\xE4\xEE\xE5 \xEC\xEE\xE6\xED\xEE \xE2\xFB\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xE2 \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF\xD5.\\n\xC5\xF9\xE5: \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0 \xEA\xE0\xF0\xF2 (\xF1\xE2\xEE\xE8 \xEB\xEE\xEA\xE0\xF6\xE8\xE8 \xE8 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE8), \xE4\xE5\xEC\xEE 1997 \xE3\xEE\xE4\xE0, \xE4\xEE\xF1\xF2\xE8\xE6\xE5\xED\xE8\xFF.\\n\xC3\xEB\xE0\xE2\xED\xEE\xE5 \xEC\xE5\xED\xFE: \xC8\xC3\xD0\xC0\xD2\xDC - \xE2\xFB\xE1\xEE\xF0 \xE2\xE5\xF0\xF1\xE8\xE8 (\xE8 \xE4\xE5\xEC\xEE); \xC4\xCE\xCF\xCE\xCB\xCD\xC8\xD2\xC5\xCB\xDC\xCD\xCE > \xCF\xCE\xCC\xCE\xD9\xDC - \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC \xE2\xF1\xE5\xE3\xE4\xE0 \xF2\xE0\xEC."
+            : "Fallout 1 for two and more: up to 8 players go through the game together, each with their own character, in the host's world.\nTwo versions to choose from: the Original (as in 1997) and Fallout Fixt (fixes and additions). All of the mod's extras are in Fixt, and each can be switched off in IMPROVEMENTS.\nAlso: a map editor (your own places and characters), the 1997 demo, achievements.\nMain menu: PLAY GAME picks the version (and the demo); EXTRAS > HELP always has this help.",
         russian
             ? "\xD5\xEE\xF1\xF2: \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2 > \xD1\xCE\xC7\xC4\xC0\xD2\xDC (\xED\xEE\xE2\xE0\xFF \xE8\xE3\xF0\xE0 \xE8\xEB\xE8 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE5), \xE7\xE0\xF2\xE5\xEC \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5, \xEA\xE0\xEA \xE4\xF0\xF3\xE7\xFC\xFF \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE0\xF2\xF1\xFF. \xC4\xF0\xF3\xE3: \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2 > \xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF, \xF1\xEE\xE7\xE4\xE0\xE9\xF2\xE5 \xE8\xEB\xE8 \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE0 \xE8 \xE2\xE2\xE5\xE4\xE8\xF2\xE5 \xE0\xE4\xF0\xE5\xF1 \xF5\xEE\xF1\xF2\xE0 (\xE8\xEB\xE8 F1 \xE2 \xF1\xEF\xE8\xF1\xEA\xE5 \xE4\xEE\xEC\xE0\xF8\xED\xE5\xE9 \xF1\xE5\xF2\xE8).\\n\xCC\xE8\xF0, \xF1\xFE\xE6\xE5\xF2 \xE8 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xFF - \xF3 \xF5\xEE\xF1\xF2\xE0. \xD5\xEE\xF1\xF2 \xEC\xEE\xE6\xE5\xF2 \xF3\xE6\xE5 \xE8\xE3\xF0\xE0\xF2\xFC: F9 \xE2 \xE8\xE3\xF0\xE5 \xEE\xF2\xEA\xF0\xFB\xE2\xE0\xE5\xF2 \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0 \xE2 \xEB\xFE\xE1\xEE\xE9 \xEC\xEE\xEC\xE5\xED\xF2."
             : "Host: CO-OP > HOST (a new game or a save), then pick how friends will connect. Friend: CO-OP > JOIN, make or pick a character and type the host's address (or press F1 on a game in the home network list).\nThe world, story and saves are the host's. The host can already be playing: F9 in the game opens the co-op screen at any time.",
@@ -565,8 +571,8 @@ void main_menu_help_open(int topic)
             ? "F9 - \xFD\xEA\xF0\xE0\xED \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE0: \xF1\xEE\xF1\xF2\xEE\xFF\xED\xE8\xE5, \xE0\xE4\xF0\xE5\xF1\xE0, \xE4\xF0\xF3\xE3\xEE\xE9 \xF1\xEF\xEE\xF1\xEE\xE1 \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF (C), \xF0\xE5\xE6\xE8\xEC \xF1\xEC\xE5\xF0\xF2\xE8 (D), \xEF\xEE\xEC\xEE\xF9\xFC (F5).\\nT - \xF7\xE0\xF2 \xF1 \xE4\xF0\xF3\xE7\xFC\xFF\xEC\xE8 (Enter - \xEE\xF2\xEF\xF0\xE0\xE2\xE8\xF2\xFC).\\n\xD1\xEF\xE8\xF1\xEE\xEA \xE8\xE3\xF0\xEE\xEA\xEE\xE2 - \xE2 \xEB\xE5\xE2\xEE\xEC \xE2\xE5\xF0\xF5\xED\xE5\xEC \xF3\xE3\xEB\xF3.\\n\xD1\xEC\xE5\xF0\xF2\xFC: \xEF\xEE \xF3\xEC\xEE\xEB\xF7\xE0\xED\xE8\xFE \xEF\xEE\xE3\xE8\xE1 \xEE\xE4\xE8\xED - \xEA\xEE\xED\xE5\xF6 \xE4\xEB\xFF \xE2\xF1\xE5\xF5; \xEC\xEE\xE6\xED\xEE \xE2\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xEE\xEA\xEE\xED\xF7\xE0\xF2\xE5\xEB\xFC\xED\xF3\xFE \xF1\xEC\xE5\xF0\xF2\xFC \xE4\xF0\xF3\xE7\xE5\xE9 (D) \xE8 \xEF\xEE\xE4\xFA\xE5\xEC \xEF\xE0\xE2\xF8\xE8\xF5 (\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF)."
             : "F9: the co-op screen - status, addresses, another way to connect (C), death mode (D), help (F5).\nT: chat with your friends (Enter sends).\nThe player list: top left.\nDeath: by default one dies, it is over for all; permadeath for friends (D) and reviving the fallen (IMPROVEMENTS) can be switched on.",
         russian
-            ? "\xCC\xCE\xC4 > \xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2. \xC2\xEA\xEB\xE0\xE4\xEA\xE8 \xF1\xE2\xE5\xF0\xF5\xF3 (\xC7\xC5\xCC\xCB\xDF, \xD1\xD2\xC5\xCD\xDB, \xC2\xC5\xD9\xC8, \xCF\xD0\xC5\xC4\xCC\xC5\xD2\xDB, \xCB\xDE\xC4\xC8, \xC2\xDB\xD5\xCE\xC4\xDB, \xCD\xC0\xC1\xCE\xD0\xDB) - \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xEA\xE0\xF0\xF2\xE8\xED\xEA\xF3 \xE8 \xF9\xE5\xEB\xEA\xE0\xE9\xF2\xE5 \xEF\xEE \xEA\xE0\xF0\xF2\xE5. \xCF\xF0\xE0\xE2\xE0\xFF \xEA\xED\xEE\xEF\xEA\xE0 \xF1\xF2\xE8\xF0\xE0\xE5\xF2. \xCD\xC0\xC1\xCE\xD0\xDB - \xE3\xEE\xF2\xEE\xE2\xFB\xE5 \xEF\xE0\xEB\xE0\xF2\xEA\xE8, \xEA\xEE\xF1\xF2\xF0\xFB, \xEA\xE0\xEC\xED\xE8 \xE8 \xF2.\xEF.\\n\xCA\xED\xEE\xEF\xEA\xE8: \xCF\xCE\xD1\xD2\xC0\xC2\xC8\xD2\xDC, \xD1\xD2\xC5\xD0\xC5\xD2\xDC, \xC4\xC2\xC8\xC3\xC0\xD2\xDC, \xCF\xCE\xC2\xC5\xD0\xCD\xD3\xD2\xDC, NPC (\xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6 \xE8 \xE4\xE8\xE0\xEB\xEE\xE3), \xCE\xD2\xCC\xC5\xCD\xC0, \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC, \xC8\xC3\xD0\xC0\xD2\xDC (\xEF\xF0\xEE\xE2\xE5\xF0\xEA\xE0), \xC5\xD9\xC5 (\xF1\xF2\xE0\xF0\xF2, \xE2\xFB\xF5\xEE\xE4\xFB, \xEC\xE5\xF1\xF2\xEE \xED\xE0 \xEA\xE0\xF0\xF2\xE5 \xEC\xE8\xF0\xE0).\\nTab - \xE2\xF1\xFF \xEA\xE0\xF0\xF2\xE0. Ctrl+Z / Ctrl+Y - \xEE\xF2\xEC\xE5\xED\xE0 / \xEF\xEE\xE2\xF2\xEE\xF0. F1 - \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC."
-            : "MOD MENU > MAP EDITOR. The tabs on top (GROUND, WALLS, THINGS, ITEMS, PEOPLE, EXITS, KITS): pick a picture and click the map. Right click erases. KITS: ready-made tents, campfires, rocks and more.\nButtons: PLACE, ERASE, MOVE, TURN, NPC (a character and their dialogue), UNDO, SAVE, PLAY (try it out), MORE (start, exits, your place on the world map).\nTab: the whole map. Ctrl+Z / Ctrl+Y: undo / redo. F1: this help.",
+            ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2 \xE2 \xE3\xEB\xE0\xE2\xED\xEE\xEC \xEC\xE5\xED\xFE. \xC2\xEA\xEB\xE0\xE4\xEA\xE8 \xF1\xE2\xE5\xF0\xF5\xF3 (\xC7\xC5\xCC\xCB\xDF, \xD1\xD2\xC5\xCD\xDB, \xC2\xC5\xD9\xC8, \xCF\xD0\xC5\xC4\xCC\xC5\xD2\xDB, \xCB\xDE\xC4\xC8, \xC2\xDB\xD5\xCE\xC4\xDB, \xCD\xC0\xC1\xCE\xD0\xDB) - \xE2\xFB\xE1\xE5\xF0\xE8\xF2\xE5 \xEA\xE0\xF0\xF2\xE8\xED\xEA\xF3 \xE8 \xF9\xE5\xEB\xEA\xE0\xE9\xF2\xE5 \xEF\xEE \xEA\xE0\xF0\xF2\xE5. \xCF\xF0\xE0\xE2\xE0\xFF \xEA\xED\xEE\xEF\xEA\xE0 \xF1\xF2\xE8\xF0\xE0\xE5\xF2. \xCD\xC0\xC1\xCE\xD0\xDB - \xE3\xEE\xF2\xEE\xE2\xFB\xE5 \xEF\xE0\xEB\xE0\xF2\xEA\xE8, \xEA\xEE\xF1\xF2\xF0\xFB, \xEA\xE0\xEC\xED\xE8 \xE8 \xF2.\xEF.\\n\xCA\xED\xEE\xEF\xEA\xE8: \xCF\xCE\xD1\xD2\xC0\xC2\xC8\xD2\xDC, \xD1\xD2\xC5\xD0\xC5\xD2\xDC, \xC4\xC2\xC8\xC3\xC0\xD2\xDC, \xCF\xCE\xC2\xC5\xD0\xCD\xD3\xD2\xDC, NPC (\xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6 \xE8 \xE4\xE8\xE0\xEB\xEE\xE3), \xCE\xD2\xCC\xC5\xCD\xC0, \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC, \xC8\xC3\xD0\xC0\xD2\xDC (\xEF\xF0\xEE\xE2\xE5\xF0\xEA\xE0), \xC5\xD9\xC5 (\xF1\xF2\xE0\xF0\xF2, \xE2\xFB\xF5\xEE\xE4\xFB, \xEC\xE5\xF1\xF2\xEE \xED\xE0 \xEA\xE0\xF0\xF2\xE5 \xEC\xE8\xF0\xE0).\\nTab - \xE2\xF1\xFF \xEA\xE0\xF0\xF2\xE0. Ctrl+Z / Ctrl+Y - \xEE\xF2\xEC\xE5\xED\xE0 / \xEF\xEE\xE2\xF2\xEE\xF0. F1 - \xFD\xF2\xE0 \xEF\xEE\xEC\xEE\xF9\xFC."
+            : "MAP EDITOR on the main menu. The tabs on top (GROUND, WALLS, THINGS, ITEMS, PEOPLE, EXITS, KITS): pick a picture and click the map. Right click erases. KITS: ready-made tents, campfires, rocks and more.\nButtons: PLACE, ERASE, MOVE, TURN, NPC (a character and their dialogue), UNDO, SAVE, PLAY (try it out), MORE (start, exits, your place on the world map).\nTab: the whole map. Ctrl+Z / Ctrl+Y: undo / redo. F1: this help.",
         russian
             ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8 > \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF (\xF0\xE0\xE1\xEE\xF2\xE0\xFE\xF2 \xE2 Fallout Fixt): \xE4\xE2\xE5\xF0\xE8, \xEE\xF2\xF2\xE0\xEB\xEA\xE8\xE2\xE0\xED\xE8\xE5, \xEF\xEE\xEF\xEE\xEB\xED\xE5\xED\xE8\xE5 \xF2\xEE\xF0\xE3\xEE\xE2\xF6\xE5\xE2, \xF0\xEE\xF1\xF2 \xF1\xEF\xF3\xF2\xED\xE8\xEA\xEE\xE2, \xE8\xE3\xF0\xE0 \xEF\xEE\xF1\xEB\xE5 \xEA\xEE\xED\xF6\xEE\xE2\xEA\xE8, \xC2\xC7\xDF\xD2\xDC \xC2\xD1\xC5, \xEF\xEE\xE4\xF1\xE2\xE5\xF2\xEA\xE0 \xEF\xF0\xE5\xE4\xEC\xE5\xF2\xEE\xE2.\\n\xD0\xE5\xE6\xE8\xEC\xFB: \xEA\xF0\xE5\xEF\xEA\xE8\xE5 \xE2\xF0\xE0\xE3\xE8 (2x \xE7\xE4\xEE\xF0\xEE\xE2\xFC\xFF), \xE2\xFB\xE6\xE8\xE2\xE0\xED\xE8\xE5 (\xE3\xEE\xEB\xEE\xE4 \xE8 \xE6\xE0\xE6\xE4\xE0, \xEC\xFF\xE3\xEA\xEE), \xEF\xEE\xE4\xFA\xE5\xEC \xEF\xE0\xE2\xF8\xE8\xF5 \xE8 \xEE\xEA\xEE\xED\xF7\xE0\xF2\xE5\xEB\xFC\xED\xE0\xFF \xF1\xEC\xE5\xF0\xF2\xFC \xE2 \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2\xE5.\\n\xCD\xE0\xE2\xE5\xE4\xE8\xF2\xE5 \xED\xE0 \xF1\xF2\xF0\xEE\xEA\xF3 - \xE2\xED\xE8\xE7\xF3 \xED\xE0\xEF\xE8\xF1\xE0\xED\xEE, \xF7\xF2\xEE \xEE\xED\xE0 \xE4\xE5\xEB\xE0\xE5\xF2."
             : "SETTINGS > IMPROVEMENTS (they work in Fallout Fixt): doors, push, merchants restocking, companions levelling, playing on after the ending, Take All, item highlight.\nModes: tough enemies (2x hit points), survival (hunger and thirst, mild), reviving the fallen and permadeath in co-op.\nPoint at a row: the bottom of the screen says what it does.",
@@ -687,49 +693,119 @@ static bool main_menu_update()
     return true;
 }
 
-// Coop: the mod menu (F9): co-op and the map editor now, more later. Returns the main menu result of the
-// chosen entry, or -1 for Back (or Escape).
-static int main_menu_mod_menu()
+// Coop: EXTRAS on the main menu: achievements, help and the update stay in here; the intro, the credits (and the
+// update, which closes the game) return the main menu result to act on, -1 for Back.
+int main_menu_extras()
 {
     const bool russian = main_menu_russian();
     const char* const labels[] = {
-        russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP",
-        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR",
-        russian ? "\xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0" : "PLAY THE DEMO",
         russian ? "\xC4\xCE\xD1\xD2\xC8\xC6\xC5\xCD\xC8\xDF" : "ACHIEVEMENTS",
         russian ? "\xCF\xCE\xCC\xCE\xD9\xDC" : "HELP",
-        russian ? "\xCE\xC1\xCD\xCE\xC2\xCB\xC5\xCD\xC8\xC5" : "UPDATE",
+        russian ? "\xCE\xC1\xCD\xCE\xC2\xCB\xC5\xCD\xC8\xC5" : "CHECK FOR AN UPDATE",
+        russian ? "\xC2\xD1\xD2\xD3\xCF\xC8\xD2\xC5\xCB\xDC\xCD\xDB\xC9 \xD0\xCE\xCB\xC8\xCA" : "WATCH THE INTRO",
+        russian ? "\xD2\xC8\xD2\xD0\xDB" : "CREDITS",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
-        russian ? "\xC8\xE3\xF0\xE0\xF2\xFC \xE2\xEC\xE5\xF1\xF2\xE5 \xF1 \xE4\xF0\xF3\xE7\xFC\xFF\xEC\xE8: \xF1\xEE\xE7\xE4\xE0\xF2\xFC \xE8\xE3\xF0\xF3 \xE8\xEB\xE8 \xEF\xF0\xE8\xF1\xEE\xE5\xE4\xE8\xED\xE8\xF2\xFC\xF1\xFF." : "Play together with friends: host a game or join one.",
-        russian ? "\xD1\xE2\xEE\xE8 \xEA\xE0\xF0\xF2\xFB, \xEB\xEE\xEA\xE0\xF6\xE8\xE8 \xED\xE0 \xEA\xE0\xF0\xF2\xE5 \xEC\xE8\xF0\xE0 \xE8 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE8 \xF1 \xE4\xE8\xE0\xEB\xEE\xE3\xE0\xEC\xE8." : "Your own maps, places on the world map, and characters with dialogue.",
-        russian ? "\xC4\xE5\xEC\xEE\xE2\xE5\xF0\xF1\xE8\xFF Fallout 1997 \xE3\xEE\xE4\xE0: \xD1\xE2\xE0\xEB\xEA\xE0, \xEE\xF2\xE4\xE5\xEB\xFC\xED\xFB\xE9 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6." : "The 1997 Fallout demo: Junktown (Scrapheap), its own character.",
         russian ? "\xD7\xF2\xEE \xE2\xFB \xF3\xE6\xE5 \xF1\xE4\xE5\xEB\xE0\xEB\xE8 \xE2 \xEC\xEE\xE4\xE5 \xE8 \xF7\xF2\xEE \xE5\xF9\xE5 \xEC\xEE\xE6\xED\xEE." : "What you have done in the mod so far, and what is still to do.",
         russian ? "\xD7\xF2\xEE \xFD\xF2\xEE \xE7\xE0 \xEC\xEE\xE4, \xEA\xE0\xEA \xE8\xE3\xF0\xE0\xF2\xFC \xE2\xEC\xE5\xF1\xF2\xE5, \xF1\xEF\xEE\xF1\xEE\xE1\xFB \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF, \xEA\xEB\xE0\xE2\xE8\xF8\xE8, \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0." : "What this mod is, how to play together, the ways to connect, keys, the editor.",
         russian ? "\xCF\xF0\xEE\xE2\xE5\xF0\xE8\xF2\xFC, \xE2\xFB\xF8\xEB\xE0 \xEB\xE8 \xED\xEE\xE2\xE0\xFF \xE2\xE5\xF0\xF1\xE8\xFF \xEC\xEE\xE4\xE0, \xE8 \xF3\xF1\xF2\xE0\xED\xEE\xE2\xE8\xF2\xFC \xE5\xE5. \xD1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xFF \xE8 \xE2\xE0\xF8\xE8 \xEA\xE0\xF0\xF2\xFB \xEE\xF1\xF2\xE0\xED\xF3\xF2\xF1\xFF." : "See whether a new version of the mod is out, and install it. Saves and your own maps stay.",
+        russian ? "\xC2\xF1\xF2\xF3\xEF\xE8\xF2\xE5\xEB\xFC\xED\xFB\xE9 \xF0\xEE\xEB\xE8\xEA Fallout 1997 \xE3\xEE\xE4\xE0." : "The intro movie of Fallout (1997).",
+        russian ? "\xCA\xF2\xEE \xF1\xE4\xE5\xEB\xE0\xEB Fallout. Shift + \xEA\xEB\xE8\xEA - \xF6\xE8\xF2\xE0\xF2\xFB." : "Who made Fallout.",
         NULL,
     };
-    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -3, -4, -1 };
     int last = 0;
     for (;;) {
-        int choice = main_menu_list(russian ? "\xCC\xC5\xCD\xDE \xCC\xCE\xC4\xC0" : "MOD MENU", labels, abouts, 7, last);
+        int choice = main_menu_list(russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC8\xD2\xC5\xCB\xDC\xCD\xCE" : "EXTRAS", labels, abouts, 6, last);
         last = choice >= 0 ? choice : last;
-        if (choice >= 0 && results[choice] == -2) {
+        switch (choice) {
+        case 0:
             achieve_show_list();
             continue;
-        }
-        if (choice >= 0 && results[choice] == -3) {
+        case 1:
             main_menu_help();
             continue;
-        }
-        if (choice >= 0 && results[choice] == -4) {
+        case 2:
             if (main_menu_update()) {
                 return MAIN_MENU_EXIT;
             }
             continue;
+        case 3:
+            return MAIN_MENU_INTRO;
+        case 4:
+            return MAIN_MENU_CREDITS;
+        default:
+            return -1;
         }
-        return choice >= 0 ? results[choice] : -1;
+    }
+}
+
+// Coop: F9 on the main menu (not shown anywhere): the old mod menu's entries in their old order. Returns the main
+// menu result, or -1.
+static int main_menu_quick_list()
+{
+    const char* const labels[] = { "CO-OP", "MAP EDITOR", "THE 1997 DEMO", "ACHIEVEMENTS", "HELP", "UPDATE", "BACK" };
+    const int results[] = { MAIN_MENU_COOP, MAIN_MENU_EDITOR, MAIN_MENU_DEMO, -2, -3, -4, -1 };
+    for (;;) {
+        int choice = main_menu_list("F9", labels, NULL, 7, 0);
+        int result = choice >= 0 ? results[choice] : -1;
+        if (result == -2) {
+            achieve_show_list();
+        } else if (result == -3) {
+            main_menu_help();
+        } else if (result == -4) {
+            if (main_menu_update()) {
+                return MAIN_MENU_EXIT;
+            }
+        } else {
+            return result;
+        }
+    }
+}
+
+// Coop: PLAY GAME: which Fallout (the original, Fallout Fixt, the 1997 demo), then a new game or a save. *version
+// comes in as the one running now (0 original, 1 Fixt) and goes out as the one picked. Returns 0 new game, 1 load
+// a game, 2 the demo, -1 Back.
+int main_menu_play(int* version)
+{
+    const bool russian = main_menu_russian();
+    int picked = *version;
+    for (;;) {
+        const char* const versionLabels[] = {
+            *version == 0 ? (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB (\xD1\xC5\xC9\xD7\xC0\xD1)" : "ORIGINAL (NOW)") : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL"),
+            *version == 1 ? (russian ? "FALLOUT FIXT (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT (NOW)") : "FALLOUT FIXT",
+            russian ? "\xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0" : "THE 1997 DEMO",
+            russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+        };
+        const char* const versionAbouts[] = {
+            russian ? "Fallout \xEA\xE0\xEA \xE2 1997 \xE3\xEE\xE4\xF3 (\xF1 \xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF\xEC\xE8 \xEE\xF8\xE8\xE1\xEE\xEA). \xCD\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 \xE2\xFB\xEA\xEB\xFE\xF7\xE5\xED\xFB." : "Fallout as in 1997 (with bug fixes). The mod's extras are off.",
+            russian ? "Fallout Fixt: \xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF, \xE2\xFB\xF0\xE5\xE7\xE0\xED\xED\xFB\xE9 \xEA\xEE\xED\xF2\xE5\xED\xF2 \xE8 \xE2\xF1\xE5 \xED\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 (\xE8\xF5 \xEC\xEE\xE6\xED\xEE \xE2\xFB\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xE2 \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF\xD5)." : "Fallout Fixt: fixes, restored content and all of the mod's extras (each can be switched off in IMPROVEMENTS).",
+            russian ? "\xC4\xE5\xEC\xEE\xE2\xE5\xF0\xF1\xE8\xFF Fallout 1997 \xE3\xEE\xE4\xE0: \xD1\xE2\xE0\xEB\xEA\xE0, \xEE\xF2\xE4\xE5\xEB\xFC\xED\xFB\xE9 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6. \xCD\xE0\xF7\xE8\xED\xE0\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3." : "The 1997 Fallout demo: Junktown (Scrapheap), its own character. It starts right away.",
+            NULL,
+        };
+        int choice = main_menu_list(russian ? "\xCA\xC0\xCA\xCE\xC9 FALLOUT?" : "WHICH FALLOUT?", versionLabels, versionAbouts, 4, picked);
+        if (choice < 0 || choice == 3) {
+            return -1;
+        }
+        if (choice == 2) {
+            return 2;
+        }
+        picked = choice;
+        const char* const startLabels[] = {
+            russian ? "\xCD\xCE\xC2\xC0\xDF \xC8\xC3\xD0\xC0" : "NEW GAME",
+            russian ? "\xC7\xC0\xC3\xD0\xD3\xC7\xC8\xD2\xDC \xC8\xC3\xD0\xD3" : "LOAD A GAME",
+            russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+        };
+        const char* const startAbouts[] = {
+            russian ? "\xCD\xEE\xE2\xFB\xE9 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6, \xF1 \xF1\xE0\xEC\xEE\xE3\xEE \xED\xE0\xF7\xE0\xEB\xE0. \xC5\xF1\xEB\xE8 \xE2\xFB\xE1\xF0\xE0\xED\xE0 \xE4\xF0\xF3\xE3\xE0\xFF \xE2\xE5\xF0\xF1\xE8\xFF, \xE8\xE3\xF0\xE0 \xF1\xED\xE0\xF7\xE0\xEB\xE0 \xEF\xE5\xF0\xE5\xF1\xF2\xF0\xEE\xE8\xF2\xF1\xFF \xED\xE0 \xED\xE5\xE5 (\xED\xE5\xF1\xEA\xEE\xEB\xFC\xEA\xEE \xF1\xE5\xEA\xF3\xED\xE4)." : "A new character, from the very start. When another version is picked, the game first rebuilds itself on it (a few seconds).",
+            russian ? "\xCE\xE4\xED\xEE \xE8\xE7 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE9 \xFD\xF2\xEE\xE9 \xE2\xE5\xF0\xF1\xE8\xE8." : "One of this version's saves.",
+            NULL,
+        };
+        int start = main_menu_list(choice == 1 ? "FALLOUT FIXT" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL"), startLabels, startAbouts, 3, 0);
+        if (start == 0 || start == 1) {
+            *version = choice;
+            return start;
+        }
     }
 }
 
@@ -855,8 +931,8 @@ int main_menu_pick_version(bool fixtNow)
 {
     const bool russian = main_menu_russian();
     const char* const labels[] = {
-        fixtNow ? (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL") : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB *" : "ORIGINAL *"),
-        fixtNow ? "FALLOUT FIXT *" : "FALLOUT FIXT",
+        fixtNow ? (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL") : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB (\xD1\xC5\xC9\xD7\xC0\xD1)" : "ORIGINAL (NOW)"),
+        fixtNow ? (russian ? "FALLOUT FIXT (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT (NOW)") : "FALLOUT FIXT",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
@@ -864,7 +940,7 @@ int main_menu_pick_version(bool fixtNow)
         russian ? "Fallout Fixt: \xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF, \xE2\xFB\xF0\xE5\xE7\xE0\xED\xED\xFB\xE9 \xEA\xEE\xED\xF2\xE5\xED\xF2 \xE8 \xE2\xF1\xE5 \xED\xEE\xE2\xF8\xE5\xF1\xF2\xE2\xE0 \xEC\xEE\xE4\xE0 (\xE8\xF5 \xEC\xEE\xE6\xED\xEE \xE2\xFB\xEA\xEB\xFE\xF7\xE8\xF2\xFC \xE2 \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF\xD5)." : "Fallout Fixt: fixes, restored content and all of the mod's extras (each can be switched off in IMPROVEMENTS).",
         NULL,
     };
-    int choice = main_menu_list(russian ? "\xCA\xC0\xCA\xCE\xC9 FALLOUT?  (* = \xD1\xC5\xC9\xD7\xC0\xD1)" : "WHICH FALLOUT?  (* = NOW)", labels, abouts, 3, fixtNow ? 1 : 0);
+    int choice = main_menu_list(russian ? "\xCA\xC0\xCA\xCE\xC9 FALLOUT?" : "WHICH FALLOUT?", labels, abouts, 3, fixtNow ? 1 : 0);
     return choice == 0 || choice == 1 ? choice : -1;
 }
 
@@ -1175,6 +1251,7 @@ int main_menu_coop()
 {
     bool russian = main_menu_russian();
     const char* const labels[] = {
+        game_fixt_version ? (russian ? "\xC8\xC3\xD0\xC0: FALLOUT FIXT (\xD1\xCC\xC5\xCD\xC8\xD2\xDC)" : "GAME: FALLOUT FIXT (SWITCH)") : (russian ? "\xC8\xC3\xD0\xC0: \xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB (\xD1\xCC\xC5\xCD\xC8\xD2\xDC)" : "GAME: ORIGINAL (SWITCH)"),
         russian ? "\xD1\xCE\xC7\xC4\xC0\xD2\xDC: \xCD\xCE\xC2\xC0\xDF \xC8\xC3\xD0\xC0" : "HOST: NEW GAME",
         russian ? "\xD1\xCE\xC7\xC4\xC0\xD2\xDC: \xC7\xC0\xC3\xD0\xD3\xC7\xC8\xD2\xDC \xC8\xC3\xD0\xD3" : "HOST: LOAD A SAVE",
         russian ? "\xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF" : "JOIN A FRIEND",
@@ -1182,6 +1259,7 @@ int main_menu_coop()
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
+        russian ? "\xCA\xE0\xEA\xEE\xE9 Fallout \xF5\xEE\xF1\xF2\xE8\xF2\xFC: \xEE\xF0\xE8\xE3\xE8\xED\xE0\xEB \xE8\xEB\xE8 Fallout Fixt. \xC4\xF0\xF3\xE7\xFC\xFF \xE8\xE3\xF0\xE0\xFE\xF2 \xE2 \xE2\xE5\xF0\xF1\xE8\xE8 \xF5\xEE\xF1\xF2\xE0." : "Which Fallout to host: the original or Fallout Fixt. Friends play the host's version.",
         NULL,
         NULL,
         NULL,
@@ -1189,8 +1267,11 @@ int main_menu_coop()
                 : "The world a server on this PC kept (a server is started in a game: F9, then V). The hidden server starts again with that world and you join it like your friends do, with your character. It closes itself 10 minutes after the last player leaves.",
         NULL,
     };
-    int choice = main_menu_list(russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP", labels, abouts, 5, 0);
-    return choice >= 0 && choice <= 3 ? choice : -1;
+    int choice = main_menu_list(russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP", labels, abouts, 6, 1);
+    if (choice == 0) {
+        return 4;
+    }
+    return choice >= 1 && choice <= 4 ? choice - 1 : -1;
 }
 
 // Coop: a message with an OK (main menu).
@@ -1413,11 +1494,6 @@ int main_menu_loop()
                 main_menu_play_sound("nmselec1");
 
                 rc = return_values[buttonIndex];
-
-                if (buttonIndex == MAIN_MENU_BUTTON_CREDITS && (keys[SDL_SCANCODE_RSHIFT] != KEY_STATE_UP || keys[SDL_SCANCODE_LSHIFT] != KEY_STATE_UP)) {
-                    rc = MAIN_MENU_QUOTES;
-                }
-
                 break;
             }
         }
@@ -1431,10 +1507,24 @@ int main_menu_loop()
             } else if (keyCode == KEY_MINUS || keyCode == KEY_UNDERSCORE) {
                 DecGamma();
             } else if (keyCode == KEY_F9) {
-                // Coop: the mod menu (co-op, map editor); Back returns here.
+                // Coop: the old mod menu's order, unlisted (F9 then 1 co-op, 2 map editor, 3 the demo, 4
+                // achievements, 5 help, 6 update) -- the automated tests and old habits use it.
                 main_menu_play_sound("nmselec1");
-                rc = main_menu_mod_menu();
+                rc = main_menu_quick_list();
                 tick = get_time();
+                continue;
+            } else if (keyCode == KEY_LOWERCASE_N || keyCode == KEY_UPPERCASE_N) {
+                // Coop: the old keys still work: N a new game (which Fallout first), L the saves, O settings.
+                main_menu_play_sound("nmselec1");
+                rc = MAIN_MENU_NEW_GAME;
+                continue;
+            } else if (keyCode == KEY_LOWERCASE_L || keyCode == KEY_UPPERCASE_L) {
+                main_menu_play_sound("nmselec1");
+                rc = MAIN_MENU_LOAD_GAME;
+                continue;
+            } else if (keyCode == KEY_LOWERCASE_O || keyCode == KEY_UPPERCASE_O) {
+                main_menu_play_sound("nmselec1");
+                rc = MAIN_MENU_OPTIONS;
                 continue;
             } else if (keyCode == KEY_UPPERCASE_D || keyCode == KEY_LOWERCASE_D) {
                 rc = MAIN_MENU_SCREENSAVER;

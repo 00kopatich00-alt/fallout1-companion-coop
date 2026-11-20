@@ -164,6 +164,8 @@ int gnw_main(int argc, char** argv)
     main_argc = argc;
     main_argv = argv;
     bool autoNewGame = false;
+    // Coop: the main menu result to act on next without showing the menu (after a rebuild into the other version).
+    int pendingRc = -1;
     for (int arg = 1; arg < argc; arg++) {
         if (compat_stricmp(argv[arg], "-fixt") == 0) {
             game_fixt_version = true;
@@ -341,13 +343,49 @@ int gnw_main(int argc, char** argv)
             mouse_hide();
 
             mouse_show();
-            // Coop: rebuilt into the other version from New Game -- go on with the new game.
-            int mainMenuRc = autoNewGame ? MAIN_MENU_NEW_GAME : main_menu_loop();
+            // Coop: rebuilt into the other version from PLAY GAME, New Game or CO-OP -- go on with what was
+            // picked (a new game, the saves, the co-op menu).
+            if (autoNewGame && pendingRc == -1) {
+                pendingRc = MAIN_MENU_NEW_GAME;
+            }
+            const bool afterRebuild = pendingRc != -1;
+            int mainMenuRc = afterRebuild ? pendingRc : main_menu_loop();
+            pendingRc = -1;
+            autoNewGame = false;
             mouse_hide();
 
-            // Coop: New Game asks which Fallout first (not again right after the rebuild into it). The other
-            // version: the game rebuilds itself on its data in this window, then goes on to New Game.
-            if (mainMenuRc == MAIN_MENU_NEW_GAME && !autoNewGame) {
+            // The other version: the game rebuilds itself on its data in this window, then goes on with `next`.
+            auto switchVersion = [&](bool fixt, int next) {
+                main_menu_hide(true);
+                main_menu_destroy();
+                if (!main_rebuild(fixt) || main_menu_create() != 0) {
+                    done = true;
+                    return;
+                }
+                pendingRc = next;
+            };
+
+            // Coop: PLAY GAME -- which Fallout (or the 1997 demo), then a new game or a save.
+            if (mainMenuRc == MAIN_MENU_PLAY) {
+                mouse_show();
+                int version = game_fixt_version ? 1 : 0;
+                int action = main_menu_play(&version);
+                mouse_hide();
+                if (action == -1) {
+                    continue;
+                }
+                if (action == 2) {
+                    mainMenuRc = MAIN_MENU_DEMO;
+                } else {
+                    int next = action == 0 ? MAIN_MENU_NEW_GAME : MAIN_MENU_LOAD_GAME;
+                    if ((version == 1) != game_fixt_version) {
+                        switchVersion(version == 1, next);
+                        continue;
+                    }
+                    mainMenuRc = next;
+                }
+            } else if (mainMenuRc == MAIN_MENU_NEW_GAME && !afterRebuild) {
+                // The N key: New Game asks which Fallout first (as before PLAY GAME).
                 mouse_show();
                 int version = main_menu_pick_version(game_fixt_version);
                 mouse_hide();
@@ -355,17 +393,21 @@ int gnw_main(int argc, char** argv)
                     continue;
                 }
                 if ((version == 1) != game_fixt_version) {
-                    main_menu_hide(true);
-                    main_menu_destroy();
-                    if (!main_rebuild(version == 1) || main_menu_create() != 0) {
-                        done = true;
-                        continue;
-                    }
-                    autoNewGame = true;
+                    switchVersion(version == 1, MAIN_MENU_NEW_GAME);
                     continue;
                 }
             }
-            autoNewGame = false;
+
+            // Coop: EXTRAS -- achievements, help and the update stay in there; the intro and the credits play.
+            if (mainMenuRc == MAIN_MENU_EXTRAS) {
+                mouse_show();
+                int extra = main_menu_extras();
+                mouse_hide();
+                if (extra == -1) {
+                    continue;
+                }
+                mainMenuRc = extra;
+            }
 
             // Coop: the settings window, no restart: after a language change the menu is drawn again with its
             // labels in the new language; after a new window or interface size the game rebuilds at it.
@@ -397,6 +439,12 @@ int gnw_main(int argc, char** argv)
             if (mainMenuRc == MAIN_MENU_COOP) {
                 mouse_show();
                 int coopChoice = main_menu_coop();
+                if (coopChoice == 4) {
+                    // The version row: the other Fallout, then the co-op menu again.
+                    mouse_hide();
+                    switchVersion(!game_fixt_version, MAIN_MENU_COOP);
+                    continue;
+                }
                 int connection = coopChoice == 0 || coopChoice == 1 ? main_menu_coop_connection() : 0;
                 mouse_hide();
                 if (coopChoice == -1 || connection == -1) {

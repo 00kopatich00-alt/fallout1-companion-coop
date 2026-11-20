@@ -21,6 +21,10 @@ typedef enum MainMenuOption {
     MAIN_MENU_EDITOR,
     // The 1997 demo (mod menu): the game rebuilds onto its data, and back after.
     MAIN_MENU_DEMO,
+    // PLAY GAME (which Fallout, then new game / load / the demo) and EXTRAS (achievements, help, update, intro,
+    // credits) on the main menu.
+    MAIN_MENU_PLAY,
+    MAIN_MENU_EXTRAS,
 } MainMenuOption;
 
 extern bool in_main_menu;
@@ -43,8 +47,14 @@ int main_menu_pick_version(bool fixtNow);
 // Returns 1 after a language change, 3 after a window or interface size change (rebuild), 2 to play the
 // intro, 0 for Back.
 int main_menu_settings();
-// Coop: CO-OP on the main menu (host or join), then how friends connect (mainmenu.cc).
+// Coop: CO-OP on the main menu: 0 host a new game, 1 host a save, 2 join, 3 a server's world, 4 switch the
+// version (original / Fixt), -1 Back; then how friends connect (mainmenu.cc).
 int main_menu_coop();
+// Coop: PLAY GAME: *version in (running now) and out (0 original, 1 Fixt); returns 0 new game, 1 load, 2 the
+// demo, -1 Back.
+int main_menu_play(int* version);
+// Coop: EXTRAS: MAIN_MENU_INTRO / MAIN_MENU_CREDITS / MAIN_MENU_EXIT (after the update) or -1 for Back.
+int main_menu_extras();
 // Coop: a message with an OK button (main menu).
 void main_menu_message(const char* title, const char* text);
 void main_menu_no_server_world();
