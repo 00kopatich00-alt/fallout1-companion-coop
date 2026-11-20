@@ -181,14 +181,26 @@ static int hd_run_export()
                     if (data == NULL || w <= 0 || h <= 0) {
                         continue;
                     }
-                    // Colours spread into the transparent border (no dark halos from the upscaler).
+                    // Colours spread into the transparent border (no dark halos from the upscaler). Tiny pictures go
+                    // on a canvas of at least 32x32 (the upscaler crashes the graphics driver on them).
+                    int frameW = w;
+                    int frameH = h;
+                    w = std::max(w, 32);
+                    h = std::max(h, 32);
                     std::vector<int> colour(static_cast<size_t>(w) * h, -1);
                     std::vector<int> queue;
-                    for (int i = 0; i < w * h; i++) {
-                        if (data[i] != 0) {
-                            colour[i] = data[i];
-                            queue.push_back(i);
+                    for (int y = 0; y < frameH; y++) {
+                        for (int x = 0; x < frameW; x++) {
+                            int index = data[y * frameW + x];
+                            if (index != 0) {
+                                colour[y * w + x] = index;
+                                queue.push_back(y * w + x);
+                            }
                         }
+                    }
+                    if (queue.empty()) {
+                        colour[0] = 1;
+                        queue.push_back(0);
                     }
                     for (size_t q = 0; q < queue.size(); q++) {
                         int i = queue[q];
@@ -306,7 +318,7 @@ static int hd_run_import()
                     art_frame_hot(art, frame, dir, &hx, &hy);
                     int aw = 0, ah = 0;
                     std::vector<uint32_t> ai;
-                    if (!png_read(out4 + "\\" + hd_frame_name(type.objectType, index, dir, frame), &aw, &ah, ai) || aw != w * 4 || ah != h * 4) {
+                    if (!png_read(out4 + "\\" + hd_frame_name(type.objectType, index, dir, frame), &aw, &ah, ai) || aw < w * 4 || ah < h * 4) {
                         complete = false;
                         missing++;
                         break;

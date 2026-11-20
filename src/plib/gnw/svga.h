@@ -44,6 +44,8 @@ void svga_toggle_fps_overlay();
 typedef const void* SvgaPresentFilter(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight);
 // The colours on screen right now (0x00RRGGBB), palette fades and colour cycling included.
 void svga_current_palette(uint32_t* rgb);
+// Goes up whenever the picture on screen changes (a part redrawn, the palette): nothing to redo while it stays.
+unsigned int svga_frame_serial();
 void svga_set_present_filter(SvgaPresentFilter* filter);
 bool svga_fps_overlay_enabled();
 

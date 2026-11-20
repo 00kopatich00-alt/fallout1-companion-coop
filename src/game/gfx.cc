@@ -6,10 +6,14 @@
 #include <string.h>
 
 #include <algorithm>
+#include <thread>
+
+#include <SDL.h>
 #include <unordered_map>
 #include <vector>
 
 #include "game/art.h"
+#include "game/coop_autotest.h"
 #include "game/gconfig.h"
 #include "game/light.h"
 #include "game/map.h"
@@ -19,6 +23,7 @@
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
+#include "plib/gnw/input.h"
 #include "plib/gnw/mouse.h"
 #include "plib/gnw/svga.h"
 
@@ -140,8 +145,40 @@ static void gfx_box_blur(std::vector<float>& values, int w, int h, int stride, i
     }
 }
 
-static void gfx_build_light(int width, int height)
+static unsigned int light_version = 0;
+
+// True when rebuilt (light_version goes up).
+static bool gfx_build_light(int width, int height)
 {
+    static int lastElevation = -99;
+    static int lastCenter = -1;
+    static int lastAmbient = -1;
+    static int lastClock = -1;
+    static int lastRoof = -1;
+    static int lastW = 0;
+    static int lastH = 0;
+    static int lastMapIndex = -99;
+    static unsigned int lastTime = 0;
+    int ambientNow = light_get_ambient();
+    int clockNow = game_time_hour();
+    int roofNow = tile_roof_visible();
+    int mapNow = map_get_index_number();
+    unsigned int now = get_time();
+    if (lastElevation == map_elevation && lastCenter == tile_center_tile && lastAmbient == ambientNow && lastClock == clockNow
+        && lastRoof == roofNow && lastW == width && lastH == height && lastMapIndex == mapNow && now - lastTime < 500 && !grid_rgb.empty()) {
+        return false;
+    }
+    lastElevation = map_elevation;
+    lastCenter = tile_center_tile;
+    lastAmbient = ambientNow;
+    lastClock = clockNow;
+    lastRoof = roofNow;
+    lastW = width;
+    lastH = height;
+    lastMapIndex = mapNow;
+    lastTime = now;
+    light_version++;
+
     grid_w = width / kCell + 2;
     grid_h = height / kCell + 2;
     size_t points = static_cast<size_t>(grid_w) * grid_h;
@@ -283,6 +320,7 @@ static void gfx_build_light(int width, int height)
         grid_rgb[p * 3 + 1] = static_cast<uint16_t>(std::clamp(l * g, 0.0f, 2.0f) * 256);
         grid_rgb[p * 3 + 2] = static_cast<uint16_t>(std::clamp(l * b, 0.0f, 2.0f) * 256);
     }
+    return true;
 }
 
 // The part of the screen showing the world: the map window, minus every window drawn over it.
@@ -295,6 +333,24 @@ static bool gfx_build_mask(int width, int height)
     if (win_get_rect(display_win, &world) != 0) {
         return false;
     }
+    Rect above[64];
+    int count = win_rects_above(display_win, above, 64);
+    // The same windows as last time: the same mask.
+    static std::vector<Rect> lastRects;
+    static int lastW = 0;
+    static int lastH = 0;
+    std::vector<Rect> rects;
+    rects.push_back(world);
+    for (int i = 0; i < count; i++) {
+        rects.push_back(above[i]);
+    }
+    if (width == lastW && height == lastH && rects.size() == lastRects.size()
+        && memcmp(rects.data(), lastRects.data(), rects.size() * sizeof(Rect)) == 0 && !mask.empty()) {
+        return true;
+    }
+    lastRects = rects;
+    lastW = width;
+    lastH = height;
     mask.assign(static_cast<size_t>(width) * height, 0);
     auto fill = [width, height](const Rect& r, uint8_t value) {
         int x0 = std::max(0, r.ulx);
@@ -306,12 +362,65 @@ static bool gfx_build_mask(int width, int height)
         }
     };
     fill(world, 1);
-    Rect above[64];
-    int count = win_rects_above(display_win, above, 64);
     for (int i = 0; i < count; i++) {
         fill(above[i], 0);
     }
     return true;
+}
+
+// Rows of the picture shared out to the processor's cores (a 2x picture is two million pixels a frame).
+template <typename Body>
+static void gfx_parallel_rows(int rows, Body&& body)
+{
+    static const int threads = std::max(1, std::min(8, static_cast<int>(std::thread::hardware_concurrency())));
+    if (threads == 1 || rows < 64) {
+        body(0, rows);
+        return;
+    }
+    int per = (rows + threads - 1) / threads;
+    std::vector<std::thread> pool;
+    for (int t = 1; t < threads; t++) {
+        int from = t * per;
+        int to = std::min(rows, from + per);
+        if (from < to) {
+            pool.emplace_back([&body, from, to]() { body(from, to); });
+        }
+    }
+    body(0, std::min(rows, per));
+    for (std::thread& thread : pool) {
+        thread.join();
+    }
+}
+
+// One pixel row's light (between two grid rows), r g b per grid column.
+static void gfx_light_row(int y, uint16_t* row)
+{
+    int gy = y / kCell;
+    int fy = (y % kCell) * 256 / kCell;
+    const uint16_t* a = &grid_rgb[static_cast<size_t>(gy) * grid_w * 3];
+    const uint16_t* b = &grid_rgb[static_cast<size_t>(std::min(gy + 1, grid_h - 1)) * grid_w * 3];
+    for (int i = 0; i < grid_w * 3; i++) {
+        row[i] = static_cast<uint16_t>((a[i] * (256 - fy) + b[i] * fy) >> 8);
+    }
+}
+
+static inline void gfx_light_at(const uint16_t* row, int x, int* lr, int* lg, int* lb)
+{
+    int gx = x / kCell;
+    int fx = (x % kCell) * 256 / kCell;
+    const uint16_t* l0 = &row[gx * 3];
+    const uint16_t* l1 = &row[std::min(gx + 1, grid_w - 1) * 3];
+    *lr = (l0[0] * (256 - fx) + l1[0] * fx) >> 8;
+    *lg = (l0[1] * (256 - fx) + l1[1] * fx) >> 8;
+    *lb = (l0[2] * (256 - fx) + l1[2] * fx) >> 8;
+}
+
+static inline uint32_t gfx_lit(uint32_t p, int lr, int lg, int lb)
+{
+    int r = std::min(255, static_cast<int>(((p >> 16) & 255) * lr) >> 8);
+    int g = std::min(255, static_cast<int>(((p >> 8) & 255) * lg) >> 8);
+    int b = std::min(255, static_cast<int>((p & 255) * lb) >> 8);
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
 
 static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight);
@@ -320,8 +429,62 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
 {
     *outWidth = width;
     *outHeight = height;
+    if (gfx_mode_value == GFX_ORIGINAL) {
+        return pixels;
+    }
+    // Nothing on screen changed and the light is the same: the picture made last time.
+    static unsigned int lastSerial = ~0u;
+    static unsigned int lastLight = ~0u;
+    static int lastMode = -1;
+    static const void* lastShown = NULL;
+    static int lastPitch = 0;
+    static int lastOutW = 0;
+    static int lastOutH = 0;
+    static const void* lastPixels = NULL;
+    unsigned int serial = svga_frame_serial();
+    bool lightChanged = obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
+    if (!lightChanged && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
+        && lastShown != NULL) {
+        *outPitch = lastPitch;
+        *outWidth = lastOutW;
+        *outHeight = lastOutH;
+        return lastShown;
+    }
+    unsigned int started = SDL_GetTicks();
     const void* shown = gfx_present_filter_inner(pixels, pitch, width, height, outPitch, outWidth, outHeight);
     int shownPitch = shown == pixels ? pitch : *outPitch;
+    // How much it costs (the log, every 10 seconds): frames shown, pictures made, milliseconds per picture.
+    {
+        static unsigned int windowStart = 0;
+        static unsigned int made = 0;
+        static unsigned int spent = 0;
+        static unsigned int worst = 0;
+        unsigned int took = SDL_GetTicks() - started;
+        made++;
+        spent += took;
+        worst = std::max(worst, took);
+        if (SDL_GetTicks() - windowStart >= 10000) {
+            if (windowStart != 0) {
+                debug_printf("\nCoop-gfx: %s, %u pictures made in 10 s, %.1f ms each (worst %u ms), %dx%d\n", kGfxNames[gfx_mode_value], made,
+                    made > 0 ? spent / static_cast<double>(made) : 0.0, worst, *outWidth, *outHeight);
+            }
+            windowStart = SDL_GetTicks();
+            made = 0;
+            spent = 0;
+            worst = 0;
+        }
+    }
+    lastSerial = serial;
+    lastLight = light_version;
+    lastMode = gfx_mode_value;
+    lastShown = shown;
+    lastPitch = shownPitch;
+    lastOutW = *outWidth;
+    lastOutH = *outHeight;
+    lastPixels = pixels;
+    if (!autotest_active()) {
+        return shown;
+    }
     last_w = *outWidth;
     last_h = *outHeight;
     last_frame.resize(static_cast<size_t>(last_w) * last_h);
@@ -379,10 +542,9 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
     if (gfx_mode_value == GFX_ORIGINAL || obj_dude == NULL || map_data.name[0] == '\0' || !win_is_shown(display_win)) {
         return pixels;
     }
-    if (!gfx_build_mask(width, height)) {
+    if (!gfx_build_mask(width, height) || grid_rgb.empty()) {
         return pixels;
     }
-    gfx_build_light(width, height);
 
     // UPSCALED: a picture twice the size -- the world from the 2x shadow, everything else (interface, menus, the
     // mouse pointer) the normal picture doubled.
@@ -397,46 +559,32 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
         int W = width * 2;
         int H = height * 2;
         big.resize(static_cast<size_t>(W) * H);
-        std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
-        for (int y = 0; y < height; y++) {
-            const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
-            const uint8_t* m = &mask[static_cast<size_t>(y) * width];
-            int gy = y / kCell;
-            int fy = (y % kCell) * 256 / kCell;
-            const uint16_t* a = &grid_rgb[static_cast<size_t>(gy) * grid_w * 3];
-            const uint16_t* b = &grid_rgb[static_cast<size_t>(std::min(gy + 1, grid_h - 1)) * grid_w * 3];
-            for (int i = 0; i < grid_w * 3; i++) {
-                lightRow[i] = static_cast<uint16_t>((a[i] * (256 - fy) + b[i] * fy) >> 8);
-            }
-            bool pointerRow = y >= pointer.uly && y <= pointer.lry;
-            for (int x = 0; x < width; x++) {
-                uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
-                uint32_t* out1 = out0 + W;
-                bool world = m[x] && !(pointerRow && x >= pointer.ulx && x <= pointer.lrx) && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH;
-                if (!world) {
-                    out0[0] = out0[1] = out1[0] = out1[1] = src[x];
-                    continue;
-                }
-                int gx = x / kCell;
-                int fx = (x % kCell) * 256 / kCell;
-                const uint16_t* l0 = &lightRow[gx * 3];
-                const uint16_t* l1 = &lightRow[std::min(gx + 1, grid_w - 1) * 3];
-                int lr = (l0[0] * (256 - fx) + l1[0] * fx) >> 8;
-                int lg = (l0[1] * (256 - fx) + l1[1] * fx) >> 8;
-                int lb = (l0[2] * (256 - fx) + l1[2] * fx) >> 8;
-                const uint8_t* s0 = &shadowPx[static_cast<size_t>(y * 2) * shadowW + x * 2];
-                const uint8_t* s1 = s0 + shadowW;
-                uint8_t idx[4] = { s0[0], s0[1], s1[0], s1[1] };
-                uint32_t* outs[4] = { &out0[0], &out0[1], &out1[0], &out1[1] };
-                for (int k = 0; k < 4; k++) {
-                    uint32_t p = palette[idx[k]];
-                    int r = std::min(255, static_cast<int>(((p >> 16) & 255) * lr) >> 8);
-                    int g = std::min(255, static_cast<int>(((p >> 8) & 255) * lg) >> 8);
-                    int bl = std::min(255, static_cast<int>((p & 255) * lb) >> 8);
-                    *outs[k] = 0xFF000000u | (r << 16) | (g << 8) | bl;
+        gfx_parallel_rows(height, [&](int yFrom, int yTo) {
+            std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
+            for (int y = yFrom; y < yTo; y++) {
+                const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
+                const uint8_t* m = &mask[static_cast<size_t>(y) * width];
+                gfx_light_row(y, lightRow.data());
+                bool pointerRow = y >= pointer.uly && y <= pointer.lry;
+                for (int x = 0; x < width; x++) {
+                    uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
+                    uint32_t* out1 = out0 + W;
+                    bool world = m[x] && !(pointerRow && x >= pointer.ulx && x <= pointer.lrx) && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH;
+                    if (!world) {
+                        out0[0] = out0[1] = out1[0] = out1[1] = src[x];
+                        continue;
+                    }
+                    int lr, lg, lb;
+                    gfx_light_at(lightRow.data(), x, &lr, &lg, &lb);
+                    const uint8_t* s0 = &shadowPx[static_cast<size_t>(y * 2) * shadowW + x * 2];
+                    const uint8_t* s1 = s0 + shadowW;
+                    out0[0] = gfx_lit(palette[s0[0]], lr, lg, lb);
+                    out0[1] = gfx_lit(palette[s0[1]], lr, lg, lb);
+                    out1[0] = gfx_lit(palette[s1[0]], lr, lg, lb);
+                    out1[1] = gfx_lit(palette[s1[1]], lr, lg, lb);
                 }
             }
-        }
+        });
         *outWidth = W;
         *outHeight = H;
         *outPitch = W * 4;
@@ -444,38 +592,24 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
     }
 
     lit.resize(static_cast<size_t>(width) * height);
-    std::vector<uint16_t> row(static_cast<size_t>(grid_w) * 3);
-    for (int y = 0; y < height; y++) {
-        const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
-        uint32_t* dst = &lit[static_cast<size_t>(y) * width];
-        const uint8_t* m = &mask[static_cast<size_t>(y) * width];
-        // This pixel row's light: between two grid rows.
-        int gy = y / kCell;
-        int fy = (y % kCell) * 256 / kCell;
-        const uint16_t* a = &grid_rgb[static_cast<size_t>(gy) * grid_w * 3];
-        const uint16_t* b = &grid_rgb[static_cast<size_t>(std::min(gy + 1, grid_h - 1)) * grid_w * 3];
-        for (int i = 0; i < grid_w * 3; i++) {
-            row[i] = static_cast<uint16_t>((a[i] * (256 - fy) + b[i] * fy) >> 8);
-        }
-        for (int x = 0; x < width; x++) {
-            uint32_t p = src[x];
-            if (!m[x]) {
-                dst[x] = p;
-                continue;
+    gfx_parallel_rows(height, [&](int yFrom, int yTo) {
+        std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
+        for (int y = yFrom; y < yTo; y++) {
+            const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
+            uint32_t* dst = &lit[static_cast<size_t>(y) * width];
+            const uint8_t* m = &mask[static_cast<size_t>(y) * width];
+            gfx_light_row(y, lightRow.data());
+            for (int x = 0; x < width; x++) {
+                if (!m[x]) {
+                    dst[x] = src[x];
+                    continue;
+                }
+                int lr, lg, lb;
+                gfx_light_at(lightRow.data(), x, &lr, &lg, &lb);
+                dst[x] = gfx_lit(src[x], lr, lg, lb);
             }
-            int gx = x / kCell;
-            int fx = (x % kCell) * 256 / kCell;
-            const uint16_t* l0 = &row[gx * 3];
-            const uint16_t* l1 = &row[std::min(gx + 1, grid_w - 1) * 3];
-            int lr = (l0[0] * (256 - fx) + l1[0] * fx) >> 8;
-            int lg = (l0[1] * (256 - fx) + l1[1] * fx) >> 8;
-            int lb = (l0[2] * (256 - fx) + l1[2] * fx) >> 8;
-            int r = std::min(255, static_cast<int>(((p >> 16) & 255) * lr) >> 8);
-            int g = std::min(255, static_cast<int>(((p >> 8) & 255) * lg) >> 8);
-            int bl = std::min(255, static_cast<int>((p & 255) * lb) >> 8);
-            dst[x] = (p & 0xFF000000u) | (r << 16) | (g << 8) | bl;
         }
-    }
+    });
     *outPitch = width * 4;
     return lit.data();
 }

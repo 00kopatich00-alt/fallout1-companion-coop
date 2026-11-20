@@ -60,6 +60,7 @@ SDL_Renderer* gSdlRenderer = NULL;
 static bool svga_window_kept = false;
 SDL_Texture* gSdlTexture = NULL;
 SDL_Surface* gSdlTextureSurface = NULL;
+static unsigned int gFrameSerial = 0; // svga_frame_serial()
 
 // How the picture is scaled up to the window instead of hard pixel blocks.
 //   0 = plain (blocky)
@@ -190,14 +191,21 @@ void GNW95_SetPaletteEntries(unsigned char* palette, int start, int count)
             }
         }
 
+        gFrameSerial++;
         SDL_SetPaletteColors(gSdlSurface->format->palette, colors, start, count);
         SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
     }
 }
 
+unsigned int svga_frame_serial()
+{
+    return gFrameSerial;
+}
+
 // 0x4CB568
 void GNW95_SetPalette(unsigned char* palette)
 {
+    gFrameSerial++;
     if (gSdlSurface != NULL && gSdlSurface->format->palette != NULL) {
         SDL_Color colors[256];
 
@@ -216,6 +224,7 @@ void GNW95_SetPalette(unsigned char* palette)
 // 0x4CB850
 void GNW95_ShowRect(unsigned char* src, unsigned int srcPitch, unsigned int a3, unsigned int srcX, unsigned int srcY, unsigned int srcWidth, unsigned int srcHeight, unsigned int destX, unsigned int destY)
 {
+    gFrameSerial++;
     buf_to_buf(src + srcPitch * srcY + srcX, srcWidth, srcHeight, srcPitch, (unsigned char*)gSdlSurface->pixels + gSdlSurface->pitch * destY + destX, gSdlSurface->pitch);
 
     SDL_Rect srcRect;
