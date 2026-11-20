@@ -53,6 +53,9 @@ void square_render_roof(Rect* rect, int elevation);
 void tile_fill_roof(int x, int y, int elevation, bool on);
 void square_render_floor(Rect* rect, int elevation);
 bool square_roof_intersect(int x, int y, int elevation);
+// Coop (graphics): where roofs are drawn, on a grid over the screen (a point every `cell` pixels, gridWidth x
+// gridHeight): 1 where a shown roof covers the point or a pixel `probe` away from it. One pass over the roofs on screen.
+void square_roof_grid(int elevation, int cell, int probe, int gridWidth, int gridHeight, unsigned char* out);
 void grid_toggle();
 void grid_on();
 void grid_off();

@@ -205,18 +205,8 @@ static bool gfx_build_light(int width, int height)
     // says for any point of the screen whether a roof is drawn there.
     grid_roof.assign(points, 0);
     float ambientLevel = std::min(ambient, LIGHT_LEVEL_MAX) / static_cast<float>(LIGHT_LEVEL_MAX);
-    static const int kProbe[5][2] = { { 0, 0 }, { 3, 0 }, { -3, 0 }, { 0, 3 }, { 0, -3 } };
-    for (int gy = 0; gy < grid_h; gy++) {
-        for (int gx = 0; gx < grid_w; gx++) {
-            // A few pixels around the point: the seams between roof tiles have holes in them.
-            for (const auto& probe : kProbe) {
-                if (square_roof_intersect(gx * kCell + probe[0], gy * kCell + probe[1], elevation)) {
-                    grid_roof[gy * grid_w + gx] = 1;
-                    break;
-                }
-            }
-        }
-    }
+    // One pass over the roofs on screen (asking for every point separately was most of the frame time).
+    square_roof_grid(elevation, kCell, 3, grid_w, grid_h, grid_roof.data());
     // A lone point between roof points (both sides, or above and below) is roof too.
     std::vector<uint8_t> filled = grid_roof;
     for (int gy = 1; gy < grid_h - 1; gy++) {
@@ -441,6 +431,8 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
     static int lastOutW = 0;
     static int lastOutH = 0;
     static const void* lastPixels = NULL;
+    static unsigned int framesShown = 0;
+    framesShown++;
     unsigned int serial = svga_frame_serial();
     bool lightChanged = obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
     if (!lightChanged && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
@@ -465,10 +457,11 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
         worst = std::max(worst, took);
         if (SDL_GetTicks() - windowStart >= 10000) {
             if (windowStart != 0) {
-                debug_printf("\nCoop-gfx: %s, %u pictures made in 10 s, %.1f ms each (worst %u ms), %dx%d\n", kGfxNames[gfx_mode_value], made,
-                    made > 0 ? spent / static_cast<double>(made) : 0.0, worst, *outWidth, *outHeight);
+                debug_printf("\nCoop-gfx: %s, %.1f fps, %u pictures made in 10 s, %.1f ms each (worst %u ms), %dx%d\n", kGfxNames[gfx_mode_value],
+                    framesShown / 10.0, made, made > 0 ? spent / static_cast<double>(made) : 0.0, worst, *outWidth, *outHeight);
             }
             windowStart = SDL_GetTicks();
+            framesShown = 0;
             made = 0;
             spent = 0;
             worst = 0;
@@ -537,8 +530,21 @@ bool gfx_save_last_frame(const char* path)
     return true;
 }
 
+// Under the mouse pointer: is this screen pixel the world's own (not the pointer's)? The world window's 1x pixel,
+// in the current palette, compared with what is on screen.
+static inline bool gfx_world_pixel(uint32_t screen, const uint8_t* worldBuf, int worldPitch, int x, int y, const uint32_t* palette)
+{
+    return worldBuf != NULL && (screen & 0xFFFFFF) == palette[worldBuf[static_cast<size_t>(y) * worldPitch + x]];
+}
+
 static const void* gfx_present_filter_inner(const void* pixels, int pitch, int width, int height, int* outPitch, int* outWidth, int* outHeight)
 {
+    Rect pointerRect;
+    mouse_get_rect(&pointerRect);
+    const uint8_t* worldBuf = display_win != -1 ? win_get_buf(display_win) : NULL;
+    int worldPitch = display_win != -1 ? win_width(display_win) : 0;
+    uint32_t screenPalette[256];
+    svga_current_palette(screenPalette);
     if (gfx_mode_value == GFX_ORIGINAL || obj_dude == NULL || map_data.name[0] == '\0' || !win_is_shown(display_win)) {
         return pixels;
     }
@@ -569,7 +575,9 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                 for (int x = 0; x < width; x++) {
                     uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
                     uint32_t* out1 = out0 + W;
-                    bool world = m[x] && !(pointerRow && x >= pointer.ulx && x <= pointer.lrx) && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH;
+                    bool underPointer = pointerRow && x >= pointer.ulx && x <= pointer.lrx;
+                    bool world = m[x] && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH
+                        && (!underPointer || gfx_world_pixel(src[x], worldBuf, worldPitch, x, y, screenPalette));
                     if (!world) {
                         out0[0] = out0[1] = out1[0] = out1[1] = src[x];
                         continue;
@@ -585,6 +593,34 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                 }
             }
         });
+        // A talking head at 2x, where its pixels are still the ones drawn (not the glare, the frame, the pointer).
+        Rect headRect;
+        const uint8_t* head1 = NULL;
+        const uint8_t* head2 = NULL;
+        if (gfx_hd_head_area(&headRect, &head1, &head2)) {
+            int hw = headRect.lrx - headRect.ulx + 1;
+            int hh = headRect.lry - headRect.uly + 1;
+            for (int y = 0; y < hh; y++) {
+                int sy = headRect.uly + y;
+                if (sy < 0 || sy >= height) {
+                    continue;
+                }
+                const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(sy) * pitch);
+                for (int x = 0; x < hw; x++) {
+                    int sx = headRect.ulx + x;
+                    if (sx < 0 || sx >= width || (src[sx] & 0xFFFFFF) != palette[head1[y * hw + x]]) {
+                        continue;
+                    }
+                    const uint8_t* h = &head2[static_cast<size_t>(y * 2) * hw * 2 + x * 2];
+                    uint32_t* out0 = &big[static_cast<size_t>(sy * 2) * W + sx * 2];
+                    uint32_t* out1 = out0 + W;
+                    out0[0] = 0xFF000000u | palette[h[0]];
+                    out0[1] = 0xFF000000u | palette[h[1]];
+                    out1[0] = 0xFF000000u | palette[h[hw * 2]];
+                    out1[1] = 0xFF000000u | palette[h[hw * 2 + 1]];
+                }
+            }
+        }
         *outWidth = W;
         *outHeight = H;
         *outPitch = W * 4;
@@ -600,7 +636,8 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
             const uint8_t* m = &mask[static_cast<size_t>(y) * width];
             gfx_light_row(y, lightRow.data());
             for (int x = 0; x < width; x++) {
-                if (!m[x]) {
+                bool underPointer = y >= pointerRect.uly && y <= pointerRect.lry && x >= pointerRect.ulx && x <= pointerRect.lrx;
+                if (!m[x] || (underPointer && !gfx_world_pixel(src[x], worldBuf, worldPitch, x, y, screenPalette))) {
                     dst[x] = src[x];
                     continue;
                 }

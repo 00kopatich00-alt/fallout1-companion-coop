@@ -777,6 +777,82 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("shot_lit: no picture yet");
         }
+    } else if (cmd == "doors_near" && w.size() >= 2) {
+        // doors_near <radius>: the doors around the player: pid, tile, distance, open or not, blocking or not.
+        int radius = atoi(w[1].c_str());
+        for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+            if (PID_TYPE(o->pid) != OBJ_TYPE_SCENERY || o->tile < 0) {
+                continue;
+            }
+            Proto* proto = NULL;
+            if (proto_ptr(o->pid, &proto) == -1 || proto == NULL || proto->scenery.type != SCENERY_TYPE_DOOR) {
+                continue;
+            }
+            int distance = tile_dist(o->tile, obj_dude->tile);
+            if (distance > radius) {
+                continue;
+            }
+            result_line("NOTE door pid %d tile %d distance %d open %d noblock %d frame %d", o->pid, o->tile, distance,
+                obj_is_open(o) ? 1 : 0, (o->flags & OBJECT_NO_BLOCK) != 0 ? 1 : 0, o->frame);
+        }
+        result_line("NOTE player at tile %d", obj_dude->tile);
+        check_passed("doors_near");
+    } else if (cmd == "objects_near" && w.size() >= 3) {
+        // objects_near <tile> <radius>: every object around a tile on this elevation (pid, tile, blocks or not).
+        int center = atoi(w[1].c_str());
+        int radius = atoi(w[2].c_str());
+        for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+            if (o->tile < 0 || tile_dist(o->tile, center) > radius) {
+                continue;
+            }
+            result_line("NOTE obj pid %d (type %d) tile %d noblock %d flat %d hidden %d", o->pid, PID_TYPE(o->pid), o->tile,
+                (o->flags & OBJECT_NO_BLOCK) != 0 ? 1 : 0, (o->flags & OBJECT_FLAT) != 0 ? 1 : 0, (o->flags & OBJECT_HIDDEN) != 0 ? 1 : 0);
+        }
+        check_passed("objects_near");
+    } else if (cmd == "walk_to" && w.size() >= 2) {
+        // walk_to <tile>: the player walks there (really, step by step, doors and all).
+        int tile = atoi(w[1].c_str());
+
+        register_begin(ANIMATION_REQUEST_RESERVED);
+        register_object_move_to_tile(obj_dude, tile, obj_dude->elevation, -1, 0);
+        register_end();
+        check_passed("walk_to " + w[1]);
+    } else if (cmd == "walk_through_door") {
+        // walk_through_door: the nearest closed, unlocked door; the player walks to a tile two steps past it.
+        Object* best = NULL;
+        int bestDistance = 1 << 30;
+        for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+            Proto* proto = NULL;
+            if (PID_TYPE(o->pid) != OBJ_TYPE_SCENERY || o->tile < 0 || proto_ptr(o->pid, &proto) == -1 || proto == NULL
+                || proto->scenery.type != SCENERY_TYPE_DOOR || obj_is_open(o) || obj_is_locked(o)) {
+                continue;
+            }
+            int distance = tile_dist(o->tile, obj_dude->tile);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = o;
+            }
+        }
+        if (best == NULL) {
+            check_failed("walk_through_door: no closed unlocked door here");
+        } else {
+            int target = tile_num_beyond(obj_dude->tile, best->tile, bestDistance + 2);
+            result_line("NOTE door at %d (%d away), walking from %d to %d", best->tile, bestDistance, obj_dude->tile, target);
+            register_begin(ANIMATION_REQUEST_RESERVED);
+            register_object_move_to_tile(obj_dude, target, obj_dude->elevation, -1, 0);
+            register_end();
+            check_passed("walk_through_door");
+        }
+    } else if (cmd == "where") {
+        result_line("NOTE player at tile %d", obj_dude->tile);
+        check_passed("where");
+    } else if (cmd == "path_len" && w.size() >= 2) {
+        // path_len <tile>: how many steps the player's path to that tile has (0 = no way there).
+        int tile = atoi(w[1].c_str());
+        int steps = make_path(obj_dude, obj_dude->tile, tile, NULL, 1);
+        result_line("NOTE path from %d to %d: %d steps, blocked at the tile: %d", obj_dude->tile, tile, steps,
+            obj_blocking_at(obj_dude, tile, obj_dude->elevation) != NULL ? 1 : 0);
+        check_passed("path_len");
     } else if (cmd == "whoami") {
         result_line("NOTE player %s, role %d", obj_dude != NULL ? critter_name(obj_dude) : "-", static_cast<int>(coopnet_get_role()));
         check_passed("whoami");

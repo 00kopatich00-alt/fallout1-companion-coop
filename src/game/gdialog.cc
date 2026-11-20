@@ -1,4 +1,5 @@
 #include "game/gdialog.h"
+#include "game/gfx_hd.h"
 #include "game/clues.h"
 #include "game/npcs.h"
 
@@ -4198,10 +4199,15 @@ static void talk_to_display_frame(Art* headFrm, int frame)
                 width,
                 headWindowBuffer + destOffset,
                 destWidth);
+            // Coop (graphics, UPSCALED): the same head at 2x for the screen (gfx_hd.cc).
+            int shownHeadFid = headFrm == fidgetFp ? fidgetFID : (headFrm == lipsFp ? lipsFID : headTransitionFid);
+            gfx_hd_head(dialogueBackWindow, 126, 14, headWindowBuffer, 388, 200, destWidth, backgroundFid, shownHeadFid, frame,
+                destOffset % destWidth, destOffset / destWidth);
         } else {
             debug_printf("\tError getting head data in display...\n");
         }
     } else {
+        gfx_hd_head_clear();
         if (talk_need_to_center == 1) {
             talk_need_to_center = 0;
             tile_refresh_display();

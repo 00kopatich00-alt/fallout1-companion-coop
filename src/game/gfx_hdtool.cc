@@ -8,9 +8,11 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,6 +23,7 @@
 #endif
 
 #include "game/art.h"
+#include "game/coopnet.h"
 #include "game/object_types.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -31,6 +34,11 @@ namespace fallout {
 static std::string hd_types;
 static std::string hd_dir;
 static bool hd_export = false;
+static bool hd_count = false;
+static bool hd_sheet_export = false;
+static bool hd_sheet_import = false;
+static int hd_chunk = 0;
+static bool hd_pack = false;
 static bool hd_import = false;
 
 void gfx_hdtool_parse(int argc, char** argv)
@@ -39,6 +47,22 @@ void gfx_hdtool_parse(int argc, char** argv)
         if (strncmp(argv[i], "--hd-export=", 12) == 0) {
             hd_export = true;
             hd_types = argv[i] + 12;
+        } else if (strncmp(argv[i], "--hd-count=", 11) == 0) {
+            // Like --hd-export, but only counts the frames and their pixels (nothing written).
+            hd_export = true;
+            hd_count = true;
+            hd_types = argv[i] + 11;
+        } else if (strncmp(argv[i], "--hd-sheet-export=", 18) == 0) {
+            hd_sheet_export = true;
+            hd_types = argv[i] + 18;
+        } else if (strncmp(argv[i], "--hd-sheet-import=", 18) == 0) {
+            hd_sheet_import = true;
+            hd_types = argv[i] + 18;
+        } else if (strncmp(argv[i], "--hd-chunk=", 11) == 0) {
+            hd_chunk = atoi(argv[i] + 11);
+        } else if (strcmp(argv[i], "--hd-pack") == 0) {
+            // Every unpacked FRM of DATA_HD packed ("HDLZ"): the same pictures in less space.
+            hd_pack = true;
         } else if (strcmp(argv[i], "--hd-import") == 0) {
             hd_import = true;
         } else if (strncmp(argv[i], "--hd-dir=", 9) == 0) {
@@ -49,7 +73,7 @@ void gfx_hdtool_parse(int argc, char** argv)
 
 bool gfx_hdtool_active()
 {
-    return hd_export || hd_import;
+    return hd_export || hd_import || hd_sheet_export || hd_sheet_import || hd_pack;
 }
 
 #ifdef _WIN32
@@ -124,7 +148,7 @@ struct HdType {
     int objectType;
 };
 static const HdType kHdTypes[] = {
-    { "items", OBJ_TYPE_ITEM }, { "scenery", OBJ_TYPE_SCENERY }, { "walls", OBJ_TYPE_WALL }, { "tiles", OBJ_TYPE_TILE },
+    { "critters", OBJ_TYPE_CRITTER }, { "items", OBJ_TYPE_ITEM }, { "scenery", OBJ_TYPE_SCENERY }, { "walls", OBJ_TYPE_WALL }, { "tiles", OBJ_TYPE_TILE },
     { "misc", OBJ_TYPE_MISC }, { "intrface", OBJ_TYPE_INTERFACE }, { "inven", OBJ_TYPE_INVENTORY }, { "heads", OBJ_TYPE_HEAD },
     { "backgrnd", OBJ_TYPE_BACKGROUND }, { "skilldex", OBJ_TYPE_SKILLDEX },
 };
@@ -146,11 +170,58 @@ static int hd_directions(Art* art)
     return count;
 }
 
-static std::string hd_frame_name(int objectType, int index, int dir, int frame)
+static std::string hd_frame_name(int fid, int dir, int frame)
 {
     char name[64];
-    snprintf(name, sizeof(name), "%d_%d_%d_%d.png", objectType, index, dir, frame);
+    if ((fid & 0x00FFF000) == 0 && FID_TYPE(fid) != OBJ_TYPE_HEAD) {
+        snprintf(name, sizeof(name), "%d_%d_%d_%d.png", FID_TYPE(fid), fid & 0xFFF, dir, frame);
+    } else {
+        snprintf(name, sizeof(name), "f%08x_%d_%d.png", static_cast<unsigned int>(fid), dir, frame);
+    }
     return name;
+}
+
+// Every art file of a type, as FIDs: one per list entry; heads have one per mood and fidget/talk picture.
+static std::vector<int> hd_fids(int objectType)
+{
+    static const char* const head2 = "vfngfbnfvppp";
+    std::vector<int> fids;
+    int total = art_total(objectType);
+    for (int index = 0; index < total; index++) {
+        if (objectType == OBJ_TYPE_CRITTER) {
+            std::map<std::string, int> seen;
+            for (int anim = 0; anim < 64; anim++) {
+                for (int weapon = 0; weapon < 16; weapon++) {
+                    for (int rotation = 0; rotation < 6; rotation++) {
+                        int fid = art_id(objectType, index, anim, weapon, rotation);
+                        char* name = art_get_name(fid);
+                        if (name == NULL || seen.count(name) != 0) {
+                            continue;
+                        }
+                        seen[name] = fid;
+                        if (art_exists(fid)) {
+                            fids.push_back(fid);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if (objectType != OBJ_TYPE_HEAD) {
+            fids.push_back(art_id(objectType, index, 0, 0, 0));
+            continue;
+        }
+        for (int anim = 0; anim < 12; anim++) {
+            if (head2[anim] == 'f') {
+                for (int fidget = 1; fidget <= 3; fidget++) {
+                    fids.push_back(art_id(objectType, index, anim, fidget, 0));
+                }
+            } else {
+                fids.push_back(art_id(objectType, index, anim, 0, 0));
+            }
+        }
+    }
+    return fids;
 }
 
 #ifdef _WIN32
@@ -160,13 +231,17 @@ static int hd_run_export()
     CreateDirectoryA(hd_dir.c_str(), NULL);
     CreateDirectoryA(in.c_str(), NULL);
     int frames = 0;
+    long long countedPixels = 0;
     for (const HdType& type : kHdTypes) {
         if (("," + hd_types + ",").find(std::string(",") + type.name + ",") == std::string::npos) {
             continue;
         }
-        int total = art_total(type.objectType);
-        for (int index = 0; index < total; index++) {
-            int fid = art_id(type.objectType, index, 0, 0, 0);
+        std::vector<int> fids = hd_fids(type.objectType);
+        int total = static_cast<int>(fids.size());
+        for (int fid : fids) {
+            if (!art_exists(fid)) {
+                continue;
+            }
             CacheEntry* handle = NULL;
             Art* art = art_ptr_lock(fid, &handle);
             if (art == NULL) {
@@ -225,7 +300,12 @@ static int hd_run_export()
                         uint32_t b = std::min(255, cmap[c * 3 + 2] * 4);
                         bgra[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
                     }
-                    if (png_write(in + "\\" + hd_frame_name(type.objectType, index, dir, frame), w, h, bgra)) {
+                    if (hd_count) {
+                        frames++;
+                        countedPixels += static_cast<long long>(frameW) * frameH;
+                        continue;
+                    }
+                    if (png_write(in + "\\" + hd_frame_name(fid, dir, frame), w, h, bgra)) {
                         frames++;
                     }
                 }
@@ -235,7 +315,11 @@ static int hd_run_export()
         debug_printf("\nCoop-hd: exported %s (%d art files)\n", type.name, total);
     }
     debug_printf("\nCoop-hd: export done, %d frames in %s\n", frames, in.c_str());
-    printf("exported %d frames\n", frames);
+    if (hd_count) {
+        printf("counted %d frames, %lld pixels\n", frames, countedPixels);
+    } else {
+        printf("exported %d frames\n", frames);
+    }
     return 0;
 }
 
@@ -291,11 +375,9 @@ static int hd_run_import()
     int written = 0;
     int missing = 0;
     for (const HdType& type : kHdTypes) {
-        int total = art_total(type.objectType);
-        for (int index = 0; index < total; index++) {
-            int fid = art_id(type.objectType, index, 0, 0, 0);
+        for (int fid : hd_fids(type.objectType)) {
             // Only art that was exported (and upscaled).
-            std::string probe = out4 + "\\" + hd_frame_name(type.objectType, index, 0, 0);
+            std::string probe = out4 + "\\" + hd_frame_name(fid, 0, 0);
             if (GetFileAttributesA(probe.c_str()) == INVALID_FILE_ATTRIBUTES) {
                 continue;
             }
@@ -318,7 +400,7 @@ static int hd_run_import()
                     art_frame_hot(art, frame, dir, &hx, &hy);
                     int aw = 0, ah = 0;
                     std::vector<uint32_t> ai;
-                    if (!png_read(out4 + "\\" + hd_frame_name(type.objectType, index, dir, frame), &aw, &ah, ai) || aw < w * 4 || ah < h * 4) {
+                    if (!png_read(out4 + "\\" + hd_frame_name(fid, dir, frame), &aw, &ah, ai) || aw < w * 4 || ah < h * 4) {
                         complete = false;
                         missing++;
                         break;
@@ -406,12 +488,445 @@ static int hd_run_import()
 }
 #endif
 
+// --- Sheets: many small frames on one big picture --------------------------------------------------------------
+// The upscaler spends most of its time on each picture's start, not its pixels: the characters' ~290,000 small
+// frames go on 1024x1024 sheets instead, in chunks (export a chunk, upscale it, import it, delete its pictures).
+//   --hd-sheet-export=<types> --hd-chunk=<n>    the chunk's sheets in <dir>\in, its layout in <dir>\layout.txt
+//   --hd-sheet-import=<types> --hd-chunk=<n>    <dir>\out4 (4x sheets) -> DATA_HD frames (packed)
+// Exit code 3: there is no such chunk (all done).
+
+static const int kSheetSize = 1024;
+static const int kSheetPad = 4;
+static const int kChunkFrames = 5000;
+
+struct SheetFrame {
+    int sheet;
+    int x;
+    int y;
+    int w;
+    int h;
+    int fid;
+    int dir;
+    int frame;
+};
+
+// The FIDs of chunk n (whole art files, about kChunkFrames frames each).
+static bool hd_chunk_fids(int chunk, std::vector<int>& out)
+{
+    out.clear();
+    int current = 0;
+    int frames = 0;
+    for (const HdType& type : kHdTypes) {
+        if (("," + hd_types + ",").find(std::string(",") + type.name + ",") == std::string::npos) {
+            continue;
+        }
+        for (int fid : hd_fids(type.objectType)) {
+            CacheEntry* handle = NULL;
+            Art* art = art_ptr_lock(fid, &handle);
+            if (art == NULL) {
+                continue;
+            }
+            int count = art->frameCount * hd_directions(art);
+            art_ptr_unlock(handle);
+            if (frames > 0 && frames + count > kChunkFrames) {
+                current++;
+                frames = 0;
+            }
+            if (current == chunk) {
+                out.push_back(fid);
+            } else if (current > chunk) {
+                return true;
+            }
+            frames += count;
+        }
+    }
+    return !out.empty();
+}
+
+static int hd_run_sheet_export(int chunk)
+{
+    std::vector<int> fids;
+    if (!hd_chunk_fids(chunk, fids)) {
+        printf("no chunk %d\n", chunk);
+        return 3;
+    }
+    std::string in = hd_dir + "\\in";
+    CreateDirectoryA(hd_dir.c_str(), NULL);
+    CreateDirectoryA(in.c_str(), NULL);
+    std::vector<SheetFrame> layout;
+    std::vector<int> canvas; // palette index, -1 = empty
+    int sheet = -1;
+    int sheetW = 0, sheetH = 0;
+    int shelfX = 0, shelfY = 0, shelfH = 0;
+
+    auto flush = [&]() {
+        if (sheet < 0) {
+            return;
+        }
+        // Colours spread over every empty pixel (no dark seams from the upscaler).
+        std::vector<int> queue;
+        for (int i = 0; i < sheetW * sheetH; i++) {
+            if (canvas[i] >= 0) {
+                queue.push_back(i);
+            }
+        }
+        if (queue.empty()) {
+            canvas[0] = 1;
+            queue.push_back(0);
+        }
+        for (size_t q = 0; q < queue.size(); q++) {
+            int i = queue[q];
+            int x = i % sheetW, y = i / sheetW;
+            const int nx[4] = { x - 1, x + 1, x, x };
+            const int ny[4] = { y, y, y - 1, y + 1 };
+            for (int k = 0; k < 4; k++) {
+                if (nx[k] >= 0 && nx[k] < sheetW && ny[k] >= 0 && ny[k] < sheetH) {
+                    int j = ny[k] * sheetW + nx[k];
+                    if (canvas[j] < 0) {
+                        canvas[j] = canvas[i];
+                        queue.push_back(j);
+                    }
+                }
+            }
+        }
+        std::vector<uint32_t> bgra(static_cast<size_t>(sheetW) * sheetH);
+        for (int i = 0; i < sheetW * sheetH; i++) {
+            int c = canvas[i];
+            bgra[i] = 0xFF000000u | (std::min(255, cmap[c * 3] * 4) << 16) | (std::min(255, cmap[c * 3 + 1] * 4) << 8) | std::min(255, cmap[c * 3 + 2] * 4);
+        }
+        char name[64];
+        snprintf(name, sizeof(name), "\\s%d.png", sheet);
+        png_write(in + name, sheetW, sheetH, bgra);
+    };
+    auto newSheet = [&](int w, int h) {
+        flush();
+        sheet++;
+        sheetW = std::max(kSheetSize, w);
+        sheetH = std::max(kSheetSize, h);
+        canvas.assign(static_cast<size_t>(sheetW) * sheetH, -1);
+        shelfX = shelfY = shelfH = 0;
+    };
+
+    for (int fid : fids) {
+        CacheEntry* handle = NULL;
+        Art* art = art_ptr_lock(fid, &handle);
+        if (art == NULL) {
+            continue;
+        }
+        int dirs = hd_directions(art);
+        for (int dir = 0; dir < dirs; dir++) {
+            for (int frame = 0; frame < art->frameCount; frame++) {
+                int w = art_frame_width(art, frame, dir);
+                int h = art_frame_length(art, frame, dir);
+                unsigned char* data = art_frame_data(art, frame, dir);
+                if (data == NULL || w <= 0 || h <= 0) {
+                    continue;
+                }
+                int cw = w + kSheetPad * 2;
+                int ch = h + kSheetPad * 2;
+                if (sheet < 0 || cw > sheetW) {
+                    newSheet(cw, ch);
+                }
+                if (shelfX + cw > sheetW) {
+                    shelfX = 0;
+                    shelfY += shelfH;
+                    shelfH = 0;
+                }
+                if (shelfY + ch > sheetH) {
+                    newSheet(cw, ch);
+                }
+                int px = shelfX + kSheetPad;
+                int py = shelfY + kSheetPad;
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        int c = data[y * w + x];
+                        if (c != 0) {
+                            canvas[static_cast<size_t>(py + y) * sheetW + px + x] = c;
+                        }
+                    }
+                }
+                layout.push_back({ sheet, px, py, w, h, fid, dir, frame });
+                shelfX += cw;
+                shelfH = std::max(shelfH, ch);
+            }
+        }
+        art_ptr_unlock(handle);
+    }
+    flush();
+    FILE* stream = fopen((hd_dir + "\\layout.txt").c_str(), "wt");
+    if (stream != NULL) {
+        for (const SheetFrame& f : layout) {
+            fprintf(stream, "%d %d %d %d %d %d %d %d\n", f.sheet, f.x, f.y, f.w, f.h, f.fid, f.dir, f.frame);
+        }
+        fclose(stream);
+    }
+    printf("chunk %d: %d art files, %d frames, %d sheets\n", chunk, static_cast<int>(fids.size()), static_cast<int>(layout.size()), sheet + 1);
+    return 0;
+}
+
+static void hd_build_nearest(std::vector<uint8_t>& nearest)
+{
+    nearest.resize(32 * 32 * 32);
+    for (int r = 0; r < 32; r++) {
+        for (int g = 0; g < 32; g++) {
+            for (int b = 0; b < 32; b++) {
+                int best = 1, bestDistance = 1 << 30;
+                for (int i = 1; i < 256; i++) {
+                    if (hd_cycling(i)) {
+                        continue;
+                    }
+                    int dr = cmap[i * 3] * 4 - (r * 8 + 4);
+                    int dg = cmap[i * 3 + 1] * 4 - (g * 8 + 4);
+                    int db = cmap[i * 3 + 2] * 4 - (b * 8 + 4);
+                    int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                    if (d < bestDistance) {
+                        bestDistance = d;
+                        best = i;
+                    }
+                }
+                nearest[(r << 10) | (g << 5) | b] = static_cast<uint8_t>(best);
+            }
+        }
+    }
+}
+
+// One frame at 2x from its place in a 4x picture (ai, stride aw, frame at ax, ay in 4x pixels).
+static void hd_frame_from_4x(const unsigned char* data, int w, int h, const std::vector<uint32_t>& ai, int aw, int ax, int ay,
+    const std::vector<uint8_t>& nearest, std::vector<uint8_t>& px)
+{
+    int W = w * 2, H = h * 2;
+    px.assign(static_cast<size_t>(W) * H, 0);
+    auto opaque = [&](int xx, int yy) {
+        xx = std::clamp(xx, 0, w - 1);
+        yy = std::clamp(yy, 0, h - 1);
+        return data[yy * w + xx] != 0;
+    };
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            int ox = x / 2, oy = y / 2;
+            int original = data[oy * w + ox];
+            bool e = original != 0;
+            bool b = opaque(ox, oy - 1), d = opaque(ox - 1, oy), f = opaque(ox + 1, oy), hh = opaque(ox, oy + 1);
+            bool solid = e;
+            if (b != hh && d != f) {
+                int sx = x & 1, sy = y & 1;
+                if (sx == 0 && sy == 0) solid = d == b ? d : e;
+                if (sx == 1 && sy == 0) solid = b == f ? f : e;
+                if (sx == 0 && sy == 1) solid = d == hh ? d : e;
+                if (sx == 1 && sy == 1) solid = hh == f ? f : e;
+            }
+            if (!solid) {
+                continue;
+            }
+            if (hd_cycling(original)) {
+                px[y * W + x] = static_cast<uint8_t>(original);
+                continue;
+            }
+            int sr = 0, sg = 0, sb = 0;
+            for (int dy = 0; dy < 2; dy++) {
+                for (int dx = 0; dx < 2; dx++) {
+                    uint32_t p = ai[static_cast<size_t>(ay + y * 2 + dy) * aw + ax + x * 2 + dx];
+                    sr += (p >> 16) & 255;
+                    sg += (p >> 8) & 255;
+                    sb += p & 255;
+                }
+            }
+            uint8_t c = nearest[((sr / 4) >> 3 << 10) | ((sg / 4) >> 3 << 5) | ((sb / 4) >> 3)];
+            px[y * W + x] = c != 0 ? c : 1;
+        }
+    }
+}
+
+// An HD FRM (2x frames), packed: "HDLZ", unpacked size, the packed FRM (coopnet's LZ).
+static bool hd_write_packed_frm(int fid, Art* art, int dirs, const std::vector<std::vector<uint8_t>>& frames2x,
+    const std::vector<int>& frameW, const std::vector<int>& frameH, const std::vector<int>& hotX, const std::vector<int>& hotY)
+{
+    std::vector<uint8_t> body;
+    int dataOffsets[6] = { 0 };
+    size_t index = 0;
+    for (int dir = 0; dir < dirs; dir++) {
+        dataOffsets[dir] = static_cast<int>(body.size());
+        for (int frame = 0; frame < art->frameCount; frame++, index++) {
+            put16(body, frameW[index] * 2);
+            put16(body, frameH[index] * 2);
+            put32(body, static_cast<uint32_t>(frames2x[index].size()));
+            put16(body, hotX[index] * 2);
+            put16(body, hotY[index] * 2);
+            body.insert(body.end(), frames2x[index].begin(), frames2x[index].end());
+        }
+    }
+    for (int dir = dirs; dir < 6; dir++) {
+        dataOffsets[dir] = dataOffsets[dirs - 1];
+    }
+    std::vector<uint8_t> file;
+    put32(file, 4);
+    put16(file, art->framesPerSecond);
+    put16(file, art->actionFrame);
+    put16(file, art->frameCount);
+    for (int d = 0; d < 6; d++) put16(file, art->xOffsets[d] * 2);
+    for (int d = 0; d < 6; d++) put16(file, art->yOffsets[d] * 2);
+    for (int d = 0; d < 6; d++) put32(file, dataOffsets[d]);
+    put32(file, static_cast<uint32_t>(body.size()));
+    file.insert(file.end(), body.begin(), body.end());
+
+    std::vector<uint8_t> packed(file.size() + file.size() / 200 + 64);
+    int packedSize = coopnet_lz_pack(file.data(), static_cast<int>(file.size()), packed.data(), static_cast<int>(packed.size()));
+    std::string path = std::string("DATA_HD\\") + art_get_name(fid);
+    hd_mkdirs(path);
+    FILE* stream = fopen(path.c_str(), "wb");
+    if (stream == NULL) {
+        return false;
+    }
+    if (packedSize > 0) {
+        fwrite("HDLZ", 1, 4, stream);
+        uint32_t raw = static_cast<uint32_t>(file.size());
+        fwrite(&raw, 4, 1, stream);
+        fwrite(packed.data(), 1, packedSize, stream);
+    } else {
+        fwrite(file.data(), 1, file.size(), stream);
+    }
+    fclose(stream);
+    return true;
+}
+
+static int hd_run_sheet_import(int chunk)
+{
+    std::vector<int> fids;
+    if (!hd_chunk_fids(chunk, fids)) {
+        return 3;
+    }
+    std::vector<SheetFrame> layout;
+    FILE* stream = fopen((hd_dir + "\\layout.txt").c_str(), "rt");
+    if (stream == NULL) {
+        return 1;
+    }
+    SheetFrame f;
+    while (fscanf(stream, "%d %d %d %d %d %d %d %d", &f.sheet, &f.x, &f.y, &f.w, &f.h, &f.fid, &f.dir, &f.frame) == 8) {
+        layout.push_back(f);
+    }
+    fclose(stream);
+    std::vector<uint8_t> nearest;
+    hd_build_nearest(nearest);
+
+    int loadedSheet = -1;
+    bool sheetOk = false;
+    std::vector<uint32_t> ai;
+    int aw = 0, ah = 0;
+    int written = 0, skipped = 0;
+    size_t pos = 0;
+    while (pos < layout.size()) {
+        int fid = layout[pos].fid;
+        size_t end = pos;
+        while (end < layout.size() && layout[end].fid == fid) {
+            end++;
+        }
+        CacheEntry* handle = NULL;
+        Art* art = art_ptr_lock(fid, &handle);
+        bool complete = art != NULL;
+        std::vector<std::vector<uint8_t>> frames2x;
+        std::vector<int> fw, fh, hx, hy;
+        for (size_t i = pos; i < end && complete; i++) {
+            const SheetFrame& s = layout[i];
+            if (s.sheet != loadedSheet) {
+                char name[64];
+                snprintf(name, sizeof(name), "\\out4\\s%d.png", s.sheet);
+                sheetOk = png_read(hd_dir + name, &aw, &ah, ai);
+                loadedSheet = s.sheet;
+            }
+            unsigned char* data = art_frame_data(art, s.frame, s.dir);
+            if (!sheetOk || data == NULL || (s.x + s.w) * 4 > aw || (s.y + s.h) * 4 > ah) {
+                complete = false;
+                break;
+            }
+            std::vector<uint8_t> px;
+            hd_frame_from_4x(data, s.w, s.h, ai, aw, s.x * 4, s.y * 4, nearest, px);
+            int x = 0, y = 0;
+            art_frame_hot(art, s.frame, s.dir, &x, &y);
+            frames2x.push_back(std::move(px));
+            fw.push_back(s.w);
+            fh.push_back(s.h);
+            hx.push_back(x);
+            hy.push_back(y);
+        }
+        if (complete && static_cast<int>(frames2x.size()) == art->frameCount * hd_directions(art)
+            && hd_write_packed_frm(fid, art, hd_directions(art), frames2x, fw, fh, hx, hy)) {
+            written++;
+        } else {
+            skipped++;
+        }
+        if (art != NULL) {
+            art_ptr_unlock(handle);
+        }
+        pos = end;
+    }
+    printf("chunk %d imported: %d art files written, %d skipped\n", chunk, written, skipped);
+    return 0;
+}
+
+static int hd_run_pack()
+{
+    long long before = 0, after = 0;
+    int packedFiles = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator("DATA_HD", error)) {
+        if (!entry.is_regular_file(error)) {
+            continue;
+        }
+        std::string path = entry.path().string();
+        FILE* stream = fopen(path.c_str(), "rb");
+        if (stream == NULL) {
+            continue;
+        }
+        std::vector<uint8_t> file;
+        fseek(stream, 0, SEEK_END);
+        long size = ftell(stream);
+        fseek(stream, 0, SEEK_SET);
+        file.resize(size > 0 ? size : 0);
+        bool ok = size > 8 && fread(file.data(), 1, size, stream) == static_cast<size_t>(size);
+        fclose(stream);
+        before += size;
+        if (!ok || memcmp(file.data(), "HDLZ", 4) == 0) {
+            after += size;
+            continue;
+        }
+        std::vector<uint8_t> packed(file.size() + file.size() / 200 + 64);
+        int packedSize = coopnet_lz_pack(file.data(), static_cast<int>(file.size()), packed.data(), static_cast<int>(packed.size()));
+        if (packedSize <= 0 || packedSize + 8 >= size) {
+            after += size;
+            continue;
+        }
+        stream = fopen(path.c_str(), "wb");
+        if (stream == NULL) {
+            after += size;
+            continue;
+        }
+        fwrite("HDLZ", 1, 4, stream);
+        uint32_t raw = static_cast<uint32_t>(file.size());
+        fwrite(&raw, 4, 1, stream);
+        fwrite(packed.data(), 1, packedSize, stream);
+        fclose(stream);
+        after += packedSize + 8;
+        packedFiles++;
+    }
+    printf("packed %d files: %lld MB -> %lld MB\n", packedFiles, before >> 20, after >> 20);
+    return 0;
+}
+
 int gfx_hdtool_run()
 {
 #ifdef _WIN32
     if (!wic_init() || hd_dir.empty()) {
         debug_printf("\nCoop-hd: no PNG support or no --hd-dir\n");
         return 1;
+    }
+    if (hd_pack) {
+        return hd_run_pack();
+    }
+    if (hd_sheet_export) {
+        return hd_run_sheet_export(hd_chunk);
+    }
+    if (hd_sheet_import) {
+        return hd_run_sheet_import(hd_chunk);
     }
     return hd_export ? hd_run_export() : hd_run_import();
 #else

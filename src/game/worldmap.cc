@@ -2666,6 +2666,8 @@ static int LoadTownMap(const char* filename, int map_idx)
 
     memset(world_buf, colorTable[0], WM_WINDOW_WIDTH * WM_WINDOW_HEIGHT);
 
+    // Coop: the black screen while the location loads is not a 640x480 screen to enlarge.
+    win_full_screen_focus_suspended = true;
     win_draw(world_win);
     renderPresent();
 
@@ -2676,9 +2678,11 @@ static int LoadTownMap(const char* filename, int map_idx)
     strcpy(filename_copy, filename);
 
     if (map_load(filename_copy) == -1) {
+        win_full_screen_focus_suspended = false;
         debug_printf("\nWORLD MAP: ** Error loading town map! **\n");
         return -1;
     }
+    win_full_screen_focus_suspended = false;
 
     PlayCityMapMusic();
 

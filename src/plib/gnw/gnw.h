@@ -65,6 +65,9 @@ int win_get_top_win(int x, int y);
 
 // Coop: the topmost full 640x480 game screen on a bigger resolution (shown enlarged), or false.
 bool win_full_screen_focus(Rect* rect);
+// Coop: while true no 640x480 screen is shown enlarged (the world map's black screen while a location loads: it
+// showed the interface bar blown up over a black screen for a moment).
+extern bool win_full_screen_focus_suspended;
 int win_width(int win);
 int win_height(int win);
 int win_get_rect(int win, Rect* rect);

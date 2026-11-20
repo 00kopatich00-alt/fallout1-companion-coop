@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "game/art.h"
+#include "game/coopnet.h"
 #include "game/gfx.h"
 #include "game/map.h"
 #include "game/mapedit.h"
@@ -63,7 +64,20 @@ static HdArt* hd_art(int fid)
             long size = ftell(stream);
             fseek(stream, 0, SEEK_SET);
             art->file.resize(size > 0 ? size : 0);
-            if (size > 62 && fread(art->file.data(), 1, size, stream) == static_cast<size_t>(size)) {
+            bool readOk = size > 62 && fread(art->file.data(), 1, size, stream) == static_cast<size_t>(size);
+            // Packed ("HDLZ", unpacked size, coopnet's LZ): the characters' frames.
+            if (readOk && memcmp(art->file.data(), "HDLZ", 4) == 0) {
+                uint32_t raw = 0;
+                memcpy(&raw, art->file.data() + 4, 4);
+                std::vector<uint8_t> unpacked(raw);
+                readOk = raw > 62 && raw < (64u << 20)
+                    && coopnet_lz_unpack(art->file.data() + 8, static_cast<int>(art->file.size()) - 8, unpacked.data(), static_cast<int>(raw));
+                if (readOk) {
+                    art->file.swap(unpacked);
+                    size = static_cast<long>(raw);
+                }
+            }
+            if (readOk) {
                 const uint8_t* f = art->file.data();
                 art->frameCount = be16(f + 8);
                 for (int dir = 0; dir < 6; dir++) {
@@ -228,6 +242,124 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
             }
         }
     }
+}
+
+// --- Talking heads ------------------------------------------------------------------------------------------
+
+static bool head_on = false;
+static int head_win = -1;
+static int head_area_x = 0;
+static int head_area_y = 0;
+static int head_w = 0;
+static int head_h = 0;
+static std::vector<uint8_t> head_1x;
+static std::vector<uint8_t> head_2x;
+
+// A frame at 2x: the 2x art if there is a frame of exactly twice the size, else NULL.
+static const uint8_t* hd_frame_2x(int fid, int frame, int dir, int width, int height)
+{
+    HdArt* art = hd_art(fid);
+    if (art == NULL || dir < 0 || dir >= 6 || frame < 0 || frame >= static_cast<int>(art->frames[dir].size())) {
+        return NULL;
+    }
+    const HdFrame& f = art->frames[dir][frame];
+    return f.width == width * 2 && f.height == height * 2 ? f.data : NULL;
+}
+
+void gfx_hd_head(int win, int areaX, int areaY, const unsigned char* area, int areaWidth, int areaHeight, int areaPitch, int backgroundFid,
+    int headFid, int frame, int headX, int headY)
+{
+    if (gfx_mode() != GFX_UPSCALED || area == NULL) {
+        head_on = false;
+        return;
+    }
+    head_win = win;
+    head_area_x = areaX;
+    head_area_y = areaY;
+    head_w = areaWidth;
+    head_h = areaHeight;
+    head_1x.resize(static_cast<size_t>(areaWidth) * areaHeight);
+    for (int y = 0; y < areaHeight; y++) {
+        memcpy(&head_1x[static_cast<size_t>(y) * areaWidth], area + static_cast<size_t>(y) * areaPitch, areaWidth);
+    }
+    int W = areaWidth * 2;
+    int H = areaHeight * 2;
+    head_2x.assign(static_cast<size_t>(W) * H, 0);
+
+    // The background: its 2x art, else the 1x one doubled.
+    CacheEntry* bgHandle = NULL;
+    Art* bg = art_ptr_lock(backgroundFid, &bgHandle);
+    const uint8_t* bg1 = bg != NULL ? art_frame_data(bg, 0, 0) : NULL;
+    int bgW = bg != NULL ? art_frame_width(bg, 0, 0) : 0;
+    int bgH = bg != NULL ? art_frame_length(bg, 0, 0) : 0;
+    const uint8_t* bg2 = bg1 != NULL ? hd_frame_2x(backgroundFid, 0, 0, bgW, bgH) : NULL;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            uint8_t c = 0;
+            if (bg2 != NULL && x < bgW * 2 && y < bgH * 2) {
+                c = bg2[y * bgW * 2 + x];
+            } else if (bg1 != NULL && x / 2 < bgW && y / 2 < bgH) {
+                c = bg1[(y / 2) * bgW + x / 2];
+            } else {
+                c = head_1x[(y / 2) * areaWidth + x / 2];
+            }
+            head_2x[static_cast<size_t>(y) * W + x] = c;
+        }
+    }
+    if (bg != NULL) {
+        art_ptr_unlock(bgHandle);
+    }
+
+    // The head on it.
+    CacheEntry* headHandle = NULL;
+    Art* head = art_ptr_lock(headFid, &headHandle);
+    if (head != NULL) {
+        int hw = art_frame_width(head, frame, 0);
+        int hh = art_frame_length(head, frame, 0);
+        const uint8_t* h1 = art_frame_data(head, frame, 0);
+        const uint8_t* h2 = h1 != NULL ? hd_frame_2x(headFid, frame, 0, hw, hh) : NULL;
+        for (int y = 0; y < hh * 2 && h1 != NULL; y++) {
+            int ty = headY * 2 + y;
+            if (ty < 0 || ty >= H) {
+                continue;
+            }
+            for (int x = 0; x < hw * 2; x++) {
+                int tx = headX * 2 + x;
+                if (tx < 0 || tx >= W) {
+                    continue;
+                }
+                uint8_t c = h2 != NULL ? h2[y * hw * 2 + x] : h1[(y / 2) * hw + x / 2];
+                if (c != 0) {
+                    head_2x[static_cast<size_t>(ty) * W + tx] = c;
+                }
+            }
+        }
+        art_ptr_unlock(headHandle);
+    }
+    head_on = true;
+}
+
+void gfx_hd_head_clear()
+{
+    head_on = false;
+}
+
+bool gfx_hd_head_area(Rect* screen, const uint8_t** pixels1x, const uint8_t** pixels2x)
+{
+    if (!head_on || gfx_mode() != GFX_UPSCALED || !win_is_shown(head_win)) {
+        return false;
+    }
+    Rect rect;
+    if (win_get_rect(head_win, &rect) != 0) {
+        return false;
+    }
+    screen->ulx = rect.ulx + head_area_x;
+    screen->uly = rect.uly + head_area_y;
+    screen->lrx = screen->ulx + head_w - 1;
+    screen->lry = screen->uly + head_h - 1;
+    *pixels1x = head_1x.data();
+    *pixels2x = head_2x.data();
+    return true;
 }
 
 // --- Overlays drawn straight into the 1x picture --------------------------------------------------------------

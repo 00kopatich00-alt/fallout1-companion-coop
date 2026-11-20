@@ -33,6 +33,15 @@ void gfx_hd_overlay_begin(const Rect* rect, const unsigned char* buf, int pitch)
 void gfx_hd_overlay_end();
 // The shadow (2x the world window), or NULL.
 const uint8_t* gfx_hd_shadow(int* width, int* height);
+// Talking heads (gdialog.cc): the head picture just drawn over its background into a conversation window --
+// window, the area's place in the window, its 1x pixels as drawn (width x height, pitch), the background's FID,
+// the head's FID, frame and where it went in the area. The screen shows the area at 2x wherever its pixels are
+// still the ones drawn (the glare and frame drawn over it stay as they are).
+void gfx_hd_head(int win, int areaX, int areaY, const unsigned char* area, int areaWidth, int areaHeight, int areaPitch, int backgroundFid,
+    int headFid, int frame, int headX, int headY);
+void gfx_hd_head_clear();
+// For the screen: the head area (window, its screen rectangle, 1x and 2x pixels), false when there is none.
+bool gfx_hd_head_area(Rect* screen, const uint8_t** pixels1x, const uint8_t** pixels2x);
 // A new mode or a new map: start the shadow afresh.
 void gfx_hd_reset();
 

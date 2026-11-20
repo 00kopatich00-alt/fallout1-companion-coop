@@ -1515,6 +1515,65 @@ bool square_roof_intersect(int x, int y, int elevation)
     return result;
 }
 
+void square_roof_grid(int elevation, int cell, int probe, int gridWidth, int gridHeight, unsigned char* out)
+{
+    memset(out, 0, static_cast<size_t>(gridWidth) * gridHeight);
+    if (!show_roof || elevation < 0 || elevation >= ELEVATION_COUNT) {
+        return;
+    }
+    int screenW = gridWidth * cell;
+    int screenH = gridHeight * cell;
+    TileData* ptr = squares[elevation];
+    int emptyFid = art_id(OBJ_TYPE_TILE, 1, 0, 0, 0);
+    for (int idx = 0; idx < square_size; idx++) {
+        int upper = ptr->field_0[idx] >> 16;
+        if ((((upper & 0xF000) >> 12) & 1) != 0) {
+            continue; // hidden (the player is under it)
+        }
+        int fid = art_id(OBJ_TYPE_TILE, upper & 0xFFF, 0, 0, 0);
+        if (fid == emptyFid) {
+            continue;
+        }
+        int sx = 0, sy = 0;
+        square_coord_roof(idx, &sx, &sy, elevation);
+        if (sx > screenW || sy > screenH || sx + 80 + probe < 0 || sy + 36 + probe < 0) {
+            continue;
+        }
+        CacheEntry* handle;
+        Art* art = art_ptr_lock(fid, &handle);
+        if (art == NULL) {
+            continue;
+        }
+        unsigned char* data = art_frame_data(art, 0, 0);
+        int width = art_frame_width(art, 0, 0);
+        int height = art_frame_length(art, 0, 0);
+        if (data != NULL) {
+            int gx0 = std::max(0, (sx - probe) / cell);
+            int gy0 = std::max(0, (sy - probe) / cell);
+            int gx1 = std::min(gridWidth - 1, (sx + width + probe) / cell);
+            int gy1 = std::min(gridHeight - 1, (sy + height + probe) / cell);
+            for (int gy = gy0; gy <= gy1; gy++) {
+                for (int gx = gx0; gx <= gx1; gx++) {
+                    unsigned char* cellOut = &out[gy * gridWidth + gx];
+                    if (*cellOut) {
+                        continue;
+                    }
+                    static const int kProbe[5][2] = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& k : kProbe) {
+                        int px = gx * cell + k[0] * probe - sx;
+                        int py = gy * cell + k[1] * probe - sy;
+                        if (px >= 0 && px < width && py >= 0 && py < height && data[py * width + px] != 0) {
+                            *cellOut = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        art_ptr_unlock(handle);
+    }
+}
+
 // 0x49F900
 void grid_toggle()
 {
