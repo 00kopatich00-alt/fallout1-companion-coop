@@ -9,12 +9,21 @@ namespace fallout {
 //             light from fires, lamps and glowing things, a cool moonlit tint at night
 //   UPSCALED  COLOURS plus the 2x art pack (when installed)
 // The interface, dialogs and menus are never relit -- only the part of the screen showing the world.
+// Two separate switches, kept as one number (fallout.cfg [graphics] mode): bit 1 = the 2x sprites (Shift+F8),
+// bit 0 = the full-colour lighting (Ctrl+F8). 0 ORIGINAL, 1 ORIGINAL + LIGHTING, 2 UPSCALED, 3 UPSCALED + LIGHTING.
 enum {
     GFX_ORIGINAL = 0,
-    GFX_COLOURS = 1,
-    GFX_UPSCALED = 2,
-    GFX_MODE_COUNT = 3,
+    GFX_COLOURS = 1, // the lighting bit
+    GFX_UPSCALED = 2, // the sprites bit
+    GFX_MODE_COUNT = 4,
 };
+
+bool gfx_upscaled();
+bool gfx_lighting();
+// Shift+F8 / Ctrl+F8: one switch flipped; returns the name of the result for the message line.
+const char* gfx_toggle_upscaled();
+const char* gfx_toggle_lighting();
+const char* gfx_mode_name(int mode);
 
 void gfx_init();
 int gfx_mode();

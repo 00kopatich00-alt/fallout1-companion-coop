@@ -113,7 +113,7 @@ static int shadow_h = 0;
 
 bool gfx_hd_active()
 {
-    if (gfx_mode() != GFX_UPSCALED || mapedit_in_session() || display_win == -1) {
+    if (!gfx_upscaled() || mapedit_in_session() || display_win == -1) {
         return false;
     }
     Rect world;
@@ -269,7 +269,7 @@ static const uint8_t* hd_frame_2x(int fid, int frame, int dir, int width, int he
 void gfx_hd_head(int win, int areaX, int areaY, const unsigned char* area, int areaWidth, int areaHeight, int areaPitch, int backgroundFid,
     int headFid, int frame, int headX, int headY)
 {
-    if (gfx_mode() != GFX_UPSCALED || area == NULL) {
+    if (!gfx_upscaled() || area == NULL) {
         head_on = false;
         return;
     }
@@ -346,7 +346,7 @@ void gfx_hd_head_clear()
 
 bool gfx_hd_head_area(Rect* screen, const uint8_t** pixels1x, const uint8_t** pixels2x)
 {
-    if (!head_on || gfx_mode() != GFX_UPSCALED || !win_is_shown(head_win)) {
+    if (!head_on || !gfx_upscaled() || !win_is_shown(head_win)) {
         return false;
     }
     Rect rect;

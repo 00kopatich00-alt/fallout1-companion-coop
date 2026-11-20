@@ -698,7 +698,14 @@ int game_handle_input(int eventCode, bool isInCombatMode)
     case KEY_SHIFT_F8: {
         // The graphics type: original / colours / upscaled (gfx.cc).
         char gfxMessage[64];
-        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics type: %s", gfx_cycle_mode());
+        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics: %s", gfx_toggle_upscaled());
+        display_print(gfxMessage);
+        break;
+    }
+    case KEY_CTRL_F8: {
+        // The full-colour lighting on/off, on its own (gfx.cc).
+        char gfxMessage[64];
+        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics: %s", gfx_toggle_lighting());
         display_print(gfxMessage);
         break;
     }

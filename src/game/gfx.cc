@@ -31,7 +31,7 @@ namespace fallout {
 
 static int gfx_mode_value = GFX_ORIGINAL;
 
-static const char* const kGfxNames[GFX_MODE_COUNT] = { "ORIGINAL", "COLOURS", "UPSCALED" };
+static const char* const kGfxNames[GFX_MODE_COUNT] = { "ORIGINAL", "ORIGINAL + LIGHTING", "UPSCALED", "UPSCALED + LIGHTING" };
 
 // --- The light field ------------------------------------------------------------------------------------------
 // A grid over the screen (a point every kCell pixels) holding the light's colour (r, g, b; 1.0 = as drawn).
@@ -434,7 +434,7 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
     static unsigned int framesShown = 0;
     framesShown++;
     unsigned int serial = svga_frame_serial();
-    bool lightChanged = obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
+    bool lightChanged = gfx_lighting() && obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
     if (!lightChanged && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
         && lastShown != NULL) {
         *outPitch = lastPitch;
@@ -548,15 +548,16 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
     if (gfx_mode_value == GFX_ORIGINAL || obj_dude == NULL || map_data.name[0] == '\0' || !win_is_shown(display_win)) {
         return pixels;
     }
-    if (!gfx_build_mask(width, height) || grid_rgb.empty()) {
+    if (!gfx_build_mask(width, height) || (gfx_lighting() && grid_rgb.empty())) {
         return pixels;
     }
+    const bool lighting = gfx_lighting();
 
     // UPSCALED: a picture twice the size -- the world from the 2x shadow, everything else (interface, menus, the
     // mouse pointer) the normal picture doubled.
     int shadowW = 0;
     int shadowH = 0;
-    const uint8_t* shadowPx = gfx_mode_value == GFX_UPSCALED && gfx_hd_active() ? gfx_hd_shadow(&shadowW, &shadowH) : NULL;
+    const uint8_t* shadowPx = gfx_upscaled() && gfx_hd_active() ? gfx_hd_shadow(&shadowW, &shadowH) : NULL;
     if (shadowPx != NULL) {
         Rect pointer;
         mouse_get_rect(&pointer);
@@ -570,7 +571,9 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
             for (int y = yFrom; y < yTo; y++) {
                 const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
                 const uint8_t* m = &mask[static_cast<size_t>(y) * width];
-                gfx_light_row(y, lightRow.data());
+                if (lighting) {
+                    gfx_light_row(y, lightRow.data());
+                }
                 bool pointerRow = y >= pointer.uly && y <= pointer.lry;
                 for (int x = 0; x < width; x++) {
                     uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
@@ -582,8 +585,10 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                         out0[0] = out0[1] = out1[0] = out1[1] = src[x];
                         continue;
                     }
-                    int lr, lg, lb;
-                    gfx_light_at(lightRow.data(), x, &lr, &lg, &lb);
+                    int lr = 256, lg = 256, lb = 256;
+                    if (lighting) {
+                        gfx_light_at(lightRow.data(), x, &lr, &lg, &lb);
+                    }
                     const uint8_t* s0 = &shadowPx[static_cast<size_t>(y * 2) * shadowW + x * 2];
                     const uint8_t* s1 = s0 + shadowW;
                     out0[0] = gfx_lit(palette[s0[0]], lr, lg, lb);
@@ -627,6 +632,9 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
         return big.data();
     }
 
+    if (!lighting) {
+        return pixels;
+    }
     lit.resize(static_cast<size_t>(width) * height);
     gfx_parallel_rows(height, [&](int yFrom, int yTo) {
         std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
@@ -712,7 +720,34 @@ const char* gfx_cycle_mode()
 
 int gfx_world_light(int light)
 {
-    return gfx_mode_value == GFX_ORIGINAL ? light : LIGHT_LEVEL_MAX;
+    return gfx_lighting() ? LIGHT_LEVEL_MAX : light;
+}
+
+bool gfx_upscaled()
+{
+    return (gfx_mode_value & GFX_UPSCALED) != 0;
+}
+
+bool gfx_lighting()
+{
+    return (gfx_mode_value & GFX_COLOURS) != 0;
+}
+
+const char* gfx_toggle_upscaled()
+{
+    gfx_set_mode(gfx_mode_value ^ GFX_UPSCALED);
+    return kGfxNames[gfx_mode_value];
+}
+
+const char* gfx_toggle_lighting()
+{
+    gfx_set_mode(gfx_mode_value ^ GFX_COLOURS);
+    return kGfxNames[gfx_mode_value];
+}
+
+const char* gfx_mode_name(int mode)
+{
+    return kGfxNames[std::clamp(mode, 0, GFX_MODE_COUNT - 1)];
 }
 
 } // namespace fallout

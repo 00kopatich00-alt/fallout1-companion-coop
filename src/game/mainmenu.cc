@@ -1240,8 +1240,8 @@ int main_menu_settings()
         bool changed = russian != startRussian || width != startWidth || height != startHeight
             || scale2x != startScale || windowed != startWindowed;
         bool sizeChanged = width != startWidth || height != startHeight || scale2x != startScale;
-        static const char* const gfxNames[3] = { "ORIGINAL", "COLOURS", "UPSCALED" };
-        static const char* const gfxNamesRu[3] = { "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB", "\xD6\xC2\xC5\xD2\xC0", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF" };
+        static const char* const gfxNames[4] = { "ORIGINAL", "ORIGINAL + LIGHTING", "UPSCALED", "UPSCALED + LIGHTING" };
+        static const char* const gfxNamesRu[4] = { "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB", "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB + \xD1\xC2\xC5\xD2", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF + \xD1\xC2\xC5\xD2" };
         char rows[9][96];
         if (russian) {
             snprintf(rows[0], sizeof(rows[0]), "\xDF\xC7\xDB\xCA: \xD0\xD3\xD1\xD1\xCA\xC8\xC9");
@@ -1355,7 +1355,7 @@ int main_menu_settings()
             }
             break;
         case '8':
-            gfx_set_mode((gfx_mode() + 1) % 3);
+            gfx_set_mode((gfx_mode() + 1) % 4);
             break;
         case '9':
         case KEY_ESCAPE:
