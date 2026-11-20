@@ -20,6 +20,7 @@
 #include "game/survival.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
+#include "game/gfx_hd.h"
 #include "game/gmovie.h"
 #include "game/gsound.h"
 #include "game/intface.h"
@@ -55,6 +56,7 @@ static void map_match_map_number();
 static void map_display_draw(Rect* rect);
 static void map_scroll_refresh_game(Rect* rect);
 static void map_scroll_refresh_mapper(Rect* rect);
+static void map_prefetch_hd_art();
 static int map_allocate_global_vars(int count);
 static void map_free_global_vars();
 static int map_load_global_vars(DB_FILE* stream);
@@ -921,6 +923,33 @@ int map_load_idx(int map)
     return rc;
 }
 
+// Coop (graphics, UPSCALED): the 2x art of what is on this level starts loading in the background now, before
+// it is first drawn (floors, roofs, things, and the characters standing and walking).
+static void map_prefetch_hd_art()
+{
+    int elevation = map_elevation;
+    if (elevation < 0 || elevation >= ELEVATION_COUNT || square[elevation] == NULL) {
+        return;
+    }
+    std::vector<bool> seen(4096, false);
+    for (int i = 0; i < SQUARE_GRID_SIZE; i++) {
+        int v = square[elevation]->field_0[i];
+        int ids[2] = { v & 0xFFF, (v >> 16) & 0xFFF };
+        for (int id : ids) {
+            if (!seen[id]) {
+                seen[id] = true;
+                gfx_hd_prefetch(art_id(OBJ_TYPE_TILE, id, 0, 0, 0));
+            }
+        }
+    }
+    for (Object* object = obj_find_first_at(elevation); object != NULL; object = obj_find_next_at()) {
+        gfx_hd_prefetch(object->fid);
+        if (FID_TYPE(object->fid) == OBJ_TYPE_CRITTER) {
+            gfx_hd_prefetch(art_id(OBJ_TYPE_CRITTER, object->fid & 0xFFF, ANIM_WALK, (object->fid & 0xF000) >> 12, object->rotation + 1));
+        }
+    }
+}
+
 // 0x47471C
 int map_load_file(DB_FILE* stream)
 {
@@ -1073,6 +1102,7 @@ int map_load_file(DB_FILE* stream)
     partyMemberRecoverLoad();
     intface_show();
     map_place_dude_and_mouse();
+    map_prefetch_hd_art();
     map_enable_bk_processes();
     gmouse_disable_scrolling();
     gmouse_set_cursor(MOUSE_CURSOR_WAIT_PLANET);

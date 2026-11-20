@@ -1,5 +1,6 @@
 #include "game/game.h"
 #include "game/gfx.h"
+#include "game/gfx_hd.h"
 #include "game/gamemode.h"
 #include "game/survival.h"
 
@@ -249,6 +250,8 @@ int game_init(const char* windowTitle, bool isMapper, int font, int flags, int a
     startup_log("stage: opening the window (%dx%d, scale %d, fullscreen %d)", video_options.width, video_options.height, video_options.scale, video_options.fullscreen ? 1 : 0);
     initWindow(&video_options, flags);
     startup_log("stage: window and renderer created");
+    // Coop (graphics): before anything draws the interface (the bar is drawn once, in iso_init).
+    gfx_hd_ui_init();
     palette_init();
 
     if (!game_in_mapper) {
@@ -563,6 +566,19 @@ void game_exit()
 // 0x43B748
 int game_handle_input(int eventCode, bool isInCombatMode)
 {
+    // Coop (graphics): 2x art that arrived from the background reader shows up (the world drawn again, at most
+    // about 7 times a second while files keep arriving).
+    {
+        static unsigned int lastHdRefresh = 0;
+        static bool hdPending = false;
+        hdPending = gfx_hd_tick() || hdPending;
+        if (hdPending && get_time() - lastHdRefresh >= 150 && map_data.name[0] != '\0') {
+            hdPending = false;
+            lastHdRefresh = get_time();
+            tile_refresh_display();
+        }
+    }
+
     // Coop: while the host's screen is shown to this client (remote screen),
     // its input belongs to that screen -- forwarded by the frame hook -- and
     // must not also act on the client's own game.

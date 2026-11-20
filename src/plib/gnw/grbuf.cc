@@ -330,9 +330,14 @@ void buf_outline(unsigned char* buf, int width, int height, int pitch, int color
     }
 }
 
+GrbufCopyHook* grbuf_copy_hook = NULL;
+
 // 0x4CDB50
 void srcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitch, int width, int height)
 {
+    if (grbuf_copy_hook != NULL) {
+        grbuf_copy_hook(src, width, height, srcPitch, dest, destPitch, false);
+    }
     for (int y = 0; y < height; y++) {
         memcpy(dest, src, width);
         dest += destPitch;
@@ -343,6 +348,9 @@ void srcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitc
 // 0x4CDC75
 void transSrcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitch, int width, int height)
 {
+    if (grbuf_copy_hook != NULL) {
+        grbuf_copy_hook(src, width, height, srcPitch, dest, destPitch, true);
+    }
     int destSkip = destPitch - width;
     int srcSkip = srcPitch - width;
 

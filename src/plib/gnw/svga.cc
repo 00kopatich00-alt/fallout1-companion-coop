@@ -544,9 +544,21 @@ static bool createRenderer(int width, int height)
     return true;
 }
 
+// The bigger picture's texture (renderPresent): it belongs to the renderer and goes with it.
+static SDL_Texture* gSdlBigTexture = NULL;
+static int gSdlBigWidth = 0;
+static int gSdlBigHeight = 0;
+
 static void destroyRenderer()
 {
     stopUpscaleWorker();
+
+    if (gSdlBigTexture != NULL) {
+        SDL_DestroyTexture(gSdlBigTexture);
+        gSdlBigTexture = NULL;
+        gSdlBigWidth = 0;
+        gSdlBigHeight = 0;
+    }
 
     if (gFpsTexture != NULL) {
         SDL_DestroyTexture(gFpsTexture);
@@ -815,9 +827,6 @@ static void svga_copy_picture(SDL_Texture* texture)
 }
 
 static SvgaPresentFilter* gPresentFilter = NULL;
-static SDL_Texture* gSdlBigTexture = NULL;
-static int gSdlBigWidth = 0;
-static int gSdlBigHeight = 0;
 
 void svga_current_palette(uint32_t* rgb)
 {

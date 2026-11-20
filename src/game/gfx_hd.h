@@ -42,6 +42,23 @@ void gfx_hd_head(int win, int areaX, int areaY, const unsigned char* area, int a
 void gfx_hd_head_clear();
 // For the screen: the head area (window, its screen rectangle, 1x and 2x pixels), false when there is none.
 bool gfx_hd_head_area(Rect* screen, const uint8_t** pixels1x, const uint8_t** pixels2x);
+// The interface at 2x: an art file entered / left the art cache (art.cc); hooks into the copy routines and
+// windows (once); the screen's 2x picture (big, width*2 x height*2) gets the interface's 2x art wherever a window
+// still shows the art pixels copied there (pixels: the 1x screen, palette: its colours).
+void gfx_hd_art_loaded(int fid, const unsigned char* data, int size);
+void gfx_hd_art_freed(const void* data);
+void gfx_hd_ui_init();
+// For the log: interface copies from art / frame found / 2x found / window found, pixels shown at 2x, layers, art files.
+void gfx_hd_ui_stats(int* out);
+// For the log: milliseconds and files spent loading 2x art since the last call, and the bytes of 2x art in memory.
+void gfx_hd_load_stats(unsigned int* ms, int* count, size_t* bytes);
+// For the log: milliseconds and pictures spent drawing the world at 2x since the last call.
+void gfx_hd_blit_stats(unsigned int* ms, int* count);
+// The world's 2x art is read from disk in the background: start reading this fid's now (a map just loaded);
+// once per game loop: true when some arrived since the last call (the world is then drawn again with it).
+void gfx_hd_prefetch(int fid);
+bool gfx_hd_tick();
+void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette);
 // A new mode or a new map: start the shadow afresh.
 void gfx_hd_reset();
 

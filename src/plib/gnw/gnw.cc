@@ -392,6 +392,9 @@ static void win_free(int win)
     }
 
     if (w->buffer != NULL) {
+        if (win_free_hook != NULL) {
+            win_free_hook(w->buffer);
+        }
         mem_free(w->buffer);
     }
 
@@ -1082,6 +1085,33 @@ static void refresh_all(Rect* rect, unsigned char* a2)
             }
         }
     }
+}
+
+WinFreeHook* win_free_hook = NULL;
+
+int win_stack_count()
+{
+    return GNW_win_init_flag ? num_windows : 0;
+}
+
+Window* win_stack_at(int index)
+{
+    return index >= 0 && index < num_windows ? window[index] : NULL;
+}
+
+Window* win_find_by_buffer(const unsigned char* ptr, int* x, int* y)
+{
+    for (int index = num_windows - 1; index >= 0; index--) {
+        Window* w = window[index];
+        if (w->buffer == NULL || ptr < w->buffer || ptr >= w->buffer + static_cast<size_t>(w->width) * w->height) {
+            continue;
+        }
+        size_t offset = static_cast<size_t>(ptr - w->buffer);
+        *x = static_cast<int>(offset % w->width);
+        *y = static_cast<int>(offset / w->width);
+        return w;
+    }
+    return NULL;
 }
 
 // 0x4C3940

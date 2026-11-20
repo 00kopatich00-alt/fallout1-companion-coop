@@ -420,6 +420,28 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
     *outWidth = width;
     *outHeight = height;
     if (gfx_mode_value == GFX_ORIGINAL) {
+        // For comparison: frames shown and the longest pause, every 10 seconds.
+        static unsigned int origStart = 0;
+        static unsigned int origFrames = 0;
+        static unsigned int origLast = 0;
+        static unsigned int origLongest = 0;
+        static unsigned int origSlow = 0;
+        unsigned int now = SDL_GetTicks();
+        if (origLast != 0 && now - origLast < 5000) {
+            origLongest = std::max(origLongest, now - origLast);
+            origSlow += now - origLast > 33 ? 1 : 0;
+        }
+        origLast = now;
+        origFrames++;
+        if (now - origStart >= 10000) {
+            if (origStart != 0) {
+                debug_printf("\nCoop-gfx: ORIGINAL, %.1f fps; longest frame %u ms, %u frames over 33 ms\n", origFrames / 10.0, origLongest, origSlow);
+            }
+            origStart = now;
+            origFrames = 0;
+            origLongest = 0;
+            origSlow = 0;
+        }
         return pixels;
     }
     // Nothing on screen changed and the light is the same: the picture made last time.
@@ -433,6 +455,19 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
     static const void* lastPixels = NULL;
     static unsigned int framesShown = 0;
     framesShown++;
+    // The longest pause between two frames, and how many took longer than 1/30 s (stutters).
+    static unsigned int lastFrameAt = 0;
+    static unsigned int longestGap = 0;
+    static unsigned int slowFrames = 0;
+    {
+        unsigned int now = SDL_GetTicks();
+        if (lastFrameAt != 0) {
+            unsigned int gap = now - lastFrameAt;
+            longestGap = std::max(longestGap, gap);
+            slowFrames += gap > 33 ? 1 : 0;
+        }
+        lastFrameAt = now;
+    }
     unsigned int serial = svga_frame_serial();
     bool lightChanged = gfx_lighting() && obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
     if (!lightChanged && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
@@ -457,9 +492,23 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
         worst = std::max(worst, took);
         if (SDL_GetTicks() - windowStart >= 10000) {
             if (windowStart != 0) {
-                debug_printf("\nCoop-gfx: %s, %.1f fps, %u pictures made in 10 s, %.1f ms each (worst %u ms), %dx%d\n", kGfxNames[gfx_mode_value],
-                    framesShown / 10.0, made, made > 0 ? spent / static_cast<double>(made) : 0.0, worst, *outWidth, *outHeight);
+                unsigned int loadMs = 0;
+                int loads = 0;
+                size_t hdBytes = 0;
+                gfx_hd_load_stats(&loadMs, &loads, &hdBytes);
+                unsigned int blitMs = 0;
+                int blits = 0;
+                gfx_hd_blit_stats(&blitMs, &blits);
+                int ui[7] = { 0 };
+                gfx_hd_ui_stats(ui);
+                debug_printf("\nCoop-gfx-ui: art copies %d, frame %d, 2x %d, window %d; pixels at 2x %d; layers %d, art files %d\n",
+                    ui[0], ui[1], ui[2], ui[3], ui[4], ui[5], ui[6]);
+                debug_printf("\nCoop-gfx: %s, %.1f fps, %u pictures made in 10 s, %.1f ms each (worst %u ms), %dx%d; longest frame %u ms, %u frames over 33 ms; 2x art: %d files loaded in %u ms, %u MB in memory; 2x world drawing %u ms (%d pictures)\n",
+                    kGfxNames[gfx_mode_value], framesShown / 10.0, made, made > 0 ? spent / static_cast<double>(made) : 0.0, worst, *outWidth, *outHeight,
+                    longestGap, slowFrames, loads, loadMs, static_cast<unsigned int>(hdBytes >> 20), blitMs, blits);
             }
+            longestGap = 0;
+            slowFrames = 0;
             windowStart = SDL_GetTicks();
             framesShown = 0;
             made = 0;
@@ -545,20 +594,24 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
     int worldPitch = display_win != -1 ? win_width(display_win) : 0;
     uint32_t screenPalette[256];
     svga_current_palette(screenPalette);
-    if (gfx_mode_value == GFX_ORIGINAL || obj_dude == NULL || map_data.name[0] == '\0' || !win_is_shown(display_win)) {
+    if (gfx_mode_value == GFX_ORIGINAL) {
         return pixels;
     }
-    if (!gfx_build_mask(width, height) || (gfx_lighting() && grid_rgb.empty())) {
+    // A map on screen (the world and its light); without one (menus, the Pip-Boy over a black screen...) only
+    // UPSCALED has something to do: the interface.
+    bool worldOk = obj_dude != NULL && map_data.name[0] != '\0' && win_is_shown(display_win) && gfx_build_mask(width, height)
+        && !(gfx_lighting() && grid_rgb.empty());
+    if (!worldOk && !gfx_upscaled()) {
         return pixels;
     }
-    const bool lighting = gfx_lighting();
+    const bool lighting = worldOk && gfx_lighting();
 
-    // UPSCALED: a picture twice the size -- the world from the 2x shadow, everything else (interface, menus, the
-    // mouse pointer) the normal picture doubled.
+    // UPSCALED: a picture twice the size -- the world from the 2x shadow, the interface from its 2x art where
+    // there is some (gfx_hd.cc), everything else (text, the mouse pointer) smoothed (Scale2x).
     int shadowW = 0;
     int shadowH = 0;
-    const uint8_t* shadowPx = gfx_upscaled() && gfx_hd_active() ? gfx_hd_shadow(&shadowW, &shadowH) : NULL;
-    if (shadowPx != NULL) {
+    const uint8_t* shadowPx = worldOk && gfx_upscaled() && gfx_hd_active() ? gfx_hd_shadow(&shadowW, &shadowH) : NULL;
+    if (gfx_upscaled()) {
         Rect pointer;
         mouse_get_rect(&pointer);
         uint32_t palette[256];
@@ -570,7 +623,9 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
             std::vector<uint16_t> lightRow(static_cast<size_t>(grid_w) * 3);
             for (int y = yFrom; y < yTo; y++) {
                 const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
-                const uint8_t* m = &mask[static_cast<size_t>(y) * width];
+                const uint32_t* up = y > 0 ? reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(src) - pitch) : src;
+                const uint32_t* down = y + 1 < height ? reinterpret_cast<const uint32_t*>(reinterpret_cast<const uint8_t*>(src) + pitch) : src;
+                const uint8_t* m = shadowPx != NULL ? &mask[static_cast<size_t>(y) * width] : NULL;
                 if (lighting) {
                     gfx_light_row(y, lightRow.data());
                 }
@@ -579,10 +634,19 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                     uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
                     uint32_t* out1 = out0 + W;
                     bool underPointer = pointerRow && x >= pointer.ulx && x <= pointer.lrx;
-                    bool world = m[x] && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH
+                    bool world = m != NULL && m[x] && x * 2 + 1 < shadowW && y * 2 + 1 < shadowH
                         && (!underPointer || gfx_world_pixel(src[x], worldBuf, worldPitch, x, y, screenPalette));
                     if (!world) {
-                        out0[0] = out0[1] = out1[0] = out1[1] = src[x];
+                        // Scale2x: sharp edges for text and pixel art instead of blocks.
+                        uint32_t p = src[x];
+                        uint32_t a = up[x];
+                        uint32_t d = down[x];
+                        uint32_t c = x > 0 ? src[x - 1] : p;
+                        uint32_t b = x + 1 < width ? src[x + 1] : p;
+                        out0[0] = c == a && c != d && a != b ? a : p;
+                        out0[1] = a == b && a != c && b != d ? b : p;
+                        out1[0] = d == c && d != b && c != a ? c : p;
+                        out1[1] = b == d && b != a && d != c ? d : p;
                         continue;
                     }
                     int lr = 256, lg = 256, lb = 256;
@@ -598,6 +662,8 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                 }
             }
         });
+        // The interface's own 2x art.
+        gfx_hd_ui_compose(pixels, pitch, width, height, big.data(), palette);
         // A talking head at 2x, where its pixels are still the ones drawn (not the glare, the frame, the pointer).
         Rect headRect;
         const uint8_t* head1 = NULL;

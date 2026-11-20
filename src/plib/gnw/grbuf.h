@@ -19,6 +19,10 @@ void buf_outline(unsigned char* buf, int width, int height, int pitch, int a5);
 void srcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitch, int width, int height);
 void transSrcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitch, int width, int height);
 
+// Coop (graphics): told about every picture copy (game/gfx_hd.cc keeps the interface's 2x art from it).
+typedef void(GrbufCopyHook)(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch, bool transparent);
+extern GrbufCopyHook* grbuf_copy_hook;
+
 } // namespace fallout
 
 #endif /* FALLOUT_PLIB_GNW_GRBUF_H_ */

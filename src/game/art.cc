@@ -1,5 +1,7 @@
 #include "game/art.h"
 
+#include "game/gfx_hd.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -974,6 +976,7 @@ int art_data_load(int fid, int* sizePtr, unsigned char* data)
         if (load_frame_into(artFileName, data) == 0) {
             *sizePtr = artGetDataSize((Art*)data);
             result = 0;
+            gfx_hd_art_loaded(fid, data, *sizePtr);
         }
     }
 
@@ -987,6 +990,7 @@ int art_data_load(int fid, int* sizePtr, unsigned char* data)
 // 0x4192C0
 void art_data_free(void* ptr)
 {
+    gfx_hd_art_freed(ptr);
     mem_free(ptr);
 }
 

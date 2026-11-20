@@ -74,6 +74,13 @@ int win_get_rect(int win, Rect* rect);
 // Coop (graphics): the rectangles of the shown windows drawn over this one; whether a window is shown.
 int win_rects_above(int win, Rect* rects, int max);
 bool win_is_shown(int win);
+// Coop (graphics): the windows bottom to top (index 0..win_stack_count()-1); the window whose picture holds this
+// byte (and where in it), or NULL; told before a window's picture is freed.
+int win_stack_count();
+Window* win_stack_at(int index);
+Window* win_find_by_buffer(const unsigned char* ptr, int* x, int* y);
+typedef void(WinFreeHook)(const unsigned char* buffer);
+extern WinFreeHook* win_free_hook;
 int win_check_all_buttons();
 Button* GNW_find_button(int btn, Window** out_win);
 int GNW_check_menu_bars(int a1);

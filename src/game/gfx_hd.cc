@@ -4,19 +4,29 @@
 #include <string.h>
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include <SDL.h>
 
 #include "game/art.h"
 #include "game/coopnet.h"
 #include "game/gfx.h"
 #include "game/map.h"
 #include "game/mapedit.h"
+#include "game/object_types.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
+#include "plib/gnw/grbuf.h"
 
 namespace fallout {
 
@@ -34,8 +44,15 @@ struct HdArt {
     std::vector<HdFrame> frames[6];
 };
 
-static std::unordered_map<int, std::unique_ptr<HdArt>> hd_cache;
-static int hd_loaded = 0;
+// The 2x art loaded so far (NULL: there is none). Read from disk in the background (hd_art_try) or at once
+// (hd_art); kept for good (a few MB per map). Never freed: the loading thread may still run when the game quits.
+static std::unordered_map<int, std::unique_ptr<HdArt>>& hd_cache = *new std::unordered_map<int, std::unique_ptr<HdArt>>();
+static std::mutex& hd_mutex = *new std::mutex();
+static std::condition_variable& hd_wake = *new std::condition_variable();
+static std::deque<std::pair<int, std::string>>& hd_queue = *new std::deque<std::pair<int, std::string>>();
+static std::unordered_set<int>& hd_queued = *new std::unordered_set<int>();
+static bool hd_worker_started = false;
+static int hd_ready_since_tick = 0; // loaded in the background since the last gfx_hd_tick
 
 static int be16(const uint8_t* p)
 {
@@ -47,63 +64,190 @@ static uint32_t be32(const uint8_t* p)
     return (static_cast<uint32_t>(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
 }
 
-static HdArt* hd_art(int fid)
+static unsigned int hd_load_ms = 0;
+static int hd_load_count = 0;
+static size_t hd_cache_bytes = 0;
+
+// Time spent drawing the world at 2x (for the log).
+static uint64_t hd_blit_ticks = 0;
+static int hd_blit_count = 0;
+struct HdBlitTimer {
+    uint64_t start = SDL_GetPerformanceCounter();
+    ~HdBlitTimer()
+    {
+        hd_blit_ticks += SDL_GetPerformanceCounter() - start;
+        hd_blit_count++;
+    }
+};
+
+void gfx_hd_blit_stats(unsigned int* ms, int* count)
+{
+    *ms = static_cast<unsigned int>(hd_blit_ticks * 1000 / SDL_GetPerformanceFrequency());
+    *count = hd_blit_count;
+    hd_blit_ticks = 0;
+    hd_blit_count = 0;
+}
+
+void gfx_hd_load_stats(unsigned int* ms, int* count, size_t* bytes)
+{
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    *ms = hd_load_ms;
+    *count = hd_load_count;
+    *bytes = hd_cache_bytes;
+    hd_load_ms = 0;
+    hd_load_count = 0;
+}
+
+// One 2x art file read and unpacked (any thread), or NULL.
+static std::unique_ptr<HdArt> hd_read(const std::string& path)
+{
+    std::unique_ptr<HdArt> art;
+    FILE* stream = fopen(path.c_str(), "rb");
+    if (stream == NULL) {
+        return art;
+    }
+    art.reset(new HdArt());
+    fseek(stream, 0, SEEK_END);
+    long size = ftell(stream);
+    fseek(stream, 0, SEEK_SET);
+    art->file.resize(size > 0 ? size : 0);
+    bool readOk = size > 62 && fread(art->file.data(), 1, size, stream) == static_cast<size_t>(size);
+    fclose(stream);
+    // Packed ("HDLZ", unpacked size, coopnet's LZ).
+    if (readOk && memcmp(art->file.data(), "HDLZ", 4) == 0) {
+        uint32_t raw = 0;
+        memcpy(&raw, art->file.data() + 4, 4);
+        std::vector<uint8_t> unpacked(raw);
+        readOk = raw > 62 && raw < (64u << 20)
+            && coopnet_lz_unpack(art->file.data() + 8, static_cast<int>(art->file.size()) - 8, unpacked.data(), static_cast<int>(raw));
+        if (readOk) {
+            art->file.swap(unpacked);
+        }
+    }
+    if (!readOk) {
+        art.reset();
+        return art;
+    }
+    const uint8_t* f = art->file.data();
+    art->frameCount = be16(f + 8);
+    for (int dir = 0; dir < 6; dir++) {
+        uint32_t offset = be32(f + 34 + dir * 4);
+        size_t pos = 62 + offset;
+        for (int frame = 0; frame < art->frameCount && pos + 12 <= art->file.size(); frame++) {
+            int w = be16(f + pos);
+            int h = be16(f + pos + 2);
+            if (w <= 0 || h <= 0 || pos + 12 + static_cast<size_t>(w) * h > art->file.size()) {
+                break;
+            }
+            art->frames[dir].push_back({ w, h, f + pos + 12 });
+            pos += 12 + static_cast<size_t>(w) * h;
+        }
+    }
+    return art;
+}
+
+// Keeps a loaded file (hd_mutex held). Returns what the cache holds for the fid.
+static HdArt* hd_store(int fid, std::unique_ptr<HdArt> art, unsigned int took)
 {
     auto it = hd_cache.find(fid);
     if (it != hd_cache.end()) {
         return it->second.get();
     }
-    std::unique_ptr<HdArt> art;
-    char* name = art_get_name(fid);
-    if (name != NULL) {
-        std::string path = std::string("DATA_HD\\") + name;
-        FILE* stream = fopen(path.c_str(), "rb");
-        if (stream != NULL) {
-            art.reset(new HdArt());
-            fseek(stream, 0, SEEK_END);
-            long size = ftell(stream);
-            fseek(stream, 0, SEEK_SET);
-            art->file.resize(size > 0 ? size : 0);
-            bool readOk = size > 62 && fread(art->file.data(), 1, size, stream) == static_cast<size_t>(size);
-            // Packed ("HDLZ", unpacked size, coopnet's LZ): the characters' frames.
-            if (readOk && memcmp(art->file.data(), "HDLZ", 4) == 0) {
-                uint32_t raw = 0;
-                memcpy(&raw, art->file.data() + 4, 4);
-                std::vector<uint8_t> unpacked(raw);
-                readOk = raw > 62 && raw < (64u << 20)
-                    && coopnet_lz_unpack(art->file.data() + 8, static_cast<int>(art->file.size()) - 8, unpacked.data(), static_cast<int>(raw));
-                if (readOk) {
-                    art->file.swap(unpacked);
-                    size = static_cast<long>(raw);
-                }
-            }
-            if (readOk) {
-                const uint8_t* f = art->file.data();
-                art->frameCount = be16(f + 8);
-                for (int dir = 0; dir < 6; dir++) {
-                    uint32_t offset = be32(f + 34 + dir * 4);
-                    size_t pos = 62 + offset;
-                    for (int frame = 0; frame < art->frameCount && pos + 12 <= art->file.size(); frame++) {
-                        int w = be16(f + pos);
-                        int h = be16(f + pos + 2);
-                        if (w <= 0 || h <= 0 || pos + 12 + static_cast<size_t>(w) * h > art->file.size()) {
-                            break;
-                        }
-                        art->frames[dir].push_back({ w, h, f + pos + 12 });
-                        pos += 12 + static_cast<size_t>(w) * h;
-                    }
-                }
-                hd_loaded++;
-            } else {
-                art.reset();
-            }
-            fclose(stream);
-        }
+    hd_load_ms += took;
+    hd_load_count++;
+    if (art != nullptr) {
+        hd_cache_bytes += art->file.size();
     }
     HdArt* result = art.get();
     hd_cache[fid] = std::move(art);
     return result;
 }
+
+static void hd_worker()
+{
+    for (;;) {
+        std::pair<int, std::string> job;
+        {
+            std::unique_lock<std::mutex> lock(hd_mutex);
+            hd_wake.wait(lock, [] { return !hd_queue.empty(); });
+            job = std::move(hd_queue.front());
+            hd_queue.pop_front();
+        }
+        unsigned int started = SDL_GetTicks();
+        std::unique_ptr<HdArt> art = hd_read(job.second);
+        unsigned int took = SDL_GetTicks() - started;
+        std::lock_guard<std::mutex> lock(hd_mutex);
+        bool had = art != nullptr;
+        hd_store(job.first, std::move(art), took);
+        hd_queued.erase(job.first);
+        if (had) {
+            hd_ready_since_tick++;
+        }
+    }
+}
+
+// The 2x art of a fid, read at once if it is not loaded yet (the interface, talking heads: small files).
+static HdArt* hd_art(int fid)
+{
+    {
+        std::lock_guard<std::mutex> lock(hd_mutex);
+        auto it = hd_cache.find(fid);
+        if (it != hd_cache.end()) {
+            return it->second.get();
+        }
+    }
+    char* name = art_get_name(fid);
+    std::string path = name != NULL ? std::string("DATA_HD\\") + name : std::string();
+    unsigned int started = SDL_GetTicks();
+    std::unique_ptr<HdArt> art = name != NULL ? hd_read(path) : nullptr;
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    return hd_store(fid, std::move(art), SDL_GetTicks() - started);
+}
+
+// The 2x art of a fid if it is loaded; else it is read in the background and NULL for now (the world: the
+// original art doubled for a moment instead of the game stopping while the disk reads).
+static HdArt* hd_art_try(int fid)
+{
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    auto it = hd_cache.find(fid);
+    if (it != hd_cache.end()) {
+        return it->second.get();
+    }
+    if (hd_queued.count(fid) == 0) {
+        char* name = art_get_name(fid);
+        if (name == NULL) {
+            hd_cache[fid] = nullptr;
+            return NULL;
+        }
+        hd_queued.insert(fid);
+        hd_queue.emplace_back(fid, std::string("DATA_HD\\") + name);
+        if (!hd_worker_started) {
+            hd_worker_started = true;
+            std::thread(hd_worker).detach();
+        }
+        hd_wake.notify_one();
+    }
+    return NULL;
+}
+
+void gfx_hd_prefetch(int fid)
+{
+    if (fid != -1 && gfx_upscaled()) {
+        hd_art_try(fid);
+    }
+}
+
+bool gfx_hd_tick()
+{
+    int ready = 0;
+    {
+        std::lock_guard<std::mutex> lock(hd_mutex);
+        ready = hd_ready_since_tick;
+        hd_ready_since_tick = 0;
+    }
+    return ready > 0;
+}
+
 
 // --- The shadow -----------------------------------------------------------------------------------------------
 
@@ -177,10 +321,11 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
     if (original == NULL || !gfx_hd_active() || !hd_bounds(clip, &x0, &y0, &x1, &y1)) {
         return;
     }
+    HdBlitTimer timer;
     // The 2x frame when there is one of exactly twice the size (else the original, each pixel doubled).
     const uint8_t* hd = NULL;
     if (fid != -1) {
-        HdArt* art = hd_art(fid);
+        HdArt* art = hd_art_try(fid);
         if (art != NULL && rotation >= 0 && rotation < 6 && frame >= 0 && frame < static_cast<int>(art->frames[rotation].size())) {
             const HdFrame& f = art->frames[rotation][frame];
             if (f.width == frameWidth * 2 && f.height == frameHeight * 2) {
@@ -418,6 +563,258 @@ void gfx_hd_overlay_end()
         }
     }
     overlay_buf = NULL;
+}
+
+// --- The interface at 2x ----------------------------------------------------------------------------------------
+// The interface's art (bar, Pip-Boy, inventory, menus...) is copied into windows by the same two copy routines
+// everywhere (grbuf.cc). When a copy reads from an interface art file that has 2x art, the window gets a 2x layer
+// there: the 2x pixels, and the 1x pixels as copied. The screen shows the layer wherever the window's pixel is
+// still the one copied (text, numbers, item pictures drawn over it stay 1x and get smoothed instead).
+
+struct UiArtBlob {
+    const uint8_t* end;
+    int fid;
+};
+
+struct UiLayer {
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> copied; // 1x, as copied
+    std::vector<uint8_t> valid;  // 1 where copied holds an art pixel
+    std::vector<uint8_t> px2;    // 2x
+};
+
+static std::map<const uint8_t*, UiArtBlob> ui_blobs; // loaded interface art files (start -> end, fid)
+static std::unordered_map<const uint8_t*, UiLayer> ui_layers; // window picture -> its layer
+
+void gfx_hd_art_loaded(int fid, const unsigned char* data, int size)
+{
+    gfx_hd_art_freed(data);
+    int type = FID_TYPE(fid);
+    if (type != OBJ_TYPE_INTERFACE && type != OBJ_TYPE_INVENTORY && type != OBJ_TYPE_SKILLDEX && type != OBJ_TYPE_BACKGROUND) {
+        return;
+    }
+    if (data != NULL && size > 0) {
+        ui_blobs[data] = { data + size, fid };
+    }
+}
+
+void gfx_hd_art_freed(const void* data)
+{
+    ui_blobs.erase(static_cast<const uint8_t*>(data));
+}
+
+static void ui_window_freed(const unsigned char* buffer)
+{
+    ui_layers.erase(buffer);
+}
+
+static int ui_stat[6]; // copies from art, frame found, 2x found, window found, pixels composed, layers
+
+void gfx_hd_ui_stats(int* out)
+{
+    for (int i = 0; i < 6; i++) {
+        out[i] = ui_stat[i];
+        ui_stat[i] = 0;
+    }
+    out[5] = static_cast<int>(ui_layers.size());
+    out[6] = static_cast<int>(ui_blobs.size());
+}
+
+static void ui_copy(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch, bool transparent)
+{
+    // Kept in every mode: switching to UPSCALED later finds the interface already drawn.
+    if (ui_blobs.empty() || width <= 0 || height <= 0) {
+        return;
+    }
+    auto it = ui_blobs.upper_bound(src);
+    if (it == ui_blobs.begin()) {
+        return;
+    }
+    --it;
+    if (src >= it->second.end) {
+        return;
+    }
+    int fid = it->second.fid;
+    Art* art = reinterpret_cast<Art*>(const_cast<uint8_t*>(it->first));
+    // Which frame, and where in it.
+    int frame = -1;
+    int dir = -1;
+    int frameW = 0;
+    int frameH = 0;
+    const uint8_t* data = NULL;
+    for (int d = 0; d < 6 && frame < 0; d++) {
+        if (d > 0 && art->dataOffsets[d] == art->dataOffsets[d - 1]) {
+            break;
+        }
+        for (int f = 0; f < art->frameCount; f++) {
+            const uint8_t* fd = art_frame_data(art, f, d);
+            int fw = art_frame_width(art, f, d);
+            int fh = art_frame_length(art, f, d);
+            if (fd != NULL && src >= fd && src < fd + static_cast<size_t>(fw) * fh) {
+                frame = f;
+                dir = d;
+                frameW = fw;
+                frameH = fh;
+                data = fd;
+                break;
+            }
+        }
+    }
+    ui_stat[0]++;
+    if (frame < 0 || srcPitch != frameW) {
+        return;
+    }
+    int sx = static_cast<int>((src - data) % frameW);
+    int sy = static_cast<int>((src - data) / frameW);
+    if (sx + width > frameW || sy + height > frameH) {
+        return;
+    }
+    const uint8_t* f2 = hd_frame_2x(fid, frame, dir, frameW, frameH);
+    ui_stat[1]++;
+    if (f2 == NULL) {
+        return;
+    }
+    int dx = 0;
+    int dy = 0;
+    Window* w = win_find_by_buffer(dest, &dx, &dy);
+    ui_stat[2]++;
+    if (w == NULL || destPitch != w->width || dx + width > w->width || dy + height > w->height) {
+        return;
+    }
+    // Interface pictures drawn on the world (the action menu...): straight into the 2x world picture, which is
+    // drawn again with the world anyway.
+    if (w->id == display_win) {
+        if (!gfx_hd_active() || static_cast<int>(dx + width) * 2 > shadow_w || static_cast<int>(dy + height) * 2 > shadow_h) {
+            return;
+        }
+        int F2w = frameW * 2;
+        for (int y = 0; y < height; y++) {
+            const uint8_t* s = src + static_cast<size_t>(y) * srcPitch;
+            const uint8_t* a0 = f2 + static_cast<size_t>((sy + y) * 2) * F2w + sx * 2;
+            const uint8_t* a1 = a0 + F2w;
+            uint8_t* o0 = &shadow[static_cast<size_t>((dy + y) * 2) * shadow_w + dx * 2];
+            uint8_t* o1 = o0 + shadow_w;
+            for (int x = 0; x < width; x++) {
+                uint8_t c = s[x];
+                if (transparent && c == 0) {
+                    continue;
+                }
+                uint8_t p[4] = { a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1] };
+                for (uint8_t& v : p) {
+                    if (v == 0 && c != 0) {
+                        v = c;
+                    }
+                }
+                o0[x * 2] = p[0];
+                o0[x * 2 + 1] = p[1];
+                o1[x * 2] = p[2];
+                o1[x * 2 + 1] = p[3];
+            }
+        }
+        return;
+    }
+    ui_stat[3]++;
+    UiLayer& layer = ui_layers[w->buffer];
+    if (layer.width != w->width || layer.height != w->height) {
+        layer.width = w->width;
+        layer.height = w->height;
+        layer.copied.assign(static_cast<size_t>(w->width) * w->height, 0);
+        layer.valid.assign(static_cast<size_t>(w->width) * w->height, 0);
+        layer.px2.assign(static_cast<size_t>(w->width) * w->height * 4, 0);
+    }
+    int W2 = layer.width * 2;
+    int F2 = frameW * 2;
+    for (int y = 0; y < height; y++) {
+        const uint8_t* s = src + static_cast<size_t>(y) * srcPitch;
+        size_t row = static_cast<size_t>(dy + y) * layer.width + dx;
+        const uint8_t* a0 = f2 + static_cast<size_t>((sy + y) * 2) * F2 + sx * 2;
+        const uint8_t* a1 = a0 + F2;
+        uint8_t* o0 = &layer.px2[static_cast<size_t>((dy + y) * 2) * W2 + dx * 2];
+        uint8_t* o1 = o0 + W2;
+        for (int x = 0; x < width; x++) {
+            uint8_t c = s[x];
+            if (transparent && c == 0) {
+                continue;
+            }
+            layer.copied[row + x] = c;
+            layer.valid[row + x] = 1;
+            // A see-through 2x pixel of a solid 1x one (the edge of a cut-out picture): the 1x colour.
+            uint8_t p[4] = { a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1] };
+            for (uint8_t& v : p) {
+                if (v == 0 && c != 0) {
+                    v = c;
+                }
+            }
+            o0[x * 2] = p[0];
+            o0[x * 2 + 1] = p[1];
+            o1[x * 2] = p[2];
+            o1[x * 2 + 1] = p[3];
+        }
+    }
+}
+
+void gfx_hd_ui_init()
+{
+    grbuf_copy_hook = ui_copy;
+    win_free_hook = ui_window_freed;
+}
+
+void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette)
+{
+    if (ui_layers.empty()) {
+        return;
+    }
+    static std::vector<uint8_t> claimed;
+    claimed.assign(static_cast<size_t>(width) * height, 0);
+    int W = width * 2;
+    // Top window first: a pixel belongs to the topmost shown window over it.
+    for (int index = win_stack_count() - 1; index >= 0; index--) {
+        Window* w = win_stack_at(index);
+        if (w == NULL || w->buffer == NULL || (w->flags & WINDOW_HIDDEN) != 0) {
+            continue;
+        }
+        bool seeThrough = (w->flags & WINDOW_TRANSPARENT) != 0;
+        auto found = ui_layers.find(w->buffer);
+        UiLayer* layer = found != ui_layers.end() && found->second.width == w->width && found->second.height == w->height ? &found->second : NULL;
+        int x0 = std::max(0, w->rect.ulx);
+        int y0 = std::max(0, w->rect.uly);
+        int x1 = std::min(width - 1, w->rect.lrx);
+        int y1 = std::min(height - 1, w->rect.lry);
+        for (int y = y0; y <= y1; y++) {
+            const uint32_t* src = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * pitch);
+            uint8_t* cl = &claimed[static_cast<size_t>(y) * width];
+            int wy = y - w->rect.uly;
+            const uint8_t* wrow = w->buffer + static_cast<size_t>(wy) * w->width;
+            for (int x = x0; x <= x1; x++) {
+                if (cl[x]) {
+                    continue;
+                }
+                int wx = x - w->rect.ulx;
+                uint8_t c = wrow[wx];
+                if (seeThrough && c == 0) {
+                    continue;
+                }
+                cl[x] = 1;
+                if (layer == NULL) {
+                    continue;
+                }
+                size_t i = static_cast<size_t>(wy) * layer->width + wx;
+                if (!layer->valid[i] || layer->copied[i] != c || (src[x] & 0xFFFFFF) != palette[c]) {
+                    continue;
+                }
+                const uint8_t* p0 = &layer->px2[static_cast<size_t>(wy * 2) * layer->width * 2 + wx * 2];
+                const uint8_t* p1 = p0 + layer->width * 2;
+                uint32_t* out0 = &big[static_cast<size_t>(y * 2) * W + x * 2];
+                uint32_t* out1 = out0 + W;
+                out0[0] = 0xFF000000u | palette[p0[0]];
+                out0[1] = 0xFF000000u | palette[p0[1]];
+                out1[0] = 0xFF000000u | palette[p1[0]];
+                out1[1] = 0xFF000000u | palette[p1[1]];
+                ui_stat[4]++;
+            }
+        }
+    }
 }
 
 } // namespace fallout
