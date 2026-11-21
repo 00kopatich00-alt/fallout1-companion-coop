@@ -721,7 +721,11 @@ int game_handle_input(int eventCode, bool isInCombatMode)
     case KEY_CTRL_F8: {
         // The full-colour lighting on/off, on its own (gfx.cc).
         char gfxMessage[64];
-        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics: %s", gfx_toggle_lighting());
+        const char* lit = gfx_toggle_lighting();
+        if (lit == NULL) {
+            break; // put away for a later update (gfx.cc)
+        }
+        snprintf(gfxMessage, sizeof(gfxMessage), "Graphics: %s", lit);
         display_print(gfxMessage);
         break;
     }

@@ -26,6 +26,8 @@ void light_set_tile(int elevation, int tile, int intensity);
 void light_add_to_tile(int elevation, int tile, int intensity);
 void light_subtract_from_tile(int elevation, int tile, int intensity);
 void light_reset_tiles();
+// Coop (graphics): goes up whenever the light of any tile changes (a lamp moves, goes on or off; a new map).
+extern unsigned int light_tiles_serial;
 
 } // namespace fallout
 

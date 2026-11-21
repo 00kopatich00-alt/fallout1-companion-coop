@@ -6,6 +6,9 @@
 
 namespace fallout {
 
+GrbufCopyHook* grbuf_copy_hook = NULL;
+GrbufScaleHook* grbuf_scale_hook = NULL;
+
 // 0x4BD850
 void draw_line(unsigned char* buf, int pitch, int x1, int y1, int x2, int y2, int color)
 {
@@ -172,6 +175,10 @@ void cscale(unsigned char* src, int srcWidth, int srcHeight, int srcPitch, unsig
             currSrc++;
         }
     }
+
+    if (grbuf_scale_hook != NULL) {
+        grbuf_scale_hook(src, srcWidth, srcHeight, srcPitch, dest, destWidth, destHeight, destPitch, false);
+    }
 }
 
 // 0x4BDDF0
@@ -200,6 +207,10 @@ void trans_cscale(unsigned char* src, int srcWidth, int srcHeight, int srcPitch,
 
             currSrc++;
         }
+    }
+
+    if (grbuf_scale_hook != NULL) {
+        grbuf_scale_hook(src, srcWidth, srcHeight, srcPitch, dest, destWidth, destHeight, destPitch, true);
     }
 }
 
@@ -330,7 +341,6 @@ void buf_outline(unsigned char* buf, int width, int height, int pitch, int color
     }
 }
 
-GrbufCopyHook* grbuf_copy_hook = NULL;
 
 // 0x4CDB50
 void srcCopy(unsigned char* dest, int destPitch, unsigned char* src, int srcPitch, int width, int height)

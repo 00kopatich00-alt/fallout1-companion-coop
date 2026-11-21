@@ -27,6 +27,7 @@
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
 #include "plib/gnw/grbuf.h"
+#include "plib/gnw/mouse.h"
 
 namespace fallout {
 
@@ -584,14 +585,22 @@ struct UiLayer {
     std::vector<uint8_t> px2;    // 2x
 };
 
-static std::map<const uint8_t*, UiArtBlob> ui_blobs; // loaded interface art files (start -> end, fid)
+static std::map<const uint8_t*, UiArtBlob> ui_blobs; // loaded art files (start -> end, fid)
 static std::unordered_map<const uint8_t*, UiLayer> ui_layers; // window picture -> its layer
+
+// Interface art (drawn into windows, the action menu into the world too); characters and items are known as well
+// for the windows that show them (the inventory's character, item pictures) -- never for the world, which draws
+// them itself at 2x, lit.
+static bool ui_interface_type(int type)
+{
+    return type == OBJ_TYPE_INTERFACE || type == OBJ_TYPE_INVENTORY || type == OBJ_TYPE_SKILLDEX || type == OBJ_TYPE_BACKGROUND;
+}
 
 void gfx_hd_art_loaded(int fid, const unsigned char* data, int size)
 {
     gfx_hd_art_freed(data);
     int type = FID_TYPE(fid);
-    if (type != OBJ_TYPE_INTERFACE && type != OBJ_TYPE_INVENTORY && type != OBJ_TYPE_SKILLDEX && type != OBJ_TYPE_BACKGROUND) {
+    if (!ui_interface_type(type) && type != OBJ_TYPE_CRITTER && type != OBJ_TYPE_ITEM) {
         return;
     }
     if (data != NULL && size > 0) {
@@ -621,29 +630,44 @@ void gfx_hd_ui_stats(int* out)
     out[6] = static_cast<int>(ui_blobs.size());
 }
 
-static void ui_copy(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch, bool transparent)
+// A frame at 2x without waiting for the disk (characters: their files are big; the next drawing has it).
+static const uint8_t* hd_frame_2x_try(int fid, int frame, int dir, int width, int height)
 {
-    // Kept in every mode: switching to UPSCALED later finds the interface already drawn.
-    if (ui_blobs.empty() || width <= 0 || height <= 0) {
-        return;
+    HdArt* art = hd_art_try(fid);
+    if (art == NULL || dir < 0 || dir >= 6 || frame < 0 || frame >= static_cast<int>(art->frames[dir].size())) {
+        return NULL;
+    }
+    const HdFrame& f = art->frames[dir][frame];
+    return f.width == width * 2 && f.height == height * 2 ? f.data : NULL;
+}
+
+// Where a copy reads from: the art file, its frame, the spot in it, and the frame at 2x (or false).
+struct UiSource {
+    int fid;
+    bool interface;
+    int frameW;
+    int frameH;
+    int sx;
+    int sy;
+    const uint8_t* f2;
+};
+
+static bool ui_locate(const unsigned char* src, int srcPitch, UiSource* out)
+{
+    if (ui_blobs.empty()) {
+        return false;
     }
     auto it = ui_blobs.upper_bound(src);
     if (it == ui_blobs.begin()) {
-        return;
+        return false;
     }
     --it;
     if (src >= it->second.end) {
-        return;
+        return false;
     }
     int fid = it->second.fid;
     Art* art = reinterpret_cast<Art*>(const_cast<uint8_t*>(it->first));
-    // Which frame, and where in it.
-    int frame = -1;
-    int dir = -1;
-    int frameW = 0;
-    int frameH = 0;
-    const uint8_t* data = NULL;
-    for (int d = 0; d < 6 && frame < 0; d++) {
+    for (int d = 0; d < 6; d++) {
         if (d > 0 && art->dataOffsets[d] == art->dataOffsets[d - 1]) {
             break;
         }
@@ -651,28 +675,55 @@ static void ui_copy(const unsigned char* src, int width, int height, int srcPitc
             const uint8_t* fd = art_frame_data(art, f, d);
             int fw = art_frame_width(art, f, d);
             int fh = art_frame_length(art, f, d);
-            if (fd != NULL && src >= fd && src < fd + static_cast<size_t>(fw) * fh) {
-                frame = f;
-                dir = d;
-                frameW = fw;
-                frameH = fh;
-                data = fd;
-                break;
+            if (fd == NULL || src < fd || src >= fd + static_cast<size_t>(fw) * fh) {
+                continue;
             }
+            ui_stat[0]++;
+            if (srcPitch != fw) {
+                return false;
+            }
+            out->fid = fid;
+            out->interface = ui_interface_type(FID_TYPE(fid));
+            out->frameW = fw;
+            out->frameH = fh;
+            out->sx = static_cast<int>((src - fd) % fw);
+            out->sy = static_cast<int>((src - fd) / fw);
+            out->f2 = out->interface ? hd_frame_2x(fid, f, d, fw, fh) : hd_frame_2x_try(fid, f, d, fw, fh);
+            ui_stat[1]++;
+            return out->f2 != NULL;
         }
     }
-    ui_stat[0]++;
-    if (frame < 0 || srcPitch != frameW) {
-        return;
+    return false;
+}
+
+static UiLayer& ui_layer_of(Window* w)
+{
+    UiLayer& layer = ui_layers[w->buffer];
+    if (layer.width != w->width || layer.height != w->height) {
+        layer.width = w->width;
+        layer.height = w->height;
+        layer.copied.assign(static_cast<size_t>(w->width) * w->height, 0);
+        layer.valid.assign(static_cast<size_t>(w->width) * w->height, 0);
+        layer.px2.assign(static_cast<size_t>(w->width) * w->height * 4, 0);
     }
-    int sx = static_cast<int>((src - data) % frameW);
-    int sy = static_cast<int>((src - data) / frameW);
-    if (sx + width > frameW || sy + height > frameH) {
-        return;
-    }
-    const uint8_t* f2 = hd_frame_2x(fid, frame, dir, frameW, frameH);
-    ui_stat[1]++;
-    if (f2 == NULL) {
+    return layer;
+}
+
+// The four 2x pixels of one 1x pixel c: a see-through 2x pixel of a solid 1x one (the edge of a cut-out picture)
+// takes the 1x colour.
+static inline void ui_put4(uint8_t* o0, uint8_t* o1, uint8_t a, uint8_t b, uint8_t c2, uint8_t d, uint8_t c)
+{
+    o0[0] = a != 0 || c == 0 ? a : c;
+    o0[1] = b != 0 || c == 0 ? b : c;
+    o1[0] = c2 != 0 || c == 0 ? c2 : c;
+    o1[1] = d != 0 || c == 0 ? d : c;
+}
+
+static void ui_copy(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch, bool transparent)
+{
+    // Kept in every mode: switching to UPSCALED later finds the interface already drawn.
+    UiSource s;
+    if (width <= 0 || height <= 0 || !ui_locate(src, srcPitch, &s) || s.sx + width > s.frameW || s.sy + height > s.frameH) {
         return;
     }
     int dx = 0;
@@ -682,74 +733,109 @@ static void ui_copy(const unsigned char* src, int width, int height, int srcPitc
     if (w == NULL || destPitch != w->width || dx + width > w->width || dy + height > w->height) {
         return;
     }
+    int F2 = s.frameW * 2;
     // Interface pictures drawn on the world (the action menu...): straight into the 2x world picture, which is
-    // drawn again with the world anyway.
+    // drawn again with the world anyway. (Characters and items on the world are drawn at 2x by the world.)
     if (w->id == display_win) {
-        if (!gfx_hd_active() || static_cast<int>(dx + width) * 2 > shadow_w || static_cast<int>(dy + height) * 2 > shadow_h) {
+        if (!s.interface || !gfx_hd_active() || (dx + width) * 2 > shadow_w || (dy + height) * 2 > shadow_h) {
             return;
         }
-        int F2w = frameW * 2;
         for (int y = 0; y < height; y++) {
-            const uint8_t* s = src + static_cast<size_t>(y) * srcPitch;
-            const uint8_t* a0 = f2 + static_cast<size_t>((sy + y) * 2) * F2w + sx * 2;
-            const uint8_t* a1 = a0 + F2w;
+            const uint8_t* row = src + static_cast<size_t>(y) * srcPitch;
+            const uint8_t* a0 = s.f2 + static_cast<size_t>((s.sy + y) * 2) * F2 + s.sx * 2;
+            const uint8_t* a1 = a0 + F2;
             uint8_t* o0 = &shadow[static_cast<size_t>((dy + y) * 2) * shadow_w + dx * 2];
             uint8_t* o1 = o0 + shadow_w;
             for (int x = 0; x < width; x++) {
-                uint8_t c = s[x];
+                uint8_t c = row[x];
                 if (transparent && c == 0) {
                     continue;
                 }
-                uint8_t p[4] = { a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1] };
-                for (uint8_t& v : p) {
-                    if (v == 0 && c != 0) {
-                        v = c;
-                    }
-                }
-                o0[x * 2] = p[0];
-                o0[x * 2 + 1] = p[1];
-                o1[x * 2] = p[2];
-                o1[x * 2 + 1] = p[3];
+                ui_put4(o0 + x * 2, o1 + x * 2, a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1], c);
             }
         }
         return;
     }
     ui_stat[3]++;
-    UiLayer& layer = ui_layers[w->buffer];
-    if (layer.width != w->width || layer.height != w->height) {
-        layer.width = w->width;
-        layer.height = w->height;
-        layer.copied.assign(static_cast<size_t>(w->width) * w->height, 0);
-        layer.valid.assign(static_cast<size_t>(w->width) * w->height, 0);
-        layer.px2.assign(static_cast<size_t>(w->width) * w->height * 4, 0);
-    }
+    UiLayer& layer = ui_layer_of(w);
     int W2 = layer.width * 2;
-    int F2 = frameW * 2;
     for (int y = 0; y < height; y++) {
-        const uint8_t* s = src + static_cast<size_t>(y) * srcPitch;
-        size_t row = static_cast<size_t>(dy + y) * layer.width + dx;
-        const uint8_t* a0 = f2 + static_cast<size_t>((sy + y) * 2) * F2 + sx * 2;
+        const uint8_t* row = src + static_cast<size_t>(y) * srcPitch;
+        size_t at = static_cast<size_t>(dy + y) * layer.width + dx;
+        const uint8_t* a0 = s.f2 + static_cast<size_t>((s.sy + y) * 2) * F2 + s.sx * 2;
         const uint8_t* a1 = a0 + F2;
         uint8_t* o0 = &layer.px2[static_cast<size_t>((dy + y) * 2) * W2 + dx * 2];
         uint8_t* o1 = o0 + W2;
         for (int x = 0; x < width; x++) {
-            uint8_t c = s[x];
+            uint8_t c = row[x];
             if (transparent && c == 0) {
                 continue;
             }
-            layer.copied[row + x] = c;
-            layer.valid[row + x] = 1;
-            // A see-through 2x pixel of a solid 1x one (the edge of a cut-out picture): the 1x colour.
-            uint8_t p[4] = { a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1] };
-            for (uint8_t& v : p) {
-                if (v == 0 && c != 0) {
-                    v = c;
+            layer.copied[at + x] = c;
+            layer.valid[at + x] = 1;
+            ui_put4(o0 + x * 2, o1 + x * 2, a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1], c);
+        }
+    }
+}
+
+// A scaled copy (an item picture fitted into its slot), told after it was made: the 2x art scaled the same way.
+static void ui_scale(const unsigned char* src, int srcWidth, int srcHeight, int srcPitch, unsigned char* dest, int destWidth, int destHeight, int destPitch,
+    bool transparent)
+{
+    UiSource s;
+    if (srcWidth <= 0 || srcHeight <= 0 || destWidth <= 0 || destHeight <= 0 || !ui_locate(src, srcPitch, &s)
+        || s.sx + srcWidth > s.frameW || s.sy + srcHeight > s.frameH) {
+        return;
+    }
+    int dx = 0;
+    int dy = 0;
+    Window* w = win_find_by_buffer(dest, &dx, &dy);
+    if (w == NULL || w->id == display_win || destPitch != w->width || dx + destWidth > w->width || dy + destHeight > w->height) {
+        return;
+    }
+    // The 1x picture's source pixel for each destination column and row, as cscale filled them.
+    int stepX = (destWidth << 16) / srcWidth;
+    int stepY = (destHeight << 16) / srcHeight;
+    std::vector<int> colSrc(destWidth, -1);
+    std::vector<int> rowSrc(destHeight, -1);
+    for (int x = 0; x < srcWidth; x++) {
+        for (int d = (x * stepX) >> 16; d < (((x + 1) * stepX) >> 16) && d < destWidth; d++) {
+            colSrc[d] = x;
+        }
+    }
+    for (int y = 0; y < srcHeight; y++) {
+        for (int d = (y * stepY) >> 16; d < (((y + 1) * stepY) >> 16) && d < destHeight; d++) {
+            rowSrc[d] = y;
+        }
+    }
+    UiLayer& layer = ui_layer_of(w);
+    int W2 = layer.width * 2;
+    int F2 = s.frameW * 2;
+    for (int y = 0; y < destHeight; y++) {
+        if (rowSrc[y] < 0) {
+            continue;
+        }
+        for (int x = 0; x < destWidth; x++) {
+            if (colSrc[x] < 0) {
+                continue;
+            }
+            uint8_t c = src[static_cast<size_t>(rowSrc[y]) * srcPitch + colSrc[x]];
+            if (transparent && c == 0) {
+                continue;
+            }
+            size_t at = static_cast<size_t>(dy + y) * layer.width + dx + x;
+            layer.copied[at] = dest[static_cast<size_t>(y) * destPitch + x];
+            layer.valid[at] = 1;
+            uint8_t p[4];
+            for (int j = 0; j < 2; j++) {
+                for (int i = 0; i < 2; i++) {
+                    int ax = s.sx * 2 + ((x * 2 + i) * srcWidth) / destWidth;
+                    int ay = s.sy * 2 + ((y * 2 + j) * srcHeight) / destHeight;
+                    p[j * 2 + i] = s.f2[static_cast<size_t>(ay) * F2 + ax];
                 }
             }
-            o0[x * 2] = p[0];
-            o0[x * 2 + 1] = p[1];
-            o1[x * 2] = p[2];
-            o1[x * 2 + 1] = p[3];
+            uint8_t* o0 = &layer.px2[static_cast<size_t>((dy + y) * 2) * W2 + (dx + x) * 2];
+            ui_put4(o0, o0 + W2, p[0], p[1], p[2], p[3], c);
         }
     }
 }
@@ -757,6 +843,7 @@ static void ui_copy(const unsigned char* src, int width, int height, int srcPitc
 void gfx_hd_ui_init()
 {
     grbuf_copy_hook = ui_copy;
+    grbuf_scale_hook = ui_scale;
     win_free_hook = ui_window_freed;
 }
 
@@ -812,6 +899,55 @@ void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uin
                 out1[0] = 0xFF000000u | palette[p1[0]];
                 out1[1] = 0xFF000000u | palette[p1[1]];
                 ui_stat[4]++;
+            }
+        }
+    }
+}
+
+void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* palette)
+{
+    if (mouse_hidden()) {
+        return;
+    }
+    unsigned char* shape = NULL;
+    int shapeW = 0;
+    int shapeH = 0;
+    int full = 0;
+    int hotx = 0;
+    int hoty = 0;
+    char trans = 0;
+    mouse_get_shape(&shape, &shapeW, &shapeH, &full, &hotx, &hoty, &trans);
+    UiSource s;
+    if (shape == NULL || shapeW <= 0 || shapeH <= 0 || !ui_locate(shape, full, &s) || !s.interface
+        || s.sx + shapeW > s.frameW || s.sy + shapeH > s.frameH) {
+        return;
+    }
+    Rect rect;
+    mouse_get_rect(&rect);
+    int W = width * 2;
+    int F2 = s.frameW * 2;
+    for (int y = 0; y < shapeH; y++) {
+        int sy = rect.uly + y;
+        if (sy < 0 || sy >= height) {
+            continue;
+        }
+        for (int x = 0; x < shapeW; x++) {
+            int sx = rect.ulx + x;
+            uint8_t c = shape[static_cast<size_t>(y) * full + x];
+            if (sx < 0 || sx >= width || c == static_cast<uint8_t>(trans)) {
+                continue;
+            }
+            // The pointer at 2x: its 2x pixels (the see-through ones keep what is under the pointer's 1x pixel).
+            const uint8_t* a0 = s.f2 + static_cast<size_t>((s.sy + y) * 2) * F2 + (s.sx + x) * 2;
+            const uint8_t* a1 = a0 + F2;
+            uint32_t* out0 = &big[static_cast<size_t>(sy * 2) * W + sx * 2];
+            uint32_t* out1 = out0 + W;
+            uint8_t p[4] = { a0[0], a0[1], a1[0], a1[1] };
+            uint32_t* o[4] = { out0, out0 + 1, out1, out1 + 1 };
+            for (int k = 0; k < 4; k++) {
+                if (p[k] != static_cast<uint8_t>(trans) && p[k] != 0) {
+                    *o[k] = 0xFF000000u | palette[p[k]];
+                }
             }
         }
     }

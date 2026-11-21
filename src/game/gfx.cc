@@ -158,14 +158,14 @@ static bool gfx_build_light(int width, int height)
     static int lastW = 0;
     static int lastH = 0;
     static int lastMapIndex = -99;
-    static unsigned int lastTime = 0;
+    static unsigned int lastSerial = ~0u;
     int ambientNow = light_get_ambient();
     int clockNow = game_time_hour();
     int roofNow = tile_roof_visible();
     int mapNow = map_get_index_number();
-    unsigned int now = get_time();
+    unsigned int serialNow = light_tiles_serial;
     if (lastElevation == map_elevation && lastCenter == tile_center_tile && lastAmbient == ambientNow && lastClock == clockNow
-        && lastRoof == roofNow && lastW == width && lastH == height && lastMapIndex == mapNow && now - lastTime < 500 && !grid_rgb.empty()) {
+        && lastRoof == roofNow && lastW == width && lastH == height && lastMapIndex == mapNow && lastSerial == serialNow && !grid_rgb.empty()) {
         return false;
     }
     lastElevation = map_elevation;
@@ -176,7 +176,7 @@ static bool gfx_build_light(int width, int height)
     lastW = width;
     lastH = height;
     lastMapIndex = mapNow;
-    lastTime = now;
+    lastSerial = serialNow;
     light_version++;
 
     grid_w = width / kCell + 2;
@@ -692,6 +692,8 @@ static const void* gfx_present_filter_inner(const void* pixels, int pitch, int w
                 }
             }
         }
+        // The mouse pointer last, over everything.
+        gfx_hd_mouse_compose(width, height, big.data(), palette);
         *outWidth = W;
         *outHeight = H;
         *outPitch = W * 4;
@@ -752,11 +754,21 @@ int gfx_debug_lights(bool lookAt)
     return coloured;
 }
 
+// The full-colour lighting is put away for a later update (it still hitches while walking in UPSCALED): every
+// mode asked for -- saved settings, the menu, F8, Ctrl+F8 -- comes without it. True brings it back.
+static const bool kGfxLightingOffered = false;
+
+static int gfx_offered_mode(int mode)
+{
+    mode = std::clamp(mode, 0, GFX_MODE_COUNT - 1);
+    return kGfxLightingOffered ? mode : (mode & ~GFX_COLOURS);
+}
+
 void gfx_init()
 {
     int mode = 0;
     if (config_get_value(&game_config, "graphics", "mode", &mode)) {
-        gfx_mode_value = std::clamp(mode, 0, GFX_MODE_COUNT - 1);
+        gfx_mode_value = gfx_offered_mode(mode);
     }
     svga_set_present_filter(gfx_present_filter);
     debug_printf("\nCoop-gfx: graphics type %s\n", kGfxNames[gfx_mode_value]);
@@ -769,7 +781,7 @@ int gfx_mode()
 
 void gfx_set_mode(int mode)
 {
-    gfx_mode_value = std::clamp(mode, 0, GFX_MODE_COUNT - 1);
+    gfx_mode_value = gfx_offered_mode(mode);
     config_set_value(&game_config, "graphics", "mode", gfx_mode_value);
     gconfig_save();
     // UPSCALED starts its 2x picture afresh (the whole view is drawn again into it).
@@ -780,7 +792,7 @@ void gfx_set_mode(int mode)
 
 const char* gfx_cycle_mode()
 {
-    gfx_set_mode((gfx_mode_value + 1) % GFX_MODE_COUNT);
+    gfx_set_mode(kGfxLightingOffered ? (gfx_mode_value + 1) % GFX_MODE_COUNT : gfx_mode_value ^ GFX_UPSCALED);
     return kGfxNames[gfx_mode_value];
 }
 
@@ -807,6 +819,9 @@ const char* gfx_toggle_upscaled()
 
 const char* gfx_toggle_lighting()
 {
+    if (!kGfxLightingOffered) {
+        return NULL;
+    }
     gfx_set_mode(gfx_mode_value ^ GFX_COLOURS);
     return kGfxNames[gfx_mode_value];
 }

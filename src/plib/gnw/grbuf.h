@@ -22,6 +22,9 @@ void transSrcCopy(unsigned char* dest, int destPitch, unsigned char* src, int sr
 // Coop (graphics): told about every picture copy (game/gfx_hd.cc keeps the interface's 2x art from it).
 typedef void(GrbufCopyHook)(const unsigned char* src, int width, int height, int srcPitch, unsigned char* dest, int destPitch, bool transparent);
 extern GrbufCopyHook* grbuf_copy_hook;
+// ...and every scaled copy (cscale, trans_cscale: item pictures fitted into a slot), after it is made.
+typedef void(GrbufScaleHook)(const unsigned char* src, int srcWidth, int srcHeight, int srcPitch, unsigned char* dest, int destWidth, int destHeight, int destPitch, bool transparent);
+extern GrbufScaleHook* grbuf_scale_hook;
 
 } // namespace fallout
 

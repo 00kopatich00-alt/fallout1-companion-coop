@@ -1473,7 +1473,7 @@ int main_menu_settings()
             }
             break;
         case '8':
-            gfx_set_mode((gfx_mode() + 1) % 4);
+            gfx_cycle_mode();
             break;
         case '9':
         case KEY_ESCAPE:

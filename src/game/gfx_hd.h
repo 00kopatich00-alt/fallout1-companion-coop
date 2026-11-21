@@ -59,6 +59,8 @@ void gfx_hd_blit_stats(unsigned int* ms, int* count);
 void gfx_hd_prefetch(int fid);
 bool gfx_hd_tick();
 void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette);
+// The mouse pointer at 2x on the screen's 2x picture, when its picture is interface art.
+void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* palette);
 // A new mode or a new map: start the shadow afresh.
 void gfx_hd_reset();
 

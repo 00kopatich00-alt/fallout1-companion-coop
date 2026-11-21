@@ -120,6 +120,8 @@ int light_get_tile_true(int elevation, int tile)
     return tile_intensity[elevation][tile];
 }
 
+unsigned int light_tiles_serial = 0;
+
 // 0x46CB54
 void light_set_tile(int elevation, int tile, int lightIntensity)
 {
@@ -132,6 +134,7 @@ void light_set_tile(int elevation, int tile, int lightIntensity)
     }
 
     tile_intensity[elevation][tile] = lightIntensity;
+    light_tiles_serial++;
 }
 
 // 0x46CB78
@@ -146,6 +149,7 @@ void light_add_to_tile(int elevation, int tile, int lightIntensity)
     }
 
     tile_intensity[elevation][tile] += lightIntensity;
+    light_tiles_serial++;
 }
 
 // 0x46CBB0
@@ -160,6 +164,7 @@ void light_subtract_from_tile(int elevation, int tile, int lightIntensity)
     }
 
     tile_intensity[elevation][tile] -= lightIntensity;
+    light_tiles_serial++;
 }
 
 // 0x46CBEC
@@ -173,6 +178,7 @@ void light_reset_tiles()
             tile_intensity[elevation][tile] = 655;
         }
     }
+    light_tiles_serial++;
 }
 
 } // namespace fallout
