@@ -143,6 +143,11 @@ bool coopnet_is_companion(Object* obj);
 // everyone else.
 const char* coopnet_friend_name(Object* obj);
 
+// The other players' character names in this session (everyone in the player list but this PC's own
+// character), joined for a sentence: "Anna", "Anna and Max", "Anna, Max and Bob" ("and" given). Empty
+// outside a session or alone.
+void coopnet_other_player_names(char* out, size_t size, const char* andWord);
+
 // coopnet_is_companion(), plus, on a friend's PC, the other friends'
 // characters (they are friends, not enemies: no red outline).
 bool coopnet_is_friend_character(Object* obj);
