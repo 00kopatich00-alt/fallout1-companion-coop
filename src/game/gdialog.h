@@ -72,6 +72,17 @@ void coopnet_client_apply_dialogue_visual_state(int replyListId, int replyMsgId,
     const char* const* optionTexts);
 void coopnet_client_end_dialogue_visual();
 
+// Coop: what a Talk led to, for the log (counted by the script opcodes start_gdialog and float_msg while the
+// conversation's script runs): a conversation opened, a floating line was said.
+extern int gdialog_talk_opened;
+extern int gdialog_talk_floated;
+// Autotest (talk_sweep): the next Talk only finds out whether the NPC would talk -- the conversation is counted
+// but not opened (as when combat is on), so nothing is chosen in it. Cleared once that Talk's result is logged.
+extern bool gdialog_probe_only;
+// Autotest: the answers on screen now; set to leave the open conversation at once.
+int gdialog_option_count();
+extern bool gdialog_autotest_leave;
+
 } // namespace fallout
 
 #endif /* FALLOUT_GAME_GDIALOG_H_ */

@@ -10,6 +10,9 @@ void achieve_init();
 void achieve_tick();
 // Unlocks one by its id ("editor_map", "npc_made", "ending"...); a popup shows the first time.
 void achieve_unlock(const char* id);
+// The story reached its end (the game's end signal): THE END? and the "finish the game ..." ones; on the host
+// every friend's game gets the same.
+void achieve_game_completed();
 // A skill used with success by the player (First Aid, Doctor, Lockpick, Science, Repair, Steal): counted for
 // the skill achievements (the counts are kept in ACHIEVEMENTS.TXT too).
 void achieve_skill_used(int skill);

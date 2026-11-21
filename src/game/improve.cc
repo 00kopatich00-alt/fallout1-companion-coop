@@ -360,14 +360,12 @@ void improve_level_up()
 
 bool improve_end_game_signal()
 {
+    // The achievements for finishing, whether the game goes on afterwards or not.
+    achieve_game_completed();
     if (!game_improvement("after_ending")) {
         return false;
     }
     improve_story_over = true;
-    achieve_unlock("ending");
-    if (coopnet_is_connected()) {
-        achieve_unlock("coop_ending");
-    }
     game_ui_enable();
     improve_say("The story is over, but the wasteland is still yours. The Vault stays shut.");
     debug_printf("\nCoop-improve: the ending played, the game goes on\n");

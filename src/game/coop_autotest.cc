@@ -914,6 +914,11 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
         }
+    } else if (cmd == "difficulty" && w.size() >= 3) {
+        // difficulty <game 0-2> <combat 0-2>: as the options screen would set them (Hard = 2 2).
+        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, atoi(w[1].c_str()));
+        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, atoi(w[2].c_str()));
+        check_passed("difficulty " + w[1] + " " + w[2]);
     } else if (cmd == "game_mode" && w.size() >= 3) {
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
@@ -1479,10 +1484,20 @@ void execute_line(const std::string& rawLine, uint32_t now)
             tries = 0;
         } else {
             tries++;
-            const char* keys[] = { "key 2", "key 1", "key 3", "key 2" };
             g_injected.push_front("end_dialog");
             g_injected.push_front("wait 1200");
-            g_injected.push_front(tries > 16 ? "key esc" : keys[tries % 4]);
+            // The last answer (most often the goodbye); after a few, the conversation is simply left.
+            int options = gdialog_option_count();
+            if (tries > 6 || options <= 0) {
+                gdialog_autotest_leave = true;
+            } else if (coopnet_dialogue_driven_by_client()) {
+                // A friend drives it: the host's keys are ignored, the answer is the friend's.
+                coopnet_autotest_friend_pick(options - 1);
+            } else {
+                static char key[16];
+                snprintf(key, sizeof(key), "key %d", options < 9 ? options : 9);
+                g_injected.push_front(key);
+            }
             if (tries > 24) {
                 tries = 0;
                 g_injected.pop_front();
@@ -1957,14 +1972,67 @@ void execute_line(const std::string& rawLine, uint32_t now)
             action_get_an_object(obj_dude, nearest);
             check_passed("pickup_item at distance " + std::to_string(bestDistance));
         }
+    } else if (cmd == "talk_sweep" && w.size() >= 3) {
+        // talk_sweep <host|friend> <n>: (host) the n-th person of this elevation one can talk to (scripted, alive,
+        // not in the party; ordered by object id, the same on every run of a map): the host's character, or the
+        // first friend's, is put beside them and talks (a friend through action_talk_to, as its real click does).
+        // The outcome goes to the log (Coop-talkresult). Past the last one: passes with a note.
+        bool asFriend = w[1] == "friend";
+        int wanted = atoi(w[2].c_str());
+        Object* speaker = asFriend ? coopnet_get_companion_slot(0) : obj_dude;
+        std::vector<Object*> people;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || coopnet_is_companion(o) || o->tile == -1
+                || (o->flags & OBJECT_HIDDEN) != 0 || critter_is_dead(o) || o->sid == -1 || isPartyMember(o)) {
+                continue;
+            }
+            people.push_back(o);
+        }
+        std::sort(people.begin(), people.end(), [](Object* a, Object* b) { return a->id < b->id; });
+        if (speaker == NULL) {
+            check_failed("talk_sweep: no " + w[1] + " character");
+        } else if (wanted >= static_cast<int>(people.size())) {
+            result_line("NOTE talk_sweep: only %d people here", static_cast<int>(people.size()));
+            check_passed("talk_sweep (none left)");
+        } else {
+            Object* person = people[wanted];
+            // Beside them: the nearest free hex around.
+            bool placed = tile_dist(speaker->tile, person->tile) <= 1;
+            for (int ring = 1; ring < 5 && !placed; ring++) {
+                for (int dir = 0; dir < 6 && !placed; dir++) {
+                    int tile = tile_num_in_direction(person->tile, dir, ring);
+                    if (tile != -1 && obj_blocking_at(speaker, tile, person->elevation) == NULL) {
+                        Rect rect;
+                        obj_move_to_tile(speaker, tile, person->elevation, &rect);
+                        placed = true;
+                    }
+                }
+            }
+            if (!asFriend) {
+                tile_set_center(obj_dude->tile, TILE_SET_CENTER_REFRESH_WINDOW | TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS);
+            }
+            result_line("NOTE talk_sweep %s %d: id %d pid %d (%s)", w[1].c_str(), wanted, person->id, person->pid,
+                critter_name(person) != NULL ? critter_name(person) : "?");
+            debug_printf("\nCoop-talksweep: %s %d id %d pid %d\n", w[1].c_str(), wanted, person->id, person->pid);
+            gdialog_probe_only = true;
+            if (asFriend) {
+                action_talk_to(speaker, person);
+            } else {
+                scripts_request_dialog(person);
+            }
+            check_passed("talk_sweep " + w[1] + " " + w[2]);
+        }
     } else if (cmd == "talk") {
         // talk [name part]: start a conversation with the nearest person (or the one whose name contains the text).
         std::string wanted = w.size() >= 2 ? autotest_game_text(rest_of_line(line, 1)) : "";
         Object* person = NULL;
         int bestDistance = 1 << 30;
+        // On a friend's PC: its own character talks (the click goes to the host, as a player's would).
+        const bool asFriend = coopnet_get_role() == CoopRole::Client && coopnet_get_view_companion() != NULL;
+        Object* me = asFriend ? coopnet_get_view_companion() : obj_dude;
         for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
-            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || coopnet_is_companion(o) || o->tile == -1
-                || (o->flags & OBJECT_HIDDEN) != 0 || critter_is_dead(o) || (o->sid == -1 && npcs_file_of(o) == NULL)
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || o == me || coopnet_is_companion(o) || o->tile == -1
+                || (o->flags & OBJECT_HIDDEN) != 0 || critter_is_dead(o) || (!asFriend && o->sid == -1 && npcs_file_of(o) == NULL)
                 || o->data.critter.combat.team != obj_dude->data.critter.combat.team * 0 + o->data.critter.combat.team) {
                 continue;
             }
@@ -1979,13 +2047,18 @@ void execute_line(const std::string& rawLine, uint32_t now)
                     continue;
                 }
             }
-            int d = tile_dist(o->tile, obj_dude->tile);
+            int d = tile_dist(o->tile, me->tile);
             if (d < bestDistance) {
                 bestDistance = d;
                 person = o;
             }
         }
-        if (person == NULL) {
+        if (person != NULL && asFriend) {
+            // The friend's click: the host walks its character there and starts the conversation.
+            result_line("NOTE talk (as the friend) to %s (pid %d) at distance %d", critter_name(person) != NULL ? critter_name(person) : "?", person->pid, bestDistance);
+            coopnet_on_client_talk_click(person);
+            check_passed("talk");
+        } else if (person == NULL) {
             // Who is here, to see why (names in the game's codepage).
             for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
                 if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER && o != obj_dude && o->tile != -1 && !critter_is_dead(o)) {

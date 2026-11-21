@@ -607,6 +607,26 @@ bool dialog_active()
 }
 
 // 0x43DE28
+int gdialog_talk_opened = 0;
+int gdialog_talk_floated = 0;
+bool gdialog_probe_only = false;
+static bool gdialog_talk_by_friend = false;
+bool gdialog_autotest_leave = false;
+
+int gdialog_option_count()
+{
+    return gdNumOptions;
+}
+
+// Coop: one line per Talk in the log -- who talked (the host's character or a friend's), to whom, and what came
+// of it: "dialogue" (a conversation opened), "float" (a floating line only), "nothing", or why it was refused.
+static void gdialog_talk_result(Object* target, const char* result)
+{
+    debug_printf("\nCoop-talkresult: id %d pid %d by %s: %s\n", target != NULL ? target->id : -1, target != NULL ? target->pid : -1,
+        gdialog_talk_by_friend ? "friend" : "host", result);
+    gdialog_probe_only = false;
+}
+
 void gdialog_enter(Object* target, int a2)
 {
     gdDialogWentOff = false;
@@ -616,15 +636,19 @@ void gdialog_enter(Object* target, int a2)
     if (coopnet_get_role() == CoopRole::Client) {
         return;
     }
+    // Who talks, known now (the friend's turn is over by the time the conversation ends).
+    gdialog_talk_by_friend = coopnet_dialogue_driven_by_client();
 
     if (isInCombat()) {
         debug_printf("\nCoop-debug: gdialog_enter() refused -- isInCombat() true\n");
+        gdialog_talk_result(target, "refused (combat)");
         return;
     }
 
     // Coop: a character of your own (map editor, npcs.h) talks from its file, without a script.
     if (target->sid == -1 && npcs_file_of(target) == NULL) {
         debug_printf("\nCoop-debug: gdialog_enter() refused -- target sid == -1 (pid=%d)\n", target->pid);
+        gdialog_talk_result(target, "refused (no script)");
         return;
     }
 
@@ -647,6 +671,7 @@ void gdialog_enter(Object* target, int a2)
             } else {
                 debug_printf("\nError: gdialog: Can't find message!");
             }
+            gdialog_talk_result(target, "refused (can't see)");
             return;
         }
 
@@ -662,6 +687,7 @@ void gdialog_enter(Object* target, int a2)
             } else {
                 debug_printf("\nError: gdialog: Can't find message!");
             }
+            gdialog_talk_result(target, "refused (too far)");
             return;
         }
     }
@@ -711,6 +737,8 @@ void gdialog_enter(Object* target, int a2)
 
     // Coop: a character of the game with extra lines of the map editor's (npcs.h) has them first; they may go on
     // to its own conversation, or replace it.
+    gdialog_talk_opened = 0;
+    gdialog_talk_floated = 0;
     int extraTalk = npcs_talk_extra(target);
 
     if (extraTalk == 1) {
@@ -750,9 +778,23 @@ void gdialog_enter(Object* target, int a2)
         if ((coopnet_get_role() == CoopRole::Host || game_demo_version) && scr_ptr(target->sid, &traceScript) != -1 && traceScript->program != NULL) {
             interpretTraceProgram(traceScript->program);
             debug_printf("\nCoop-op trace: talk of pid %d (script idx %d)\n", target->pid, traceScript->scr_script_idx);
+            // The script answering belongs to someone else: two objects share one script id (the Aradesh bug: the
+            // wrong script answers and the person says nothing). Who else holds it.
+            if (traceScript->owner != target) {
+                coopnet_report_glitch("talk script of pid=%d (sid 0x%x) belongs to another object", target->pid, target->sid);
+            }
+            for (int e = 0; e < 3 && traceScript->owner != target; e++) {
+                for (Object* o = obj_find_first_at(e); o != NULL; o = obj_find_next_at()) {
+                    if (o->sid == target->sid && o != target) {
+                        debug_printf("\nCoop-sid: also on pid %d id %d %p (companion %d, dude %d)\n", o->pid, o->id, (void*)o,
+                            coopnet_is_companion(o) ? 1 : 0, o == obj_dude ? 1 : 0);
+                    }
+                }
+            }
         }
         exec_script_proc(target->sid, SCRIPT_PROC_TALK);
         interpretTraceProgram(NULL);
+        gdialog_talk_result(target, gdialog_talk_opened > 0 ? "dialogue" : (gdialog_talk_floated > 0 ? "float" : "nothing"));
         if (coopTalkSavedDude != NULL) {
             obj_dude = coopTalkSavedDude;
             inven_set_dude(obj_dude, obj_dude->pid);
@@ -1840,6 +1882,10 @@ static int gDialogProcess()
         // watches -- its own input is dropped and the client's pick is fed in
         // as the "choose option N" key. See coopnet_dialogue_filter_input().
         keyCode = coopnet_dialogue_filter_input(keyCode);
+        if (gdialog_autotest_leave) {
+            gdialog_autotest_leave = false;
+            keyCode = COOP_DIALOGUE_LEAVE_KEY;
+        }
 
         // Coop: the friend driving the conversation pressed Escape -- it ends here, like an answer
         // that leads nowhere. Fallout has no such key, but with several players an abandoned

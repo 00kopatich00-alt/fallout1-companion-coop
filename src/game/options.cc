@@ -8,6 +8,7 @@
 
 #include "game/art.h"
 #include "game/combat.h"
+#include "game/gamemode.h"
 #include "game/combatai.h"
 #include "game/coopnet.h"
 #include "game/cycle.h"
@@ -1810,6 +1811,8 @@ static int SavePrefs(bool save)
 {
     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, game_difficulty);
     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, combat_difficulty);
+    // Coop: a difficulty lowered even for a moment loses the Hard ending achievement (gamemode.cc).
+    game_mode_track_check();
     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_VIOLENCE_LEVEL_KEY, violence_level);
     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_TARGET_HIGHLIGHT_KEY, target_highlight);
     config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_MESSAGES_KEY, combat_messages);

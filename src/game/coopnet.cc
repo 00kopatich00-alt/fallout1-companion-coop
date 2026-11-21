@@ -199,6 +199,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_CHAT = 80, // either way, a chat line (CoopChat): a friend's goes to the host, which shows it and passes it on to the others
     COOP_MSG_SUCCESSION = 86, // host -> client, who takes over hosting if the host goes, in order (CoopSuccession)
     COOP_MSG_HANDOVER = 87, // host -> client, "I'm leaving now": the first in the succession carries on hosting
+    COOP_MSG_ACHIEVEMENT = 91, // host -> client, char[32]: an achievement every player gets (the story's end...)
     COOP_MSG_SKILL_DONE = 82, // host -> client, the friend's character just used a skill with success (int32 skill) -- for the skill achievements
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
@@ -309,7 +310,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 18; // 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 19; // 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -2313,6 +2314,17 @@ static Object* coopnet_find_or_spawn_companion(int pid, int tile, int elevation)
         return NULL;
     }
 
+    // No script for a friend's character. obj_new() gave it a copy of the player's script (obj_dude.int, which
+    // does nothing), and that script's id was handed out while a map was loading: the map's own saved scripts
+    // then came in with the same id, and the lookup found the friend's first -- Aradesh (and anyone else who drew
+    // that number) ran the player's empty script on Talk and said nothing to anybody. Removed now, while its id
+    // is still unique.
+    if (companion->sid != -1) {
+        debug_printf("\nCoop: friend's character spawned without its script (was sid 0x%x)\n", companion->sid);
+        scr_remove(companion->sid);
+        companion->sid = -1;
+    }
+
     // The companion shares obj_dude's own pid (0x1000000 -> pc_proto), but
     // combat.team only ever gets explicitly set to 0 (the player's team)
     // for the REAL obj_dude, inside proto_dude_init() -- a one-time setup
@@ -2554,6 +2566,24 @@ static void coopnet_protect_companion_item_scripts()
         }
 
         script->scr_flags |= (SCRIPT_FLAG_0x08 | SCRIPT_FLAG_0x10);
+
+        // A script kept across maps keeps its id, and the next map's own scripts are numbered from 0 again: one of
+        // them could get the same id, and whichever the lookup finds first answers for both (how Aradesh came to
+        // run the friend's script and talk to nobody). Vanilla moves its party's kept scripts up out of the maps'
+        // range (18000+, items 20000+); a friend's items go to 26000+.
+        if ((script->scr_id & 0xFFFFFF) < 26000) {
+            static int nextKeptId = 26000;
+            int type = SID_TYPE(script->scr_id);
+            Script* other;
+            int newSid;
+            do {
+                newSid = (type << 24) | nextKeptId;
+                nextKeptId = nextKeptId < 31000 ? nextKeptId + 1 : 26000;
+            } while (scr_ptr(newSid, &other) != -1);
+            debug_printf("\nCoop: friend's item pid %d keeps its script as sid 0x%x (was 0x%x)\n", item->pid, newSid, script->scr_id);
+            script->scr_id = newSid;
+            item->sid = newSid;
+        }
     }
 }
 
@@ -9664,6 +9694,12 @@ static void coopnet_poll_client()
                 memcpy(&skill, payload, sizeof(skill));
                 debug_printf("\nCoop: the host says skill %d worked\n", skill);
                 achieve_skill_used(skill);
+            } else if (type == COOP_MSG_ACHIEVEMENT && payloadLen == 32) {
+                char id[32];
+                memcpy(id, payload, sizeof(id));
+                id[sizeof(id) - 1] = '\0';
+                debug_printf("\nCoop: the host shares achievement %s\n", id);
+                achieve_unlock(id);
             } else if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
                 CoopChat chat;
                 memcpy(&chat, payload, sizeof(chat));
@@ -10822,6 +10858,21 @@ void coopnet_host_skill_success(Object* critter, int skill)
     debug_printf("\nCoop: told friend %d its skill %d worked\n", slot, skill);
 }
 
+void coopnet_host_share_achievement(const char* id)
+{
+    if (g_coopRole != CoopRole::Host || id == NULL) {
+        return;
+    }
+    char payload[32] = { 0 };
+    snprintf(payload, sizeof(payload), "%s", id);
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopConnState_[slot] == CoopConnState::Connected) {
+            coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_ACHIEVEMENT, payload, sizeof(payload));
+        }
+    }
+    debug_printf("\nCoop: shared achievement %s with the friends\n", payload);
+}
+
 bool coopnet_world_send(int slot, uint8_t type, const void* payload, uint16_t payloadLen)
 {
     if (g_coopRole != CoopRole::Host || slot < 0 || slot >= kCoopMaxPeers || g_coopConnState_[slot] != CoopConnState::Connected) {
@@ -11848,6 +11899,17 @@ static int coopnet_dialogue_driver_slot()
 bool coopnet_dialogue_driven_by_client()
 {
     return coopnet_dialogue_driver_slot() != -1;
+}
+
+void coopnet_autotest_friend_pick(int pick)
+{
+    CoopSlotScope scope;
+    int driver = coopnet_dialogue_driver_slot();
+    if (driver == -1) {
+        return;
+    }
+    g_coopPeerIdx = driver;
+    g_coopPendingDialoguePick = pick;
 }
 
 Object* coopnet_dialogue_driver_companion()

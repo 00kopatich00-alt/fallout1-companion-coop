@@ -499,6 +499,7 @@ int gnw_main(int argc, char** argv)
                     roll_set_seed(-1);
                     main_load_new(mainMap);
                     game_mode_new_game_started();
+                    game_mode_track_start();
                     coopnet_new_game_lobby();
                     // Played over the loaded map: fade out of it, and back to the game's palette afterwards
                     // (without FADE_OUT the screen stays black once the movie ends or is skipped).
