@@ -539,6 +539,10 @@ bool coopnet_is_downed(Object* critter);
 void coopnet_mark_dialogue_client_initiated(Object* npc);
 bool coopnet_on_client_dialogue_key(int keyCode);
 bool coopnet_dialogue_driven_by_client();
+// Host: every friend's game unlocks this achievement too (the story's end and the like).
+void coopnet_host_share_achievement(const char* id);
+// Autotest (host): answer the conversation a friend drives as that friend would (option index, -4 = leave).
+void coopnet_autotest_friend_pick(int pick);
 
 // What coopnet_dialogue_filter_input() returns when the friend driving the
 // conversation pressed Escape: the host's conversation loop ends it.

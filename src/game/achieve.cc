@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "game/coopnet.h"
 #include "game/critter.h"
@@ -74,12 +75,19 @@ static const Achievement achievements[] = {
     { "coop_chat", "SAY SOMETHING", "Send a chat message to your friends." },
     { "coop_ending", "TOGETHER TO THE END", "See the story's end in co-op." },
     { "coop_permadeath", "NO SECOND CHANCES", "Host a co-op game with permadeath on." },
+    { "coop_permadeath_ending", "ALL OR NOTHING", "Finish the game in co-op with permadeath on from start to end." },
     // The game.
     { "deathclaw", "CLAWS AND EFFECT", "Kill a deathclaw." },
     { "mutants_10", "MUTANT HUNTER", "Kill 10 super mutants." },
     { "towns_all", "GLOBETROTTER", "Visit every town of the wasteland." },
     { "tough_5", "THE HARD WAY", "Reach level 5 in Hardcore mode." },
     { "survival_30", "LIVING OFF THE LAND", "Last 30 days with Survival on." },
+    { "hard_ending", "NO EASY WAY OUT", "Finish the game on Hard, never lowering the difficulty." },
+    { "hardcore_ending", "HARDCORE TO THE CORE", "Finish the game in Hardcore mode." },
+    { "survival_ending", "FED, WATERED, VICTORIOUS", "Finish the game with Survival on." },
+    { "ironman_ending", "IRON VAULT DWELLER", "Finish the game on Hard with Hardcore and Survival on." },
+    { "fixt_ending", "FIXED FOR GOOD", "Finish Fallout Fixt." },
+    { "fast_ending", "NO TIME TO WASTE", "Finish the game within 100 days." },
     { "caps_lost", "HAPPY WITH LITTLE", "Reach level 10 with fewer than 100 caps." },
     // Major enemies.
     { "master_dead", "THE MASTER IS NO MORE", "Put an end to the Master." },
@@ -222,6 +230,33 @@ void achieve_unlock(const char* id)
     }
 }
 
+void achieve_game_completed()
+{
+    std::vector<const char*> ids;
+    ids.push_back("ending");
+    if (coopnet_is_connected()) {
+        ids.push_back("coop_ending");
+    }
+    if (!game_cheated && !game_demo_version && !mapedit_in_session()) {
+        game_mode_track_check();
+        int kept = game_mode_kept();
+        bool hard = (kept & GAME_MODE_KEPT_HARD) != 0;
+        if (hard) ids.push_back("hard_ending");
+        if (game_mode_hardcore()) ids.push_back("hardcore_ending");
+        if (game_mode_survival()) ids.push_back("survival_ending");
+        if (hard && game_mode_hardcore() && game_mode_survival()) ids.push_back("ironman_ending");
+        if (game_fixt_version) ids.push_back("fixt_ending");
+        if (game_time() / GAME_TIME_TICKS_PER_DAY < 100) ids.push_back("fast_ending");
+        if (coopnet_is_connected() && (kept & GAME_MODE_KEPT_PERMADEATH) != 0) ids.push_back("coop_permadeath_ending");
+    }
+    debug_printf("\nCoop-achieve: the story is over -- %d achievement(s) for finishing it\n", static_cast<int>(ids.size()));
+    for (const char* id : ids) {
+        achieve_unlock(id);
+        // Friends finished it too (their games never run the ending's script).
+        coopnet_host_share_achievement(id);
+    }
+}
+
 void achieve_skill_used(int skill)
 {
     if (skill < 0 || skill >= SKILL_COUNT || game_demo_version || game_cheated || mapedit_in_session()) {
@@ -286,6 +321,8 @@ void achieve_tick()
         return;
     }
     achieve_last_check = now;
+    // The settings kept from the start (Hard...): lowered since the last look?
+    game_mode_track_check();
     // A game in progress, not the editor, and no cheats (the editor and the demo count anyway).
     if (obj_dude == NULL || map_data.name[0] == '\0' || obj_dude->tile == -1) {
         return;

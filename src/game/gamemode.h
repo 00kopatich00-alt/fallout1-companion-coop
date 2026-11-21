@@ -37,6 +37,15 @@ void game_mode_new_game_started();
 void game_mode_set(const char* name, int value);
 
 void game_mode_reset();
+// Kept from the new game to the end (saved with the game): Hard game and combat difficulty, co-op permadeath. A
+// setting lowered even once -- or a save from before this was kept -- loses it for this playthrough for good.
+enum {
+    GAME_MODE_KEPT_HARD = 1,
+    GAME_MODE_KEPT_PERMADEATH = 2,
+};
+void game_mode_track_start();
+void game_mode_track_check();
+int game_mode_kept();
 void game_mode_save(FILE* file);
 bool game_mode_load_word(const char* word, FILE* file);
 

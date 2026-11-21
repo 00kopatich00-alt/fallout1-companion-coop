@@ -1650,6 +1650,10 @@ static void op_start_gdialog(Program* program)
     if (isInCombat()) {
         return;
     }
+    gdialog_talk_opened++;
+    if (gdialog_probe_only) {
+        return;
+    }
 
     if (obj == NULL) {
         dbg_error(program, "start_gdialog", SCRIPT_ERROR_OBJECT_IS_NULL);
@@ -2736,6 +2740,7 @@ static void op_float_msg(Program* program)
     Object* obj = static_cast<Object*>(programStackPopPointer(program));
     // Coop: traced -- an NPC that answers a Talk with a floating line instead of a conversation.
     debug_printf("\nCoop-talk: floating line from pid %d: %.60s\n", obj != NULL ? obj->pid : -1, string != NULL ? string : "");
+    gdialog_talk_floated++;
 
     int color = colorTable[32747];
     int a5 = colorTable[0];

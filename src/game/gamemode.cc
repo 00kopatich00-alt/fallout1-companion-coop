@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "game/game.h"
+#include "game/gconfig.h"
 #include "game/game_vars.h"
 #include "game/mapedit.h"
 #include "plib/gnw/debug.h"
@@ -20,6 +21,7 @@ static bool mode_hardcore = false;
 static bool mode_survival = false;
 static int mode_water = kDefaultWater;
 static bool mode_my_maps = false;
+static int mode_kept = 0;
 
 static bool pending_set = false;
 static bool pending_hardcore = false;
@@ -129,8 +131,57 @@ void game_mode_set(const char* name, int value)
     }
 }
 
+static bool game_mode_hard_now()
+{
+    int gameDifficulty = GAME_DIFFICULTY_NORMAL;
+    int combatDifficulty = COMBAT_DIFFICULTY_NORMAL;
+    config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, &gameDifficulty);
+    config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, &combatDifficulty);
+    return gameDifficulty == GAME_DIFFICULTY_HARD && combatDifficulty == COMBAT_DIFFICULTY_HARD;
+}
+
+static bool game_mode_permadeath_now()
+{
+    return game_improvement("coop_permadeath", false);
+}
+
+void game_mode_track_start()
+{
+    mode_kept = 0;
+    if (game_mode_hard_now()) {
+        mode_kept |= GAME_MODE_KEPT_HARD;
+    }
+    if (game_mode_permadeath_now()) {
+        mode_kept |= GAME_MODE_KEPT_PERMADEATH;
+    }
+    debug_printf("\nCoop-modes: kept from the start: hard %d, permadeath %d\n", (mode_kept & GAME_MODE_KEPT_HARD) != 0 ? 1 : 0,
+        (mode_kept & GAME_MODE_KEPT_PERMADEATH) != 0 ? 1 : 0);
+}
+
+void game_mode_track_check()
+{
+    // A friend's game plays under the host's settings; only the game that runs the world keeps count.
+    if (mode_kept == 0 || coopnet_get_role() == CoopRole::Client) {
+        return;
+    }
+    if ((mode_kept & GAME_MODE_KEPT_HARD) != 0 && !game_mode_hard_now()) {
+        mode_kept &= ~GAME_MODE_KEPT_HARD;
+        debug_printf("\nCoop-modes: the difficulty went below Hard -- no Hard ending for this playthrough\n");
+    }
+    if ((mode_kept & GAME_MODE_KEPT_PERMADEATH) != 0 && !game_mode_permadeath_now()) {
+        mode_kept &= ~GAME_MODE_KEPT_PERMADEATH;
+        debug_printf("\nCoop-modes: permadeath was turned off -- no permadeath ending for this playthrough\n");
+    }
+}
+
+int game_mode_kept()
+{
+    return mode_kept;
+}
+
 void game_mode_reset()
 {
+    mode_kept = 0;
     mode_hardcore = false;
     mode_survival = false;
     mode_water = kDefaultWater;
@@ -140,6 +191,7 @@ void game_mode_reset()
 void game_mode_save(FILE* file)
 {
     fprintf(file, "mode_hardcore %d\nmode_survival %d\nmode_water %d\nmode_my_maps %d\n", mode_hardcore ? 1 : 0, mode_survival ? 1 : 0, mode_water, mode_my_maps ? 1 : 0);
+    fprintf(file, "mode_kept %d\n", mode_kept);
 }
 
 bool game_mode_load_word(const char* word, FILE* file)
@@ -155,6 +207,10 @@ bool game_mode_load_word(const char* word, FILE* file)
     }
     if (strcmp(word, "mode_my_maps") == 0) {
         if (fscanf(file, "%d", &value) == 1) mode_my_maps = value != 0;
+        return true;
+    }
+    if (strcmp(word, "mode_kept") == 0) {
+        if (fscanf(file, "%d", &value) == 1) mode_kept = value;
         return true;
     }
     if (strcmp(word, "mode_water") == 0) {
