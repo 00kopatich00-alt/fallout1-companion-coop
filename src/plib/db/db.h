@@ -32,6 +32,11 @@ int db_dir_entry(const char* filePath, dir_entry* de);
 
 // Coop: folders read before the patches folder (each ending in a path separator); none = the usual.
 void db_set_overlays(const char* const* folders, int count);
+// Coop: the hero looks' art (Fallout Et Tu's packs) as characters of their own: "art\critters\LK<n>\NAME" is read
+// from the pack folder of look n (its "art\critters\NAME"), or the game's own NAME when the pack lacks it.
+void db_set_look_pack(int tag, const char* folder);
+// True when the name is a look's file that its pack really has (not the game's own put in for it).
+bool db_look_pack_has(const char* name);
 // Coop: an archive that sound files come from when the current one has none (the demo, NULL: none).
 void db_set_sound_fallback(DB_DATABASE* database);
 // Coop: fonts come from that archive first (the demo in a language its own fonts have no letters for).

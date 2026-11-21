@@ -108,6 +108,9 @@ typedef enum WeaponAnimation {
 
 extern int art_vault_guy_num;
 extern int art_vault_person_nums[GENDER_COUNT];
+// Coop: a body (critter art index: the vault suit, an armor's) in a hero look (gamemode.cc: per gender, 0 = the
+// game's own) -- the look's own entry when its pack has that body, else the body itself.
+int art_hero_look_index(int index, int gender, int look);
 extern int art_mapper_blank_tile;
 
 extern Cache art_cache;

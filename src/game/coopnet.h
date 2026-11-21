@@ -541,6 +541,8 @@ bool coopnet_on_client_dialogue_key(int keyCode);
 bool coopnet_dialogue_driven_by_client();
 // Host: every friend's game unlocks this achievement too (the story's end and the like).
 void coopnet_host_share_achievement(const char* id);
+// A character's body (armor, weapon pose) worked out again -- in its player's hero look.
+void coopnet_refresh_look(Object* critter);
 // Autotest (host): answer the conversation a friend drives as that friend would (option index, -4 = leave).
 void coopnet_autotest_friend_pick(int pick);
 

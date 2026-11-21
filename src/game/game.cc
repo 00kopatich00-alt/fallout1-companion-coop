@@ -1532,19 +1532,7 @@ void game_apply_overlays(bool flush)
         overlays[overlayCount++] = languageFolder;
     }
 
-    // Coop: the hero's looks (picked when making the character, kept in the save -- gamemode.cc; Fallout Et
-    // Tu's Hero Appearance packs in DATA_LOOKS): the player's animations from the chosen pack. 0 is the game's own.
-    static const char* const maleLooks[] = { NULL, "DATA_LOOKS\\HMR00S01\\", "DATA_LOOKS\\HMR00S02\\", "DATA_LOOKS\\HMR01S00\\" };
-    static const char* const femaleLooks[] = { NULL, "DATA_LOOKS\\HFR00S01\\" };
-    int maleLook = game_mode_hero_look(GENDER_MALE);
-    int femaleLook = game_mode_hero_look(GENDER_FEMALE);
-    // (an extra of the mod: Fallout Fixt only, the Original keeps the original hero)
-    if (game_fixt_version && maleLook > 0 && maleLook < 4) {
-        overlays[overlayCount++] = maleLooks[maleLook];
-    }
-    if (game_fixt_version && femaleLook > 0 && femaleLook < 2) {
-        overlays[overlayCount++] = femaleLooks[femaleLook];
-    }
+    // (the hero's looks are characters of their own now: art.cc, art_hero_look_index -- no folder over the game's)
     if (game_fixt_version && game_improvement("fixt_ui")) {
         overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";
     }

@@ -3208,7 +3208,7 @@ static void SexWindowDrawLook(unsigned char* windowBuf, int windowWidth, int top
     text_font(103);
     // The hero, standing in the box (bottom-centred), in the look now in use.
     buf_fill(windowBuf + windowWidth * boxY + boxX, kLookBoxWidth, kLookBoxHeight, windowWidth, colorTable[0]);
-    int fid = art_id(OBJ_TYPE_CRITTER, art_vault_person_nums[gender], ANIM_STAND, 0, rotation);
+    int fid = art_id(OBJ_TYPE_CRITTER, game_mode_hero_art(art_vault_person_nums[gender], gender), ANIM_STAND, 0, rotation);
     CacheEntry* key = NULL;
     Art* art = art_ptr_lock(fid, &key);
     if (art != NULL) {
