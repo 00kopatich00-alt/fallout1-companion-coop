@@ -1,4 +1,5 @@
 #include "game/inventry.h"
+#include "game/gamemode.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -2393,6 +2394,9 @@ void adjust_fid()
 
             if (v0 == -1) {
                 v0 = art_vault_guy_num;
+            } else if (inven_dude == obj_dude) {
+                // Coop: the armor in the hero's look (Fixt; gamemode.cc).
+                v0 = game_mode_hero_art(v0, stat_level(inven_dude, STAT_GENDER));
             }
         }
 

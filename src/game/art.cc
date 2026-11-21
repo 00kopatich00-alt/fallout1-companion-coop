@@ -1,5 +1,10 @@
 #include "game/art.h"
 
+#include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +15,7 @@
 #include "game/object.h"
 #include "game/proto.h"
 #include "platform_compat.h"
+#include "plib/db/db.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/grbuf.h"
 #include "plib/gnw/memory.h"
@@ -77,6 +83,97 @@ HeadDescription* head_info;
 static int* anon_alias;
 
 // 0x418170
+// Coop: the hero looks of Fallout Et Tu (DATA_LOOKS\\<pack>\\art\\critters\\): look n of a gender is pack tag n.
+struct HeroLookPack {
+    int gender;
+    int look;
+    const char* folder;
+};
+static const HeroLookPack art_hero_packs[] = {
+    { GENDER_MALE, 1, "DATA_LOOKS\\HMR00S01\\" },
+    { GENDER_MALE, 2, "DATA_LOOKS\\HMR00S02\\" },
+    { GENDER_MALE, 3, "DATA_LOOKS\\HMR01S00\\" },
+    { GENDER_FEMALE, 1, "DATA_LOOKS\\HFR00S01\\" },
+};
+
+struct HeroLookEntry {
+    int gender;
+    int look;
+    int base;  // the game's body
+    int index; // its entry in this look
+};
+static std::vector<HeroLookEntry> art_hero_looks;
+
+// Appended to the critter list: "LK<tag>\\<body>" for each body a pack has (sorted, the same on every PC).
+static void art_add_hero_looks()
+{
+    art_hero_looks.clear();
+    int count = art[OBJ_TYPE_CRITTER].fileNamesLength;
+    std::vector<std::pair<int, std::string>> added; // tag, body name
+    for (int tag = 0; tag < static_cast<int>(sizeof(art_hero_packs) / sizeof(art_hero_packs[0])); tag++) {
+        const HeroLookPack& pack = art_hero_packs[tag];
+        db_set_look_pack(tag + 1, pack.folder);
+        char folder[COMPAT_MAX_PATH];
+        snprintf(folder, sizeof(folder), "%sart\\critters", pack.folder);
+        compat_windows_path_to_native(folder);
+        std::set<std::string> bodies;
+        std::error_code error;
+        for (const auto& file : std::filesystem::directory_iterator(folder, error)) {
+            std::string name = file.path().filename().string();
+            if (name.size() < 12) {
+                continue;
+            }
+            std::string body = name.substr(0, 6);
+            for (char& c : body) {
+                c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            }
+            bodies.insert(body);
+        }
+        for (const std::string& body : bodies) {
+            int base = -1;
+            for (int index = 0; index < count; index++) {
+                if (compat_stricmp(art[OBJ_TYPE_CRITTER].fileNames + index * 13, body.c_str()) == 0) {
+                    base = index;
+                    break;
+                }
+            }
+            if (base == -1) {
+                continue;
+            }
+            art_hero_looks.push_back({ pack.gender, pack.look, base, count + static_cast<int>(added.size()) });
+            added.push_back({ tag + 1, body });
+        }
+    }
+    if (added.empty()) {
+        return;
+    }
+    char* names = (char*)mem_realloc(art[OBJ_TYPE_CRITTER].fileNames, 13 * (count + added.size()));
+    if (names == NULL) {
+        art_hero_looks.clear();
+        return;
+    }
+    for (size_t index = 0; index < added.size(); index++) {
+        snprintf(names + (count + index) * 13, 13, "lk%d\\%s", added[index].first, added[index].second.c_str());
+    }
+    art[OBJ_TYPE_CRITTER].fileNames = names;
+    art[OBJ_TYPE_CRITTER].fileNamesLength = count + static_cast<int>(added.size());
+    debug_printf("\nCoop-looks: %d hero look bodies added to the critter art (%d before)\n", static_cast<int>(added.size()), count);
+}
+
+int art_hero_look_index(int index, int gender, int look)
+{
+    if (look <= 0) {
+        return index;
+    }
+    for (const HeroLookEntry& entry : art_hero_looks) {
+        // (an armor's body comes as a whole art id: only its index counts)
+        if (entry.gender == gender && entry.look == look && entry.base == (index & 0xFFF)) {
+            return entry.index;
+        }
+    }
+    return index;
+}
+
 int art_init()
 {
     char path[COMPAT_MAX_PATH];
@@ -131,6 +228,10 @@ int art_init()
         }
     }
 
+    // Coop: the hero looks (DATA_LOOKS) as critters of their own, after the game's: two players can wear two looks.
+    int gameCritterCount = art[OBJ_TYPE_CRITTER].fileNamesLength;
+    art_add_hero_looks();
+
     anon_alias = (int*)mem_malloc(sizeof(*anon_alias) * art[OBJ_TYPE_CRITTER].fileNamesLength);
     if (anon_alias == NULL) {
         art[OBJ_TYPE_CRITTER].fileNamesLength = 0;
@@ -177,6 +278,12 @@ int art_init()
             anon_alias[critterIndex] = atoi(sep1 + 1);
         } else {
             anon_alias[critterIndex] = art_vault_guy_num;
+        }
+    }
+    // The looks fall back as their bodies do.
+    for (const HeroLookEntry& entry : art_hero_looks) {
+        if (entry.index < art[OBJ_TYPE_CRITTER].fileNamesLength && entry.base < gameCritterCount) {
+            anon_alias[entry.index] = anon_alias[entry.base];
         }
     }
 

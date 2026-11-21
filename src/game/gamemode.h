@@ -43,6 +43,12 @@ int game_mode_hero_look_count(int gender);
 int game_mode_hero_look(int gender);
 void game_mode_set_hero_look(int gender, int look);
 const char* game_mode_hero_look_name(int gender, int look);
+// A body (critter art index) in a look: Fixt only; look -1 = this game's own player's.
+int game_mode_hero_art(int index, int gender, int look = -1);
+// Autotest: looks outside Fixt too (the co-op test folders have the Original only).
+extern bool game_mode_looks_anywhere;
+// The player's body drawn again in its look (after a change, a load).
+void game_mode_hero_refresh();
 // Kept from the new game to the end (saved with the game): Hard game and combat difficulty, co-op permadeath. A
 // setting lowered even once -- or a save from before this was kept -- loses it for this playthrough for good.
 enum {

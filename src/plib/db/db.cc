@@ -276,6 +276,70 @@ void db_set_overlays(const char* const* folders, int count)
     }
 }
 
+static std::string db_look_packs[10];
+
+void db_set_look_pack(int tag, const char* folder)
+{
+    if (tag >= 0 && tag < 10) {
+        db_look_packs[tag] = folder != NULL ? folder : "";
+    }
+}
+
+// Where "critters\LK<n>\" starts in a name, or -1.
+static int db_look_tag_at(const char* name, int* tag)
+{
+    static const char key[] = "critters\\lk";
+    size_t keyLength = sizeof(key) - 1;
+    for (const char* p = name; *p != '\0'; p++) {
+        if (compat_strnicmp(p, key, keyLength) == 0 && p[keyLength] >= '0' && p[keyLength] <= '9' && (p[keyLength + 1] == '\\' || p[keyLength + 1] == '/')) {
+            *tag = p[keyLength] - '0';
+            return static_cast<int>(p - name);
+        }
+    }
+    return -1;
+}
+
+static bool db_look_pack_path(const char* name, int at, int tag, char* path, size_t size)
+{
+    if (db_look_packs[tag].empty()) {
+        return false;
+    }
+    snprintf(path, size, "%sart\\critters\\%s", db_look_packs[tag].c_str(), name + at + 13);
+    compat_windows_path_to_native(path);
+    FILE* stream = compat_fopen(path, "rb");
+    if (stream == NULL) {
+        return false;
+    }
+    fclose(stream);
+    return true;
+}
+
+bool db_look_pack_has(const char* name)
+{
+    int tag = 0;
+    int at = name != NULL ? db_look_tag_at(name, &tag) : -1;
+    char path[COMPAT_MAX_PATH];
+    return at >= 0 && db_look_pack_path(name, at, tag, path, sizeof(path));
+}
+
+// A look's name: its pack's file (*inPack: buffer is its path, read like an overlay's), or the game's own (the
+// look tag taken out).
+static const char* db_look_name(const char* name, char* buffer, size_t size, bool* inPack)
+{
+    *inPack = false;
+    int tag = 0;
+    int at = name != NULL && name[0] != '@' ? db_look_tag_at(name, &tag) : -1;
+    if (at < 0) {
+        return name;
+    }
+    if (db_look_pack_path(name, at, tag, buffer, size)) {
+        *inPack = true;
+        return name;
+    }
+    snprintf(buffer, size, "%.*s%s", at + 9, name, name + at + 13);
+    return buffer;
+}
+
 // The overlay copy of `name` (full path into `path`), if an overlay has one.
 static bool db_overlay_find(const char* name, char* path, size_t size)
 {
@@ -311,12 +375,21 @@ int db_dir_entry(const char* name, dir_entry* de)
         return -1;
     }
 
+    char lookName[COMPAT_MAX_PATH];
+    bool lookInPack = false;
+    name = db_look_name(name, lookName, sizeof(lookName), &lookInPack);
     bool fromOverlay = false;
     v2 = true;
     if (name[0] == '@') {
         strcpy(path, name + 1);
         v2 = false;
     } else if (db_overlay_find(name, path, sizeof(path))) {
+        v2 = false;
+        fromOverlay = true;
+    }
+    // Coop: a hero look's file from its pack (db_set_look_pack).
+    if (lookInPack) {
+        strcpy(path, lookName);
         v2 = false;
         fromOverlay = true;
     }
@@ -401,12 +474,21 @@ int db_read_to_buf(const char* filename, unsigned char* buf)
         return -1;
     }
 
+    char lookName[COMPAT_MAX_PATH];
+    bool lookInPack = false;
+    filename = db_look_name(filename, lookName, sizeof(lookName), &lookInPack);
     bool fromOverlay = false;
     v1 = true;
     if (filename[0] == '@') {
         strcpy(path, filename + 1);
         v1 = false;
     } else if (db_overlay_find(filename, path, sizeof(path))) {
+        v1 = false;
+        fromOverlay = true;
+    }
+    // Coop: a hero look's file from its pack (db_set_look_pack).
+    if (lookInPack) {
+        strcpy(path, lookName);
         v1 = false;
         fromOverlay = true;
     }
@@ -662,12 +744,21 @@ static DB_FILE* db_fopen_here(const char* filename, const char* mode)
         flags = 2;
     }
 
+    char lookName[COMPAT_MAX_PATH];
+    bool lookInPack = false;
+    filename = db_look_name(filename, lookName, sizeof(lookName), &lookInPack);
     bool fromOverlay = false;
     v1 = true;
     if (filename[0] == '@') {
         strcpy(path, filename + 1);
         v1 = false;
     } else if (mode_value != 0 && db_overlay_find(filename, path, sizeof(path))) {
+        v1 = false;
+        fromOverlay = true;
+    }
+    // Coop: a hero look's file from its pack (db_set_look_pack).
+    if (lookInPack) {
+        strcpy(path, lookName);
         v1 = false;
         fromOverlay = true;
     }

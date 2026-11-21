@@ -1,4 +1,7 @@
 #include "game/gamemode.h"
+#include "game/art.h"
+#include "game/object.h"
+#include "game/proto.h"
 #include "game/coopcontent.h"
 #include "game/coopnet.h"
 
@@ -61,8 +64,30 @@ void game_mode_set_hero_look(int gender, int look)
     // The next new game starts with it too.
     config_set_value(&game_config, "improvements", gender == 0 ? "hero_male" : "hero_female", mode_hero[gender]);
     gconfig_save();
-    game_apply_overlays(true);
+    game_mode_hero_refresh();
     debug_printf("\nCoop-modes: hero look %s %d\n", gender == 0 ? "male" : "female", mode_hero[gender]);
+}
+
+bool game_mode_looks_anywhere = false;
+
+int game_mode_hero_art(int index, int gender, int look)
+{
+    if (!game_fixt_version && !game_mode_looks_anywhere) {
+        return index;
+    }
+    if (look < 0) {
+        look = game_mode_hero_look(gender);
+    }
+    return art_hero_look_index(index, gender, look);
+}
+
+void game_mode_hero_refresh()
+{
+    if (obj_dude == NULL) {
+        return;
+    }
+    proto_dude_update_gender();
+    coopnet_refresh_look(obj_dude);
 }
 
 const char* game_mode_hero_look_name(int gender, int look)

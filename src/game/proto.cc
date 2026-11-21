@@ -1,4 +1,5 @@
 #include "game/proto.h"
+#include "game/gamemode.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -763,6 +764,8 @@ int proto_dude_update_gender()
         art_num = art_vault_person_nums[GENDER_FEMALE];
     }
 
+    // Coop: in the hero's look (Fixt; gamemode.cc).
+    art_num = game_mode_hero_art(art_num, stat_level(obj_dude, STAT_GENDER));
     art_vault_guy_num = art_num;
 
     if (inven_worn(obj_dude) == NULL) {

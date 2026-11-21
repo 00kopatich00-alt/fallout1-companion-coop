@@ -914,6 +914,33 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
         }
+    } else if (cmd == "looks_anywhere") {
+        // looks_anywhere: hero looks outside Fixt too (for the co-op test folders).
+        game_mode_looks_anywhere = true;
+        check_passed("looks_anywhere");
+    } else if (cmd == "look_of" && w.size() >= 3) {
+        // look_of <me|friend|host> <yes|no>: whether that character is drawn in a hero look (its art name LK...).
+        Object* who = NULL;
+        if (w[1] == "me") {
+            who = coopnet_get_role() == CoopRole::Client && coopnet_get_view_companion() != NULL ? coopnet_get_view_companion() : obj_dude;
+        } else if (w[1] == "friend") {
+            who = coopnet_get_companion_slot(0);
+        } else if (w[1] == "host") {
+            // On a friend's PC: the host's character (the other player there).
+            for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+                if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER && o != obj_dude && o != coopnet_get_view_companion() && (o->pid == 0x1000000)) {
+                    who = o;
+                }
+            }
+        }
+        char* name = who != NULL ? art_get_name(who->fid) : NULL;
+        bool inLook = name != NULL && strstr(name, "lk") != NULL;
+        result_line("NOTE look_of %s: %s", w[1].c_str(), name != NULL ? name : "(nobody)");
+        if (inLook == (w[2] == "yes")) {
+            check_passed("look_of " + w[1] + " " + w[2]);
+        } else {
+            check_failed(std::string("look_of ") + w[1] + ": " + (name != NULL ? name : "nobody"));
+        }
     } else if (cmd == "hero_look" && w.size() >= 3) {
         // hero_look <0 male|1 female> <look>: as the MALE / FEMALE window's arrows set it (shown at once).
         game_mode_set_hero_look(atoi(w[1].c_str()), atoi(w[2].c_str()));

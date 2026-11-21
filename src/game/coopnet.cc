@@ -2,6 +2,7 @@
 #include "game/coopcontent.h"
 #include "game/modtext.h"
 #include "game/achieve.h"
+#include "game/gamemode.h"
 #include "game/coopworld.h"
 #include "game/coopserver.h"
 #include "game/loadsave.h"
@@ -288,6 +289,8 @@ struct CoopCharacter {
     int32_t traits[TRAIT_COUNT];
     // GENDER_MALE or GENDER_FEMALE: picks the body art (a female character was drawn male).
     int32_t gender;
+    // The hero look picked when making the character (Fixt; 0 = the game's own): drawn so on every screen.
+    int32_t look;
 };
 
 // Game and combat difficulty change damage, AI and skill rolls, all of which
@@ -310,7 +313,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 19; // 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 20; // 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -5433,6 +5436,8 @@ static void coopnet_build_inventory_snapshot(Object* critter, CoopInventorySync&
 // Recomputes a critter's look (worn armor -> body art, wielded weapon ->
 // animation set) from what it actually has equipped. Same logic as
 // inventry.cc's adjust_fid(), which only ever ran for obj_dude.
+static int coopnet_slot_hero_look();
+
 static void coopnet_refresh_critter_fid(Object* critter)
 {
     if (critter == NULL || FID_TYPE(critter->fid) != OBJ_TYPE_CRITTER || (critter->data.critter.combat.results & DAM_DEAD) != 0) {
@@ -5449,6 +5454,19 @@ static void coopnet_refresh_critter_fid(Object* critter)
         if (v != -1) {
             base = v;
         }
+    }
+    // In its player's hero look: this PC's own player (the host's character, a friend's own on its PC), or on the
+    // host a friend's character in the look that friend picked.
+    int gender = female ? GENDER_FEMALE : GENDER_MALE;
+    int look = 0;
+    if (critter == obj_dude || (g_coopRole == CoopRole::Client && critter == g_coopCompanion)) {
+        look = game_mode_hero_look(gender);
+    } else if (g_coopRole == CoopRole::Host && critter == g_coopCompanion) {
+        look = coopnet_slot_hero_look();
+    }
+    base = game_mode_hero_art(base, gender, look);
+    if (look > 0) {
+        debug_printf("\nCoop-looks: %s drawn in look %d (body %d)\n", critter == obj_dude ? "the player" : "a friend's character", look, base);
     }
 
     Object* held = g_coopCompanionActiveHand != 0 ? inven_right_hand(critter) : inven_left_hand(critter);
@@ -6779,6 +6797,12 @@ static CoopCharacter g_coopCharMsg_[kCoopMaxPeers];
 #define g_coopCharMsg g_coopCharMsg_[g_coopPeerIdx]
 static bool g_coopCharKnown_[kCoopMaxPeers] = COOP_PER_PEER(false);
 #define g_coopCharKnown g_coopCharKnown_[g_coopPeerIdx]
+
+// Host: the hero look the friend of the selected seat picked (0 until its character arrived).
+static int coopnet_slot_hero_look()
+{
+    return g_coopCharKnown ? g_coopCharMsg.look : 0;
+}
 static uint32_t g_coopCharSig_[kCoopMaxPeers] = COOP_PER_PEER(0);
 #define g_coopCharSig g_coopCharSig_[g_coopPeerIdx]
 
@@ -6807,6 +6831,7 @@ static void coopnet_build_character_msg(CoopCharacter& msg)
         msg.perks[i] = perk_level(i);
     }
     msg.gender = stat_level(obj_dude, STAT_GENDER);
+    msg.look = game_mode_hero_look(msg.gender);
 
 }
 
@@ -10856,6 +10881,19 @@ void coopnet_host_skill_success(Object* critter, int skill)
     int32_t value = skill;
     coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_SKILL_DONE, &value, sizeof(value));
     debug_printf("\nCoop: told friend %d its skill %d worked\n", slot, skill);
+}
+
+void coopnet_refresh_look(Object* critter)
+{
+    if (critter != NULL && critter != obj_dude) {
+        CoopSlotScope scope;
+        if (g_coopRole == CoopRole::Host && !coopnet_select_slot_of(critter)) {
+            return;
+        }
+        coopnet_refresh_critter_fid(critter);
+        return;
+    }
+    coopnet_refresh_critter_fid(critter);
 }
 
 void coopnet_host_share_achievement(const char* id)

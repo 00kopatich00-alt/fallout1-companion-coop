@@ -23,6 +23,7 @@
 #include "game/display.h"
 #include "game/editor.h"
 #include "game/game.h"
+#include "game/gamemode.h"
 #include "game/improve.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
@@ -1892,7 +1893,7 @@ static int LoadSlot(int slot)
         snprintf(coopPath, sizeof(coopPath), "%s/%s%.2d/%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "MOD.DAT");
         improve_load(coopPath);
         // The hero's look of this save (gamemode.cc).
-        game_apply_overlays(true);
+        game_mode_hero_refresh();
     }
 
     // Coop: the whole view, now that the player, roofs and light are where the save had them (otherwise
