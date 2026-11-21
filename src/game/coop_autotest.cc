@@ -28,6 +28,7 @@
 #include "game/survival.h"
 #include "game/gdialog.h"
 #include "game/npcs.h"
+#include "game/pipboy.h"
 #include "game/places.h"
 #include "game/worldmap.h"
 #include "game/combat.h"
@@ -895,6 +896,15 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         // friend_skill_ok <skill>: (host) as if the first friend's character just used that skill with success.
         achieve_skill_success(coopnet_get_companion_slot(0), atoi(w[1].c_str()));
         check_passed("friend_skill_ok " + w[1]);
+    } else if (cmd == "coop_tape") {
+        // coop_tape: the co-op holodisk's lines as this player's Pip-boy shows them, into the log.
+        std::string text = pipboy_coop_tape_text();
+        debug_printf("\nCoop-tape: %s\n", text.c_str());
+        if (text.empty()) {
+            check_failed("coop_tape: no text");
+        } else {
+            check_passed("coop_tape");
+        }
     } else if (cmd == "places_count" && w.size() >= 2) {
         // places_count <n>: the places of your own the world map shows now (MY MAPS decides, the mod's own always).
         places_load();

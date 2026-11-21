@@ -535,12 +535,67 @@ static const char* holodisk_title(int index)
     return getmsg(&pipboy_message_file, &pipmesg, 400 + index);
 }
 
+// Coop tape: its lines as shown. The file holds paragraphs (one entry each, **END-PAR** an empty line,
+// **END-DISK** the end); %PLAYERS% becomes the other players' names (entry 7 when there are none, entry 8 the
+// word "and"), and each paragraph is wrapped to the Pip-boy's width in the font in use.
+static std::vector<std::string> coop_tape_lines;
+
+static void coop_tape_build()
+{
+    coop_tape_lines.clear();
+    const int base = coop_tape_for_friend() ? 2000 : 1000;
+    char names[256];
+    coopnet_other_player_names(names, sizeof(names), getmsg(&coop_tape_message_file, &pipmesg, 8));
+    std::string players = names[0] != '\0' ? names : getmsg(&coop_tape_message_file, &pipmesg, 7);
+    const int maxWidth = PIPBOY_WINDOW_CONTENT_VIEW_WIDTH - 30;
+    for (int entry = 0; entry < 400; entry++) {
+        std::string text = getmsg(&coop_tape_message_file, &pipmesg, base + entry);
+        if (text == "**END-DISK**" || text == "Error") {
+            break;
+        }
+        if (text == "**END-PAR**") {
+            coop_tape_lines.push_back(text);
+            continue;
+        }
+        size_t at;
+        while ((at = text.find("%PLAYERS%")) != std::string::npos) {
+            text.replace(at, 9, players);
+        }
+        // Word wrap.
+        std::string line;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t space = text.find(' ', pos);
+            std::string word = text.substr(pos, space == std::string::npos ? std::string::npos : space - pos);
+            pos = space == std::string::npos ? text.size() : space + 1;
+            std::string tryLine = line.empty() ? word : line + " " + word;
+            // A lone dash stays at the end of its line (a line never starts with one).
+            if (!line.empty() && word != "-" && text_width(tryLine.c_str()) > maxWidth) {
+                coop_tape_lines.push_back(line);
+                line = word;
+            } else {
+                line = tryLine;
+            }
+        }
+        if (!line.empty()) {
+            coop_tape_lines.push_back(line);
+        }
+    }
+    coop_tape_lines.push_back("**END-DISK**");
+}
+
 // A holodisk text line (id 1000 * holodisk + 1000 + n); for the coop tape, line n of this player's text.
 static const char* holodisk_line(int id)
 {
     if (holodisk == COOP_TAPE_HOLODISK) {
         int line = id - (1000 * holodisk + 1000);
-        return getmsg(&coop_tape_message_file, &pipmesg, (coop_tape_for_friend() ? 2000 : 1000) + line);
+        if (line == 0 || coop_tape_lines.empty()) {
+            coop_tape_build();
+        }
+        if (line < 0 || line >= static_cast<int>(coop_tape_lines.size())) {
+            return "**END-DISK**";
+        }
+        return coop_tape_lines[line].c_str();
     }
     return getmsg(&pipboy_message_file, &pipmesg, id);
 }
@@ -1460,6 +1515,34 @@ int pipboy_quest_gvar(int location, int quest)
 bool pipboy_holodisk_known(int index)
 {
     return index >= 0 && index <= COOP_TAPE_HOLODISK && holodisk_known(index);
+}
+
+std::string pipboy_coop_tape_text()
+{
+    // Outside the Pip-boy its file is not loaded: load it for this.
+    bool loadedHere = false;
+    if (!coop_tape_loaded) {
+        coop_tape_loaded = message_init(&coop_tape_message_file)
+            && message_load(&coop_tape_message_file, (std::string(msg_path) + "cooptape.msg").c_str());
+        loadedHere = coop_tape_loaded;
+    }
+    if (!coop_tape_loaded) {
+        return "";
+    }
+    int oldFont = text_curr();
+    text_font(101);
+    coop_tape_build();
+    text_font(oldFont);
+    std::string text;
+    for (const std::string& line : coop_tape_lines) {
+        text += line + "|";
+    }
+    coop_tape_lines.clear();
+    if (loadedHere) {
+        message_exit(&coop_tape_message_file);
+        coop_tape_loaded = false;
+    }
+    return text;
 }
 
 // The CLUES page: the topics (what you know about each quest, holodisk and person), a click shows one; PgUp/PgDn

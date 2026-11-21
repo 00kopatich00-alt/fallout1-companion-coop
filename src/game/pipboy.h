@@ -1,6 +1,8 @@
 #ifndef FALLOUT_GAME_PIPBOY_H_
 #define FALLOUT_GAME_PIPBOY_H_
 
+#include <string>
+
 #include "game/art.h"
 #include "game/message.h"
 #include "plib/db/db.h"
@@ -23,6 +25,8 @@ int load_pipboy(DB_FILE* stream);
 // whether holodisk number `index` (ARCHIVES) is known.
 int pipboy_quest_gvar(int location, int quest);
 bool pipboy_holodisk_known(int index);
+// Coop tape: its lines as the Pip-boy shows them now (names filled in, wrapped), "|" between lines.
+std::string pipboy_coop_tape_text();
 
 } // namespace fallout
 

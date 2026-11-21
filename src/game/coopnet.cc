@@ -3205,6 +3205,51 @@ static void coopnet_host_send_player_list()
     }
 }
 
+void coopnet_other_player_names(char* out, size_t size, const char* andWord)
+{
+    if (size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (g_coopRole == CoopRole::None || obj_dude == NULL) {
+        return;
+    }
+    // This PC's own character is left out (once: two players may share a name). On a friend's PC that is the
+    // character it plays, not obj_dude.
+    Object* self = g_coopRole == CoopRole::Client && coopnet_get_view_companion() != NULL ? coopnet_get_view_companion() : obj_dude;
+    std::string own = critter_name(self);
+    bool ownSkipped = false;
+    std::vector<std::string> names;
+    if (g_coopRole == CoopRole::Host) {
+        // The host knows its friends' characters itself.
+        for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+            if (g_coopCompanion_[slot] != NULL && g_coopConnState_[slot] == CoopConnState::Connected) {
+                names.push_back(critter_name(g_coopCompanion_[slot]));
+            }
+        }
+    } else {
+        for (int index = 0; index < g_coopPlayerList.count; index++) {
+            std::string name = g_coopPlayerList.players[index].name;
+            if (!ownSkipped && name == own) {
+                ownSkipped = true;
+                continue;
+            }
+            if (!name.empty()) {
+                names.push_back(name);
+            }
+        }
+    }
+    std::string text;
+    for (size_t index = 0; index < names.size(); index++) {
+        if (index > 0) {
+            text += index + 1 == names.size() ? std::string(" ") + andWord + " " : ", ";
+        }
+        text += names[index];
+    }
+    snprintf(out, size, "%s", text.c_str());
+    debug_printf("\nCoop-tape: %d in the player list, own \"%s\", others \"%s\"\n", g_coopPlayerList.count, own.c_str(), out);
+}
+
 static void coopnet_player_list_close()
 {
     if (g_coopPlayerListWindow != -1) {
