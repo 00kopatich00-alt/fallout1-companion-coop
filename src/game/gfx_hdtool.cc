@@ -4,6 +4,7 @@
 //   fallout-ce.exe --hd-import --hd-dir=<dir>            the 4x results -> 2x frames in the game's palette ->
 //                                                         DATA_HD\art\...\NAME.FRM
 // Types: tiles walls scenery items misc inven intrface heads skilldex backgrnd (comma separated).
+#include "plib/db/db.h"
 #include "game/gfx_hdtool.h"
 
 #include <stdint.h>
@@ -151,7 +152,7 @@ struct HdType {
     int objectType;
 };
 static const HdType kHdTypes[] = {
-    { "critters", OBJ_TYPE_CRITTER }, { "items", OBJ_TYPE_ITEM }, { "scenery", OBJ_TYPE_SCENERY }, { "walls", OBJ_TYPE_WALL }, { "tiles", OBJ_TYPE_TILE },
+    { "critters", OBJ_TYPE_CRITTER }, { "looks", OBJ_TYPE_CRITTER }, { "items", OBJ_TYPE_ITEM }, { "scenery", OBJ_TYPE_SCENERY }, { "walls", OBJ_TYPE_WALL }, { "tiles", OBJ_TYPE_TILE },
     { "misc", OBJ_TYPE_MISC }, { "intrface", OBJ_TYPE_INTERFACE }, { "inven", OBJ_TYPE_INVENTORY }, { "heads", OBJ_TYPE_HEAD },
     { "backgrnd", OBJ_TYPE_BACKGROUND }, { "skilldex", OBJ_TYPE_SKILLDEX },
 };
@@ -184,6 +185,13 @@ static std::string hd_frame_name(int fid, int dir, int frame)
     return name;
 }
 
+// "looks": the hero looks' own files only (critters\\LK<n>\\..., the ones their packs really have -- an animation a
+// pack lacks is the standard hero's, which has its 2x already).
+static bool hd_looks_only()
+{
+    return ("," + hd_types + ",").find(",looks,") != std::string::npos;
+}
+
 // Every art file of a type, as FIDs: one per list entry; heads have one per mood and fidget/talk picture.
 static std::vector<int> hd_fids(int objectType)
 {
@@ -191,6 +199,12 @@ static std::vector<int> hd_fids(int objectType)
     std::vector<int> fids;
     int total = art_total(objectType);
     for (int index = 0; index < total; index++) {
+        if (objectType == OBJ_TYPE_CRITTER && hd_looks_only()) {
+            char* first = art_get_name(art_id(objectType, index, 0, 0, 0));
+            if (first == NULL || strstr(first, "\\lk") == NULL) {
+                continue;
+            }
+        }
         if (objectType == OBJ_TYPE_CRITTER) {
             std::map<std::string, int> seen;
             for (int anim = 0; anim < 64; anim++) {
@@ -202,6 +216,9 @@ static std::vector<int> hd_fids(int objectType)
                             continue;
                         }
                         seen[name] = fid;
+                        if (hd_looks_only() && !db_look_pack_has(name)) {
+                            continue;
+                        }
                         if (art_exists(fid)) {
                             fids.push_back(fid);
                         }

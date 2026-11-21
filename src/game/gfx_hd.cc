@@ -1,4 +1,6 @@
 #include "game/gfx_hd.h"
+#include "platform_compat.h"
+#include "plib/db/db.h"
 #include "game/game.h"
 
 #include <stdio.h>
@@ -188,6 +190,23 @@ static void hd_worker()
     }
 }
 
+// Where a file's 2x art is. A hero look's file ("critters\LK<n>\...") has its own 2x when its pack has the file;
+// an animation the pack lacks is the standard hero's (db.cc reads the game's own for it), so is its 2x.
+static std::string hd_path_of(const char* name)
+{
+    std::string path = std::string("DATA_HD\\") + name;
+    static const char key[] = "critters\\lk";
+    for (size_t at = 0; at + sizeof(key) < path.size(); at++) {
+        if (compat_strnicmp(path.c_str() + at, key, sizeof(key) - 1) == 0) {
+            if (!db_look_pack_has(name)) {
+                path.erase(at + 9, 4); // "lk<n>\"
+            }
+            break;
+        }
+    }
+    return path;
+}
+
 // The 2x art of a fid, read at once if it is not loaded yet (the interface, talking heads: small files).
 static HdArt* hd_art(int fid)
 {
@@ -199,11 +218,7 @@ static HdArt* hd_art(int fid)
         }
     }
     char* name = art_get_name(fid);
-    // The hero in a look of Fallout Et Tu's: its own art (doubled), never the standard hero's 2x.
-    if (name != NULL && FID_TYPE(fid) == OBJ_TYPE_CRITTER && game_hero_look_file(name)) {
-        name = NULL;
-    }
-    std::string path = name != NULL ? std::string("DATA_HD\\") + name : std::string();
+    std::string path = name != NULL ? hd_path_of(name) : std::string();
     unsigned int started = SDL_GetTicks();
     std::unique_ptr<HdArt> art = name != NULL ? hd_read(path) : nullptr;
     std::lock_guard<std::mutex> lock(hd_mutex);
@@ -221,12 +236,12 @@ static HdArt* hd_art_try(int fid)
     }
     if (hd_queued.count(fid) == 0) {
         char* name = art_get_name(fid);
-        if (name == NULL || (FID_TYPE(fid) == OBJ_TYPE_CRITTER && game_hero_look_file(name))) {
+        if (name == NULL) {
             hd_cache[fid] = nullptr;
             return NULL;
         }
         hd_queued.insert(fid);
-        hd_queue.emplace_back(fid, std::string("DATA_HD\\") + name);
+        hd_queue.emplace_back(fid, hd_path_of(name));
         if (!hd_worker_started) {
             hd_worker_started = true;
             std::thread(hd_worker).detach();

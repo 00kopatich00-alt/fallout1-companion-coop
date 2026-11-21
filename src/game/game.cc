@@ -1494,30 +1494,6 @@ int game_quit_with_confirm()
 }
 
 // 0x43D348
-bool game_hero_look_file(const char* artName)
-{
-    static const char* const maleLooks[] = { NULL, "DATA_LOOKS\\HMR00S01\\", "DATA_LOOKS\\HMR00S02\\", "DATA_LOOKS\\HMR01S00\\" };
-    static const char* const femaleLooks[] = { NULL, "DATA_LOOKS\\HFR00S01\\" };
-    if (!game_fixt_version || artName == NULL) {
-        return false;
-    }
-    const char* folders[2] = { maleLooks[game_mode_hero_look(GENDER_MALE)], femaleLooks[game_mode_hero_look(GENDER_FEMALE)] };
-    for (const char* folder : folders) {
-        if (folder == NULL) {
-            continue;
-        }
-        char path[COMPAT_MAX_PATH];
-        snprintf(path, sizeof(path), "%s%s", folder, artName);
-        compat_windows_path_to_native(path);
-        FILE* stream = compat_fopen(path, "rb");
-        if (stream != NULL) {
-            fclose(stream);
-            return true;
-        }
-    }
-    return false;
-}
-
 void game_apply_overlays(bool flush)
 {
     // Coop: Fallout Fixt's look and sound effects live in their own folders, read first when switched on
