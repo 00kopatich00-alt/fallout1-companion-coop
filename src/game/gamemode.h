@@ -37,6 +37,12 @@ void game_mode_new_game_started();
 void game_mode_set(const char* name, int value);
 
 void game_mode_reset();
+// The hero's look (Fixt; Fallout Et Tu's packs): per gender, kept in the save; a new game starts with the last
+// one picked. Setting it shows it at once (the art is read again).
+int game_mode_hero_look_count(int gender);
+int game_mode_hero_look(int gender);
+void game_mode_set_hero_look(int gender, int look);
+const char* game_mode_hero_look_name(int gender, int look);
 // Kept from the new game to the end (saved with the game): Hard game and combat difficulty, co-op permadeath. A
 // setting lowered even once -- or a save from before this was kept -- loses it for this playthrough for good.
 enum {

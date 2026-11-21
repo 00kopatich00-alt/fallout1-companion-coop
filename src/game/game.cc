@@ -1458,6 +1458,49 @@ int game_quit_with_confirm()
 }
 
 // 0x43D348
+void game_apply_overlays(bool flush)
+{
+    // Coop: Fallout Fixt's look and sound effects live in their own folders, read first when switched on
+    // (settings > IMPROVEMENTS: FIXT LOOK / FIXT SOUNDS); off, Fixt looks and sounds like the original.
+    const char* overlays[6];
+    int overlayCount = 0;
+
+    // Coop: pictures and movies with words in them for the chosen language (DATA_LANG\ENGLISH or RUSSIAN), read
+    // first -- a Russian install has Russian ones even in its loose DATA folder, so English needs its own.
+    static char languageFolder[COMPAT_MAX_PATH];
+    if (game_language_art_folder(languageFolder, sizeof(languageFolder))) {
+        overlays[overlayCount++] = languageFolder;
+    }
+
+    // Coop: the hero's looks (picked when making the character, kept in the save -- gamemode.cc; Fallout Et
+    // Tu's Hero Appearance packs in DATA_LOOKS): the player's animations from the chosen pack. 0 is the game's own.
+    static const char* const maleLooks[] = { NULL, "DATA_LOOKS\\HMR00S01\\", "DATA_LOOKS\\HMR00S02\\", "DATA_LOOKS\\HMR01S00\\" };
+    static const char* const femaleLooks[] = { NULL, "DATA_LOOKS\\HFR00S01\\" };
+    int maleLook = game_mode_hero_look(GENDER_MALE);
+    int femaleLook = game_mode_hero_look(GENDER_FEMALE);
+    // (an extra of the mod: Fallout Fixt only, the Original keeps the original hero)
+    if (game_fixt_version && maleLook > 0 && maleLook < 4) {
+        overlays[overlayCount++] = maleLooks[maleLook];
+    }
+    if (game_fixt_version && femaleLook > 0 && femaleLook < 2) {
+        overlays[overlayCount++] = femaleLooks[femaleLook];
+    }
+    if (game_fixt_version && game_improvement("fixt_ui")) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";
+    }
+    if (game_fixt_version && game_improvement("fixt_sfx")) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SFX\\";
+    }
+    // Fixt's optional idle animation: the male player and Ian smoking (off unless switched on).
+    if (game_fixt_version && game_improvement("fixt_smoking", false)) {
+        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SMOKE\\";
+    }
+    db_set_overlays(overlays, overlayCount);
+    if (flush) {
+        art_flush();
+    }
+}
+
 static int game_init_databases()
 {
     int hashing;
@@ -1485,44 +1528,7 @@ static int game_init_databases()
         main_file_name = NULL;
     }
 
-    // Coop: Fallout Fixt's look and sound effects live in their own folders, read first when switched on
-    // (settings > IMPROVEMENTS: FIXT LOOK / FIXT SOUNDS); off, Fixt looks and sounds like the original.
-    const char* overlays[6];
-    int overlayCount = 0;
-
-    // Coop: pictures and movies with words in them for the chosen language (DATA_LANG\ENGLISH or RUSSIAN), read
-    // first -- a Russian install has Russian ones even in its loose DATA folder, so English needs its own.
-    static char languageFolder[COMPAT_MAX_PATH];
-    if (game_language_art_folder(languageFolder, sizeof(languageFolder))) {
-        overlays[overlayCount++] = languageFolder;
-    }
-
-    // Coop: the hero's looks (settings > HERO LOOK; Fallout Et Tu's Hero Appearance packs in DATA_LOOKS): the
-    // player's animations from the chosen pack, read before anything else. 0 is the game's own look.
-    static const char* const maleLooks[] = { NULL, "DATA_LOOKS\\HMR00S01\\", "DATA_LOOKS\\HMR00S02\\", "DATA_LOOKS\\HMR01S00\\" };
-    static const char* const femaleLooks[] = { NULL, "DATA_LOOKS\\HFR00S01\\" };
-    int maleLook = 0;
-    int femaleLook = 0;
-    config_get_value(&game_config, "improvements", "hero_male", &maleLook);
-    config_get_value(&game_config, "improvements", "hero_female", &femaleLook);
-    // (an extra of the mod: Fallout Fixt only, the Original keeps the original hero)
-    if (game_fixt_version && maleLook > 0 && maleLook < 4) {
-        overlays[overlayCount++] = maleLooks[maleLook];
-    }
-    if (game_fixt_version && femaleLook > 0 && femaleLook < 2) {
-        overlays[overlayCount++] = femaleLooks[femaleLook];
-    }
-    if (game_fixt_version && game_improvement("fixt_ui")) {
-        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";
-    }
-    if (game_fixt_version && game_improvement("fixt_sfx")) {
-        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SFX\\";
-    }
-    // Fixt's optional idle animation: the male player and Ian smoking (off unless switched on).
-    if (game_fixt_version && game_improvement("fixt_smoking", false)) {
-        overlays[overlayCount++] = "DATA_FIXT\\_FIXT_SMOKE\\";
-    }
-    db_set_overlays(overlays, overlayCount);
+    game_apply_overlays(false);
 
     config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patch_file_name);
     if (*patch_file_name == '\0') {

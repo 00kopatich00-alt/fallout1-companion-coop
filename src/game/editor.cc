@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "game/anim.h"
 #include "game/art.h"
+#include "game/gamemode.h"
 #include "game/bmpdlog.h"
 #include "game/critter.h"
 #include "game/cycle.h"
@@ -3185,6 +3187,46 @@ static int AgeWindow()
     return 0;
 }
 
+// Coop: the hero's look in the MALE / FEMALE window (Fixt, a new character; Fallout Et Tu's looks, as Fallout 2's
+// Restoration Project picks them): below the two buttons, the look's name and the hero standing, turning around.
+static const int kLookPanelHeight = 118;
+static const int kLookBoxWidth = 84;
+static const int kLookBoxHeight = 84;
+
+static void SexWindowDrawLook(unsigned char* windowBuf, int windowWidth, int top, int gender, int rotation)
+{
+    int boxX = (windowWidth - kLookBoxWidth) / 2;
+    int boxY = top + 22;
+    // The name, over the box.
+    buf_fill(windowBuf + windowWidth * (top + 4) + 4, windowWidth - 8, 14, windowWidth, colorTable[0]);
+    int look = game_mode_hero_look(gender);
+    char label[64];
+    snprintf(label, sizeof(label), "%s  %d/%d", game_mode_hero_look_name(gender, look), look + 1, game_mode_hero_look_count(gender));
+    text_font(101);
+    int labelWidth = text_width(label);
+    text_to_buf(windowBuf + windowWidth * (top + 6) + std::max(6, (windowWidth - labelWidth) / 2), label, windowWidth - 12, windowWidth, colorTable[992]);
+    text_font(103);
+    // The hero, standing in the box (bottom-centred), in the look now in use.
+    buf_fill(windowBuf + windowWidth * boxY + boxX, kLookBoxWidth, kLookBoxHeight, windowWidth, colorTable[0]);
+    int fid = art_id(OBJ_TYPE_CRITTER, art_vault_person_nums[gender], ANIM_STAND, 0, rotation);
+    CacheEntry* key = NULL;
+    Art* art = art_ptr_lock(fid, &key);
+    if (art != NULL) {
+        unsigned char* frame = art_frame_data(art, 0, rotation);
+        int frameWidth = art_frame_width(art, 0, rotation);
+        int frameHeight = art_frame_length(art, 0, rotation);
+        if (frame != NULL && frameWidth > 0 && frameHeight > 0) {
+            int w = std::min(frameWidth, kLookBoxWidth - 4);
+            int h = std::min(frameHeight, kLookBoxHeight - 4);
+            int x = boxX + (kLookBoxWidth - w) / 2;
+            int y = boxY + kLookBoxHeight - 4 - h;
+            trans_buf_to_buf(frame + (frameWidth - w) / 2 + static_cast<size_t>(frameHeight - h) * frameWidth, w, h, frameWidth,
+                windowBuf + windowWidth * y + x, windowWidth);
+        }
+        art_ptr_unlock(key);
+    }
+}
+
 // 0x431838
 static void SexWindow()
 {
@@ -3197,6 +3239,12 @@ static void SexWindow()
         + GInfo[EDITOR_GRAPHIC_NAME_ON].width
         + GInfo[EDITOR_GRAPHIC_AGE_ON].width;
     int genderWindowY = (screenGetHeight() - EDITOR_WINDOW_HEIGHT) / 2;
+    // Coop: Fixt's new character picks the hero's look here too (a taller window).
+    const bool looks = glblmode && game_fixt_version;
+    const int plateHeight = windowHeight;
+    if (looks) {
+        windowHeight += kLookPanelHeight;
+    }
     int win = win_add(genderWindowX, genderWindowY, windowWidth, windowHeight, 256, WINDOW_MODAL | WINDOW_DONT_MOVE_TOP);
 
     if (win == -1) {
@@ -3206,7 +3254,14 @@ static void SexWindow()
     unsigned char* windowBuf = win_get_buf(win);
 
     // Copy background
-    memcpy(windowBuf, grphbmp[EDITOR_GRAPHIC_CHARWIN], windowWidth * windowHeight);
+    memcpy(windowBuf, grphbmp[EDITOR_GRAPHIC_CHARWIN], windowWidth * plateHeight);
+    if (looks) {
+        // The same metal plate again below, for the look.
+        for (int y = plateHeight; y < windowHeight; y++) {
+            memcpy(windowBuf + static_cast<size_t>(windowWidth) * y,
+                grphbmp[EDITOR_GRAPHIC_CHARWIN] + static_cast<size_t>(windowWidth) * ((y - plateHeight) % plateHeight), windowWidth);
+        }
+    }
 
     trans_buf_to_buf(grphbmp[EDITOR_GRAPHIC_DONE_BOX],
         GInfo[EDITOR_GRAPHIC_DONE_BOX].width,
@@ -3276,6 +3331,25 @@ static void SexWindow()
     int savedGender = stat_level(obj_dude, STAT_GENDER);
     win_set_button_rest_state(btns[savedGender], 1, 0);
 
+    // Coop: the look's arrows (the age window's) on both sides of the hero.
+    int lookRotation = 0;
+    unsigned int lookTurnedAt = get_time();
+    if (looks) {
+        int arrowY = plateHeight + 22 + (kLookBoxHeight - GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height) / 2;
+        int prevBtn = win_register_button(win, 8, arrowY, GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].width, GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height,
+            -1, -1, -1, 601, grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
+        if (prevBtn != -1) {
+            win_register_button_sound_func(prevBtn, gsound_med_butt_press, NULL);
+        }
+        int nextBtn = win_register_button(win, windowWidth - 8 - GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width, arrowY,
+            GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width, GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height,
+            -1, -1, -1, 602, grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
+        if (nextBtn != -1) {
+            win_register_button_sound_func(nextBtn, gsound_med_butt_press, NULL);
+        }
+        SexWindowDrawLook(windowBuf, windowWidth, plateHeight, savedGender, lookRotation);
+    }
+
     while (true) {
         sharedFpsLimiter.mark();
 
@@ -3303,7 +3377,28 @@ static void SexWindow()
             stat_set_base(obj_dude, STAT_GENDER, eventCode - 501);
             PrintBasicStat(RENDER_ALL_STATS, 0, 0);
             ListDrvdStats();
+            if (looks) {
+                SexWindowDrawLook(windowBuf, windowWidth, plateHeight, eventCode - 501, lookRotation);
+            }
             break;
+        case 601:
+        case 602:
+        case KEY_ARROW_LEFT:
+        case KEY_ARROW_RIGHT:
+            if (looks) {
+                int gender = stat_level(obj_dude, STAT_GENDER);
+                bool next = eventCode == 602 || eventCode == KEY_ARROW_RIGHT;
+                game_mode_set_hero_look(gender, game_mode_hero_look(gender) + (next ? 1 : -1));
+                SexWindowDrawLook(windowBuf, windowWidth, plateHeight, gender, lookRotation);
+            }
+            break;
+        }
+
+        // The hero turns around, a side every 0.6 s.
+        if (looks && elapsed_time(lookTurnedAt) >= 600) {
+            lookTurnedAt = get_time();
+            lookRotation = (lookRotation + 1) % ROTATION_COUNT;
+            SexWindowDrawLook(windowBuf, windowWidth, plateHeight, stat_level(obj_dude, STAT_GENDER), lookRotation);
         }
 
         win_draw(win);
