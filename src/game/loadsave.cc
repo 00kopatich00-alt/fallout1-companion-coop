@@ -1891,6 +1891,8 @@ static int LoadSlot(int slot)
         interpretClearPointerHandles();
         snprintf(coopPath, sizeof(coopPath), "%s/%s%.2d/%s", ls_save_folder(), ls_slot_prefix(), ls_slot_number(slot_cursor), "MOD.DAT");
         improve_load(coopPath);
+        // The hero's look of this save (gamemode.cc).
+        game_apply_overlays(true);
     }
 
     // Coop: the whole view, now that the player, roofs and light are where the save had them (otherwise

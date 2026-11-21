@@ -22,6 +22,65 @@ static bool mode_survival = false;
 static int mode_water = kDefaultWater;
 static bool mode_my_maps = false;
 static int mode_kept = 0;
+static int mode_hero[2] = { 0, 0 };
+static bool mode_hero_known = false;
+
+int game_mode_hero_look_count(int gender)
+{
+    return gender == 0 ? 4 : 2;
+}
+
+static void game_mode_hero_from_config()
+{
+    config_get_value(&game_config, "improvements", "hero_male", &mode_hero[0]);
+    config_get_value(&game_config, "improvements", "hero_female", &mode_hero[1]);
+    for (int gender = 0; gender < 2; gender++) {
+        if (mode_hero[gender] < 0 || mode_hero[gender] >= game_mode_hero_look_count(gender)) {
+            mode_hero[gender] = 0;
+        }
+    }
+    mode_hero_known = true;
+}
+
+int game_mode_hero_look(int gender)
+{
+    if (!mode_hero_known) {
+        game_mode_hero_from_config();
+    }
+    return gender == 0 || gender == 1 ? mode_hero[gender] : 0;
+}
+
+void game_mode_set_hero_look(int gender, int look)
+{
+    if (gender != 0 && gender != 1) {
+        return;
+    }
+    game_mode_hero_look(gender);
+    int count = game_mode_hero_look_count(gender);
+    mode_hero[gender] = ((look % count) + count) % count;
+    // The next new game starts with it too.
+    config_set_value(&game_config, "improvements", gender == 0 ? "hero_male" : "hero_female", mode_hero[gender]);
+    gconfig_save();
+    game_apply_overlays(true);
+    debug_printf("\nCoop-modes: hero look %s %d\n", gender == 0 ? "male" : "female", mode_hero[gender]);
+}
+
+const char* game_mode_hero_look_name(int gender, int look)
+{
+    static const char* const male[][2] = { { "STANDARD", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "BALD", "\xCB\xDB\xD1\xDB\xC9" },
+        { "LONG HAIR", "\xC4\xCB\xC8\xCD\xCD\xDB\xC5 \xC2\xCE\xCB\xCE\xD1\xDB" }, { "DARK SKIN", "\xD2\xC5\xCC\xCD\xC0\xDF \xCA\xCE\xC6\xC0" } };
+    static const char* const female[][2] = { { "STANDARD", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "PUNK", "\xCF\xC0\xCD\xCA" } };
+    char* language = NULL;
+    bool russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) && language != NULL
+        && (language[0] == 'r' || language[0] == 'R');
+    if (gender == 0 && look >= 0 && look < 4) {
+        return male[look][russian ? 1 : 0];
+    }
+    if (gender == 1 && look >= 0 && look < 2) {
+        return female[look][russian ? 1 : 0];
+    }
+    return "?";
+}
 
 static bool pending_set = false;
 static bool pending_hardcore = false;
@@ -182,6 +241,8 @@ int game_mode_kept()
 void game_mode_reset()
 {
     mode_kept = 0;
+    // A new game, or a save from before looks were kept: the last look picked.
+    game_mode_hero_from_config();
     mode_hardcore = false;
     mode_survival = false;
     mode_water = kDefaultWater;
@@ -192,6 +253,7 @@ void game_mode_save(FILE* file)
 {
     fprintf(file, "mode_hardcore %d\nmode_survival %d\nmode_water %d\nmode_my_maps %d\n", mode_hardcore ? 1 : 0, mode_survival ? 1 : 0, mode_water, mode_my_maps ? 1 : 0);
     fprintf(file, "mode_kept %d\n", mode_kept);
+    fprintf(file, "hero_looks %d %d\n", game_mode_hero_look(0), game_mode_hero_look(1));
 }
 
 bool game_mode_load_word(const char* word, FILE* file)
@@ -207,6 +269,16 @@ bool game_mode_load_word(const char* word, FILE* file)
     }
     if (strcmp(word, "mode_my_maps") == 0) {
         if (fscanf(file, "%d", &value) == 1) mode_my_maps = value != 0;
+        return true;
+    }
+    if (strcmp(word, "hero_looks") == 0) {
+        int male = 0;
+        int female = 0;
+        if (fscanf(file, "%d %d", &male, &female) == 2) {
+            mode_hero[0] = male >= 0 && male < game_mode_hero_look_count(0) ? male : 0;
+            mode_hero[1] = female >= 0 && female < game_mode_hero_look_count(1) ? female : 0;
+            mode_hero_known = true;
+        }
         return true;
     }
     if (strcmp(word, "mode_kept") == 0) {
