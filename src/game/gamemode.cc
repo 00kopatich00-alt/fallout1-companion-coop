@@ -1,4 +1,5 @@
 #include "game/gamemode.h"
+#include "game/anim.h"
 #include "game/art.h"
 #include "game/object.h"
 #include "game/proto.h"
@@ -86,6 +87,8 @@ void game_mode_hero_refresh()
     if (obj_dude == NULL) {
         return;
     }
+    // An animation already under way keeps the body it began with and puts it back when it ends: ended first.
+    register_clear_forced(obj_dude);
     proto_dude_update_gender();
     coopnet_refresh_look(obj_dude);
 }
