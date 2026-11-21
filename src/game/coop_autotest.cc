@@ -1736,6 +1736,10 @@ void execute_line(const std::string& rawLine, uint32_t now)
             tile_refresh_display();
             check_passed("holster " + w[1]);
         }
+    } else if (cmd == "movies_play") {
+        // movies_play: from now on movies really play in this test (they are skipped otherwise).
+        gmovie_test_plays = true;
+        check_passed("movies_play");
     } else if (cmd == "movie" && w.size() >= 2) {
         // Play a cutscene by its number on this game (on the host the client plays it too).
         int rc = gmovie_play(atoi(w[1].c_str()), GAME_MOVIE_FADE_IN | GAME_MOVIE_FADE_OUT | GAME_MOVIE_STOP_MUSIC);
