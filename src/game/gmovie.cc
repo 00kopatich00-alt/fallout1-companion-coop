@@ -103,12 +103,15 @@ int gmovie_save(DB_FILE* stream)
 }
 
 // 0x44E690
+// Autotest: movies really play (a test of the movie picture itself; nothing presses keys during it).
+bool gmovie_test_plays = false;
+
 int gmovie_play(int game_movie, int game_movie_flags)
 {
     // Coop: a scripted self-test plays no movies -- the movie reads the keyboard itself, so a test could
     // never skip one, and its timing made the tests unreliable.
     // The co-op messages still go out (a friend is told to play the same cutscene), only the picture is skipped.
-    if (autotest_active()) {
+    if (autotest_active() && !gmovie_test_plays) {
         debug_printf("\nPlaying movie: %s (skipped in a test)\n", movie_list[game_movie]);
         coopnet_movie_begin(game_movie, game_movie_flags);
         // A real movie lasts a while: a friend gets the start and the stop apart, as in play.
