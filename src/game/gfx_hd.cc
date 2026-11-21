@@ -1,4 +1,5 @@
 #include "game/gfx_hd.h"
+#include "game/game.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -198,6 +199,10 @@ static HdArt* hd_art(int fid)
         }
     }
     char* name = art_get_name(fid);
+    // The hero in a look of Fallout Et Tu's: its own art (doubled), never the standard hero's 2x.
+    if (name != NULL && FID_TYPE(fid) == OBJ_TYPE_CRITTER && game_hero_look_file(name)) {
+        name = NULL;
+    }
     std::string path = name != NULL ? std::string("DATA_HD\\") + name : std::string();
     unsigned int started = SDL_GetTicks();
     std::unique_ptr<HdArt> art = name != NULL ? hd_read(path) : nullptr;
@@ -216,7 +221,7 @@ static HdArt* hd_art_try(int fid)
     }
     if (hd_queued.count(fid) == 0) {
         char* name = art_get_name(fid);
-        if (name == NULL) {
+        if (name == NULL || (FID_TYPE(fid) == OBJ_TYPE_CRITTER && game_hero_look_file(name))) {
             hd_cache[fid] = nullptr;
             return NULL;
         }
@@ -229,6 +234,21 @@ static HdArt* hd_art_try(int fid)
         hd_wake.notify_one();
     }
     return NULL;
+}
+
+void gfx_hd_forget_critters()
+{
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    for (auto it = hd_cache.begin(); it != hd_cache.end();) {
+        if (FID_TYPE(it->first) == OBJ_TYPE_CRITTER) {
+            if (it->second != nullptr) {
+                hd_cache_bytes -= it->second->file.size();
+            }
+            it = hd_cache.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void gfx_hd_prefetch(int fid)

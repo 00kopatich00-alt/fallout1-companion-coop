@@ -63,6 +63,8 @@ void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uin
 void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* palette);
 // A new mode or a new map: start the shadow afresh.
 void gfx_hd_reset();
+// The hero's look changed (or a save with another was loaded): the characters' 2x art is looked at again.
+void gfx_hd_forget_critters();
 
 } // namespace fallout
 

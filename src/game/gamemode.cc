@@ -67,8 +67,8 @@ void game_mode_set_hero_look(int gender, int look)
 
 const char* game_mode_hero_look_name(int gender, int look)
 {
-    static const char* const male[][2] = { { "STANDARD", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "BALD", "\xCB\xDB\xD1\xDB\xC9" },
-        { "LONG HAIR", "\xC4\xCB\xC8\xCD\xCD\xDB\xC5 \xC2\xCE\xCB\xCE\xD1\xDB" }, { "DARK SKIN", "\xD2\xC5\xCC\xCD\xC0\xDF \xCA\xCE\xC6\xC0" } };
+    static const char* const male[][2] = { { "STANDARD", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "LONG HAIR", "\xC4\xCB\xC8\xCD\xCD\xDB\xC5 \xC2\xCE\xCB\xCE\xD1\xDB" },
+        { "BALD", "\xCB\xDB\xD1\xDB\xC9" }, { "DARK SKIN", "\xD2\xC5\xCC\xCD\xC0\xDF \xCA\xCE\xC6\xC0" } };
     static const char* const female[][2] = { { "STANDARD", "\xCE\xC1\xDB\xD7\xCD\xC0\xDF" }, { "PUNK", "\xCF\xC0\xCD\xCA" } };
     char* language = NULL;
     bool russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) && language != NULL

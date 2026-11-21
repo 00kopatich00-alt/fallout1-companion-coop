@@ -930,6 +930,10 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
         }
+    } else if (cmd == "hero_look" && w.size() >= 3) {
+        // hero_look <0 male|1 female> <look>: as the MALE / FEMALE window's arrows set it (shown at once).
+        game_mode_set_hero_look(atoi(w[1].c_str()), atoi(w[2].c_str()));
+        check_passed("hero_look " + w[1] + " " + w[2]);
     } else if (cmd == "difficulty" && w.size() >= 3) {
         // difficulty <game 0-2> <combat 0-2>: as the options screen would set them (Hard = 2 2).
         config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, atoi(w[1].c_str()));

@@ -51,6 +51,8 @@ bool game_language_art_folder(char* path, size_t size);
 // The folders read before the game's own data (language pictures, the hero's look, Fixt's look/sounds/smoking),
 // from the settings and the hero look now; flush: the art already loaded is dropped (a look changed in play).
 void game_apply_overlays(bool flush);
+// An art file (its name as art_get_name gives it) that the hero's chosen look replaces (UPSCALED has no 2x of it).
+bool game_hero_look_file(const char* artName);
 bool game_language_art_installed();
 
 int game_init(const char* windowTitle, bool isMapper, int font, int flags, int argc, char** argv);
