@@ -147,7 +147,7 @@ int gmovie_play(int game_movie, int game_movie_flags)
     // Coop: on a screen bigger than the movie, black all around it (the map stayed there, in the movie's colours).
     int backdrop = -1;
     if (screenGetWidth() > GAME_MOVIE_WINDOW_WIDTH || screenGetHeight() > GAME_MOVIE_WINDOW_HEIGHT) {
-        backdrop = win_add(0, 0, screenGetWidth(), screenGetHeight(), colorTable[0], WINDOW_MODAL);
+        backdrop = win_add(0, 0, screenGetWidth(), screenGetHeight(), 0, WINDOW_MODAL); // colour 0: black in the movies' own palettes
         if (backdrop != -1) {
             win_draw(backdrop);
         }
