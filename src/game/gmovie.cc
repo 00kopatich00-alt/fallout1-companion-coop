@@ -144,6 +144,14 @@ int gmovie_play(int game_movie, int game_movie_flags)
 
     int gameMovieWindowX = (screenGetWidth() - GAME_MOVIE_WINDOW_WIDTH) / 2;
     int gameMovieWindowY = (screenGetHeight() - GAME_MOVIE_WINDOW_HEIGHT) / 2;
+    // Coop: on a screen bigger than the movie, black all around it (the map stayed there, in the movie's colours).
+    int backdrop = -1;
+    if (screenGetWidth() > GAME_MOVIE_WINDOW_WIDTH || screenGetHeight() > GAME_MOVIE_WINDOW_HEIGHT) {
+        backdrop = win_add(0, 0, screenGetWidth(), screenGetHeight(), colorTable[0], WINDOW_MODAL);
+        if (backdrop != -1) {
+            win_draw(backdrop);
+        }
+    }
     int win = win_add(gameMovieWindowX,
         gameMovieWindowY,
         GAME_MOVIE_WINDOW_WIDTH,
@@ -151,6 +159,9 @@ int gmovie_play(int game_movie, int game_movie_flags)
         0,
         WINDOW_MODAL);
     if (win == -1) {
+        if (backdrop != -1) {
+            win_delete(backdrop);
+        }
         return -1;
     }
 
@@ -229,7 +240,8 @@ int gmovie_play(int game_movie, int game_movie_flags)
         // long-running blocking screen already needed this same fix.
         coopnet_poll();
 
-        if (!moviePlaying() || game_user_wants_to_quit || coopnet_client_movie_should_stop() || get_input() != -1) {
+        // (a test playing a movie: the hidden window's own events must not end it)
+        if (!moviePlaying() || game_user_wants_to_quit || coopnet_client_movie_should_stop() || (get_input() != -1 && !gmovie_test_plays)) {
             break;
         }
 
@@ -272,6 +284,9 @@ int gmovie_play(int game_movie, int game_movie_flags)
     }
 
     win_delete(win);
+    if (backdrop != -1) {
+        win_delete(backdrop);
+    }
 
     // CE: Destroying a window redraws only content it was covering (centered
     // 640x480). This leads to everything outside this rect to remain black.
