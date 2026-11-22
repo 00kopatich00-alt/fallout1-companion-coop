@@ -111,6 +111,8 @@ uint32_t g_timeoutMs = 600000;
 uint32_t g_startMs = 0;
 
 uint32_t g_waitUntil = 0;
+static int g_pressX = 0; // press_near: where the button went down
+static int g_pressY = 0;
 std::deque<Step> g_steps;
 uint32_t g_stepDue = 0;
 int g_buttons = 0;
@@ -692,8 +694,101 @@ static Object* autotest_target(const std::string& name)
 }
 
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
+// The newer test commands (the else-if chain below got too long for the compiler).
+static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
+{
+    if (cmd == "looks_anywhere") {
+        // looks_anywhere: hero looks outside Fixt too (for the co-op test folders).
+        game_mode_looks_anywhere = true;
+        check_passed("looks_anywhere");
+    } else if (cmd == "look_of" && w.size() >= 3) {
+        // look_of <me|friend|host> <yes|no>: whether that character is drawn in a hero look (its art name LK...).
+        Object* who = NULL;
+        if (w[1] == "me") {
+            who = coopnet_get_role() == CoopRole::Client && coopnet_get_view_companion() != NULL ? coopnet_get_view_companion() : obj_dude;
+        } else if (w[1] == "friend") {
+            who = coopnet_get_companion_slot(0);
+        } else if (w[1] == "host") {
+            // On a friend's PC: the host's character (the other player there).
+            for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+                if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER && o != obj_dude && o != coopnet_get_view_companion() && (o->pid == 0x1000000)) {
+                    who = o;
+                }
+            }
+        }
+        char* name = who != NULL ? art_get_name(who->fid) : NULL;
+        bool inLook = name != NULL && strstr(name, "lk") != NULL;
+        result_line("NOTE look_of %s: %s", w[1].c_str(), name != NULL ? name : "(nobody)");
+        if (inLook == (w[2] == "yes")) {
+            check_passed("look_of " + w[1] + " " + w[2]);
+        } else {
+            check_failed(std::string("look_of ") + w[1] + ": " + (name != NULL ? name : "nobody"));
+        }
+    } else if (cmd == "hero_look" && w.size() >= 3) {
+        // hero_look <0 male|1 female> <look>: as the MALE / FEMALE window's arrows set it (shown at once).
+        game_mode_set_hero_look(atoi(w[1].c_str()), atoi(w[2].c_str()));
+        check_passed("hero_look " + w[1] + " " + w[2]);
+    } else if (cmd == "difficulty" && w.size() >= 3) {
+        // difficulty <game 0-2> <combat 0-2>: as the options screen would set them (Hard = 2 2).
+        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, atoi(w[1].c_str()));
+        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, atoi(w[2].c_str()));
+        check_passed("difficulty " + w[1] + " " + w[2]);
+    } else if (cmd == "press" && w.size() >= 3) {
+        // press x y: the left button goes down there and stays down (release lets go) -- menus that open while held.
+        g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
+        g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 });
+    } else if (cmd == "press_near") {
+        // press_near: the left button goes down (and stays) on the nearest living character on the screen -- its
+        // action menu opens; mouse_rel moves from there.
+        static int nearX = 0;
+        Object* best = NULL;
+        int bestDistance = 1 << 30;
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || coopnet_is_companion(o) || o->tile == -1
+                || (o->flags & OBJECT_HIDDEN) != 0 || critter_is_dead(o)) {
+                continue;
+            }
+            Rect visible;
+            obj_bound(o, &visible);
+            int cx = (visible.ulx + visible.lrx) / 2;
+            int cy = (visible.uly + visible.lry) / 2;
+            if (cx < 40 || cx > 560 || cy < 40 || cy > 340) {
+                continue;
+            }
+            int d = tile_dist(o->tile, obj_dude->tile);
+            if (d < bestDistance) {
+                bestDistance = d;
+                best = o;
+            }
+        }
+        (void)nearX;
+        if (best == NULL) {
+            check_failed("press_near: nobody on the screen");
+        } else {
+            Rect r;
+            obj_bound(best, &r);
+            g_pressX = (r.ulx + r.lrx) / 2;
+            g_pressY = (r.uly + r.lry) / 2;
+            result_line("NOTE press_near pid %d at %d,%d", best->pid, g_pressX, g_pressY);
+            g_steps.push_back({ 0, STEP_MOUSE_MOVE, g_pressX, g_pressY });
+            g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 });
+            check_passed("press_near");
+        }
+    } else if (cmd == "mouse_rel" && w.size() >= 3) {
+        g_steps.push_back({ 0, STEP_MOUSE_MOVE, g_pressX + atoi(w[1].c_str()), g_pressY + atoi(w[2].c_str()) });
+    } else if (cmd == "release") {
+        g_steps.push_back({ 0, STEP_MOUSE_BUTTONS, 0, 0 });
+    } else {
+        return false;
+    }
+    return true;
+}
+
 static bool execute_extra_command(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (execute_extra_command2(cmd, w)) {
+        return true;
+    }
     if (cmd == "mark") {
         // mark: later wait_for lines only count what is logged from here on.
         g_actionMark = log_position();
@@ -930,42 +1025,6 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
         }
-    } else if (cmd == "looks_anywhere") {
-        // looks_anywhere: hero looks outside Fixt too (for the co-op test folders).
-        game_mode_looks_anywhere = true;
-        check_passed("looks_anywhere");
-    } else if (cmd == "look_of" && w.size() >= 3) {
-        // look_of <me|friend|host> <yes|no>: whether that character is drawn in a hero look (its art name LK...).
-        Object* who = NULL;
-        if (w[1] == "me") {
-            who = coopnet_get_role() == CoopRole::Client && coopnet_get_view_companion() != NULL ? coopnet_get_view_companion() : obj_dude;
-        } else if (w[1] == "friend") {
-            who = coopnet_get_companion_slot(0);
-        } else if (w[1] == "host") {
-            // On a friend's PC: the host's character (the other player there).
-            for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
-                if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER && o != obj_dude && o != coopnet_get_view_companion() && (o->pid == 0x1000000)) {
-                    who = o;
-                }
-            }
-        }
-        char* name = who != NULL ? art_get_name(who->fid) : NULL;
-        bool inLook = name != NULL && strstr(name, "lk") != NULL;
-        result_line("NOTE look_of %s: %s", w[1].c_str(), name != NULL ? name : "(nobody)");
-        if (inLook == (w[2] == "yes")) {
-            check_passed("look_of " + w[1] + " " + w[2]);
-        } else {
-            check_failed(std::string("look_of ") + w[1] + ": " + (name != NULL ? name : "nobody"));
-        }
-    } else if (cmd == "hero_look" && w.size() >= 3) {
-        // hero_look <0 male|1 female> <look>: as the MALE / FEMALE window's arrows set it (shown at once).
-        game_mode_set_hero_look(atoi(w[1].c_str()), atoi(w[2].c_str()));
-        check_passed("hero_look " + w[1] + " " + w[2]);
-    } else if (cmd == "difficulty" && w.size() >= 3) {
-        // difficulty <game 0-2> <combat 0-2>: as the options screen would set them (Hard = 2 2).
-        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, atoi(w[1].c_str()));
-        config_set_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_DIFFICULTY_KEY, atoi(w[2].c_str()));
-        check_passed("difficulty " + w[1] + " " + w[2]);
     } else if (cmd == "game_mode" && w.size() >= 3) {
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
@@ -1111,12 +1170,6 @@ void execute_line(const std::string& rawLine, uint32_t now)
         }
         queue_click(atoi(w[1].c_str()), atoi(w[2].c_str()), button != 0 ? button : MOUSE_STATE_LEFT_BUTTON_DOWN, twice);
         g_waitUntil = now + 300;
-    } else if (cmd == "press" && w.size() >= 3) {
-        // press x y: the left button goes down there and stays down (release lets go) -- menus that open while held.
-        g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
-        g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 });
-    } else if (cmd == "release") {
-        g_steps.push_back({ 0, STEP_MOUSE_BUTTONS, 0, 0 });
     } else if (cmd == "drag" && w.size() >= 5) {
         g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
         g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 }); // 1: held until released
