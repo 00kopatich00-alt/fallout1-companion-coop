@@ -1481,6 +1481,14 @@ static int world_map_impl(WorldMapContext ctx)
             if (scroll_dx != 0 || scroll_dy != 0) {
                 viewport_x += 16 * scroll_dx;
                 viewport_y += 16 * scroll_dy;
+                {
+                    // Coop: for the log (a test checks the map really scrolls), once a second at most.
+                    static unsigned int lastScrollLog = 0;
+                    if (elapsed_time(lastScrollLog) >= 1000) {
+                        lastScrollLog = get_time();
+                        debug_printf("\nCoop-worldmap: scrolled to %d,%d (mouse at %d,%d)\n", viewport_x, viewport_y, abs_mouse_x, abs_mouse_y);
+                    }
+                }
 
                 if (viewport_x < 0) {
                     viewport_x = 0;
