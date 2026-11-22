@@ -47,6 +47,8 @@ bool gfx_hd_head_area(Rect* screen, const uint8_t** pixels1x, const uint8_t** pi
 // still shows the art pixels copied there (pixels: the 1x screen, palette: its colours).
 void gfx_hd_art_loaded(int fid, const unsigned char* data, int size);
 void gfx_hd_art_freed(const void* data);
+// An art file the game draws into itself (the action menu, the to-hit text...): never shown with its 2x art.
+void gfx_hd_art_canvas(const void* frameData);
 void gfx_hd_ui_init();
 // For the log: interface copies from art / frame found / 2x found / window found, pixels shown at 2x, layers, art files.
 void gfx_hd_ui_stats(int* out);

@@ -1111,6 +1111,12 @@ void execute_line(const std::string& rawLine, uint32_t now)
         }
         queue_click(atoi(w[1].c_str()), atoi(w[2].c_str()), button != 0 ? button : MOUSE_STATE_LEFT_BUTTON_DOWN, twice);
         g_waitUntil = now + 300;
+    } else if (cmd == "press" && w.size() >= 3) {
+        // press x y: the left button goes down there and stays down (release lets go) -- menus that open while held.
+        g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
+        g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 });
+    } else if (cmd == "release") {
+        g_steps.push_back({ 0, STEP_MOUSE_BUTTONS, 0, 0 });
     } else if (cmd == "drag" && w.size() >= 5) {
         g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
         g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 }); // 1: held until released

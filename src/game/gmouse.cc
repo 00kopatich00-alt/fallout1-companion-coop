@@ -1,3 +1,4 @@
+#include "game/gfx_hd.h"
 #include "game/gmouse.h"
 
 #include <assert.h>
@@ -2282,26 +2283,31 @@ static int gmouse_3d_lock_frames()
     gmouse_3d_menu_frame_height = art_frame_length(gmouse_3d_menu_frame, 0, 0);
     gmouse_3d_menu_frame_size = gmouse_3d_menu_frame_width * gmouse_3d_menu_frame_height;
     gmouse_3d_menu_frame_data = art_frame_data(gmouse_3d_menu_frame, 0, 0);
+    gfx_hd_art_canvas(gmouse_3d_menu_frame_data); // Coop: drawn into by the game (UPSCALED leaves it as it is)
 
     gmouse_3d_pick_frame_width = art_frame_width(gmouse_3d_pick_frame, 0, 0);
     gmouse_3d_pick_frame_height = art_frame_length(gmouse_3d_pick_frame, 0, 0);
     gmouse_3d_pick_frame_size = gmouse_3d_pick_frame_width * gmouse_3d_pick_frame_height;
     gmouse_3d_pick_frame_data = art_frame_data(gmouse_3d_pick_frame, 0, 0);
+    gfx_hd_art_canvas(gmouse_3d_pick_frame_data); // Coop: drawn into by the game (UPSCALED leaves it as it is)
 
     gmouse_3d_to_hit_frame_width = art_frame_width(gmouse_3d_to_hit_frame, 0, 0);
     gmouse_3d_to_hit_frame_height = art_frame_length(gmouse_3d_to_hit_frame, 0, 0);
     gmouse_3d_to_hit_frame_size = gmouse_3d_to_hit_frame_width * gmouse_3d_to_hit_frame_height;
     gmouse_3d_to_hit_frame_data = art_frame_data(gmouse_3d_to_hit_frame, 0, 0);
+    gfx_hd_art_canvas(gmouse_3d_to_hit_frame_data); // Coop: drawn into by the game (UPSCALED leaves it as it is)
 
     gmouse_3d_hex_base_frame_width = art_frame_width(gmouse_3d_hex_base_frame, 0, 0);
     gmouse_3d_hex_base_frame_height = art_frame_length(gmouse_3d_hex_base_frame, 0, 0);
     gmouse_3d_hex_base_frame_size = gmouse_3d_hex_base_frame_width * gmouse_3d_hex_base_frame_height;
     gmouse_3d_hex_base_frame_data = art_frame_data(gmouse_3d_hex_base_frame, 0, 0);
+    gfx_hd_art_canvas(gmouse_3d_hex_base_frame_data); // Coop: drawn into by the game (UPSCALED leaves it as it is)
 
     gmouse_3d_hex_frame_width = art_frame_width(gmouse_3d_hex_frame, 0, 0);
     gmouse_3d_hex_frame_height = art_frame_length(gmouse_3d_hex_frame, 0, 0);
     gmouse_3d_hex_frame_size = gmouse_3d_hex_frame_width * gmouse_3d_hex_frame_height;
     gmouse_3d_hex_frame_data = art_frame_data(gmouse_3d_hex_frame, 0, 0);
+    gfx_hd_art_canvas(gmouse_3d_hex_frame_data); // Coop: drawn into by the game (UPSCALED leaves it as it is)
 
     return 0;
 

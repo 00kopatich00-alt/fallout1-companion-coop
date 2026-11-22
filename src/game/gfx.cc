@@ -1,3 +1,4 @@
+#include "int/movie.h"
 #include "game/gfx.h"
 #include "game/gfx_hd.h"
 
@@ -419,6 +420,12 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
 {
     *outWidth = width;
     *outHeight = height;
+    // A cutscene: shown as it is. Movies have no 2x art, and making the whole 2x picture (and sending it to the
+    // graphics card) for each of their frames made the player drop frames: cutscenes were slideshows.
+    if (moviePlaying()) {
+        *outPitch = pitch;
+        return pixels;
+    }
     if (gfx_mode_value == GFX_ORIGINAL) {
         // For comparison: frames shown and the longest pause, every 10 seconds.
         static unsigned int origStart = 0;

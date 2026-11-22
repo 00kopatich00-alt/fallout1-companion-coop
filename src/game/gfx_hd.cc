@@ -610,6 +610,7 @@ void gfx_hd_overlay_end()
 struct UiArtBlob {
     const uint8_t* end;
     int fid;
+    bool canvas = false; // the game draws into it: its 2x art is not what it shows
 };
 
 struct UiLayer {
@@ -639,13 +640,29 @@ void gfx_hd_art_loaded(int fid, const unsigned char* data, int size)
         return;
     }
     if (data != NULL && size > 0) {
-        ui_blobs[data] = { data + size, fid };
+        UiArtBlob blob;
+        blob.end = data + size;
+        blob.fid = fid;
+        ui_blobs[data] = blob;
     }
 }
 
 void gfx_hd_art_freed(const void* data)
 {
     ui_blobs.erase(static_cast<const uint8_t*>(data));
+}
+
+void gfx_hd_art_canvas(const void* frameData)
+{
+    const uint8_t* p = static_cast<const uint8_t*>(frameData);
+    auto it = ui_blobs.upper_bound(p);
+    if (it == ui_blobs.begin()) {
+        return;
+    }
+    --it;
+    if (p < it->second.end) {
+        it->second.canvas = true;
+    }
 }
 
 static void ui_window_freed(const unsigned char* buffer)
@@ -697,20 +714,43 @@ static bool ui_locate(const unsigned char* src, int srcPitch, UiSource* out)
         return false;
     }
     --it;
-    if (src >= it->second.end) {
+    if (src >= it->second.end || it->second.canvas) {
         return false;
     }
     int fid = it->second.fid;
-    Art* art = reinterpret_cast<Art*>(const_cast<uint8_t*>(it->first));
+    // The frames walked by hand, every read checked against the file's end: a file of the registry that is not
+    // what it seems (gone, or another kind) is skipped instead of read past its end (a crash on the world map).
+    const uint8_t* start = it->first;
+    const uint8_t* end = it->second.end;
+    if (end - start < static_cast<ptrdiff_t>(sizeof(Art))) {
+        return false;
+    }
+    const Art* art = reinterpret_cast<const Art*>(start);
+    if (art->frameCount <= 0 || art->frameCount > 1000) {
+        return false;
+    }
     for (int d = 0; d < 6; d++) {
         if (d > 0 && art->dataOffsets[d] == art->dataOffsets[d - 1]) {
             break;
         }
+        long long first = static_cast<long long>(sizeof(Art)) + art->dataOffsets[d] + art->padding[d];
+        if (art->dataOffsets[d] < 0 || first < 0 || first >= end - start) {
+            break;
+        }
+        const uint8_t* at = start + first;
         for (int f = 0; f < art->frameCount; f++) {
-            const uint8_t* fd = art_frame_data(art, f, d);
-            int fw = art_frame_width(art, f, d);
-            int fh = art_frame_length(art, f, d);
-            if (fd == NULL || src < fd || src >= fd + static_cast<size_t>(fw) * fh) {
+            if (end - at < static_cast<ptrdiff_t>(sizeof(ArtFrame))) {
+                break;
+            }
+            const ArtFrame* frame = reinterpret_cast<const ArtFrame*>(at);
+            int fw = frame->width;
+            int fh = frame->height;
+            const uint8_t* fd = at + sizeof(ArtFrame);
+            if (fw <= 0 || fh <= 0 || frame->size < 0 || frame->size > end - fd || static_cast<long long>(fw) * fh > frame->size) {
+                break;
+            }
+            at = fd + frame->size + (sizeof(int) - frame->size % sizeof(int)) % sizeof(int);
+            if (src < fd || src >= fd + static_cast<size_t>(fw) * fh) {
                 continue;
             }
             ui_stat[0]++;
@@ -953,8 +993,10 @@ void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* 
     char trans = 0;
     mouse_get_shape(&shape, &shapeW, &shapeH, &full, &hotx, &hoty, &trans);
     UiSource s;
+    // Only a pointer that is one whole frame of interface art (the cursors): the inventory's action menu, an item
+    // being carried and the like are pictures the game puts together itself -- shown as they are.
     if (shape == NULL || shapeW <= 0 || shapeH <= 0 || !ui_locate(shape, full, &s) || !s.interface
-        || s.sx + shapeW > s.frameW || s.sy + shapeH > s.frameH) {
+        || s.sx != 0 || s.sy != 0 || shapeW != s.frameW || shapeH != s.frameH || full != s.frameW) {
         return;
     }
     Rect rect;
