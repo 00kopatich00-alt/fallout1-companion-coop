@@ -1358,20 +1358,29 @@ static int world_map_impl(WorldMapContext ctx)
 
             mouse_get_position(&abs_mouse_x, &abs_mouse_y);
 
+            // Coop: the edges the cursor can reach -- on a bigger resolution the world map is shown enlarged and the
+            // cursor kept on it (win_full_screen_focus), so the screen's own edges were out of reach: the map could
+            // not be scrolled with the mouse at all.
+            Rect cursorArea = { 0, 0, screenGetWidth() - 1, screenGetHeight() - 1 };
+            Rect focusArea;
+            if (win_full_screen_focus(&focusArea)) {
+                cursorArea = focusArea;
+            }
+
             scroll_dx = 0;
             scroll_dy = 0;
-            if (abs_mouse_x == 0) {
+            if (abs_mouse_x <= cursorArea.ulx) {
                 scroll_dx = -1;
                 autofollow = 0;
-            } else if (abs_mouse_x == screenGetWidth() - 1) {
+            } else if (abs_mouse_x >= cursorArea.lrx) {
                 scroll_dx = 1;
                 autofollow = 0;
             }
 
-            if (abs_mouse_y == 0) {
+            if (abs_mouse_y <= cursorArea.uly) {
                 scroll_dy = -1;
                 autofollow = 0;
-            } else if (abs_mouse_y == screenGetHeight() - 1) {
+            } else if (abs_mouse_y >= cursorArea.lry) {
                 scroll_dy = 1;
                 autofollow = 0;
             }
