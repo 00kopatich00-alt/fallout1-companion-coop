@@ -316,6 +316,9 @@ static void movie_MVE_ShowFrame(SDL_Surface* surface, int srcWidth, int srcHeigh
     SDL_SetSurfacePalette(surface, gSdlSurface->format->palette);
     SDL_BlitSurface(surface, &srcRect, gSdlSurface, &destRect);
     SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
+    // Coop: a new picture on the screen -- UPSCALED otherwise showed the movie's first frame on and on (its
+    // filter keeps the last picture while nothing changed), with the sound going on.
+    svga_mark_changed();
     renderPresent();
 }
 

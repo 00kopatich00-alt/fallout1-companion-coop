@@ -46,6 +46,8 @@ typedef const void* SvgaPresentFilter(const void* pixels, int pitch, int width, 
 void svga_current_palette(uint32_t* rgb);
 // Goes up whenever the picture on screen changes (a part redrawn, the palette): nothing to redo while it stays.
 unsigned int svga_frame_serial();
+// The screen's picture was changed straight on the surface (a movie frame): the graphics filter makes it again.
+void svga_mark_changed();
 void svga_set_present_filter(SvgaPresentFilter* filter);
 bool svga_fps_overlay_enabled();
 

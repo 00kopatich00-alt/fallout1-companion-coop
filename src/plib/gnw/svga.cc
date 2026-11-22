@@ -202,6 +202,11 @@ unsigned int svga_frame_serial()
     return gFrameSerial;
 }
 
+void svga_mark_changed()
+{
+    gFrameSerial++;
+}
+
 // 0x4CB568
 void GNW95_SetPalette(unsigned char* palette)
 {
