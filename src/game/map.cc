@@ -981,7 +981,11 @@ int map_load_file(DB_FILE* stream)
     const char* error;
 
     map_save_in_game(true);
-    gsound_background_play("wind2", 12, 13, 16);
+    // Coop (Improvements: music goes on): no wind between maps -- the music goes on, and the next map's is only
+    // started when it is another track.
+    if (!game_improvement("music_continues")) {
+        gsound_background_play("wind2", 12, 13, 16);
+    }
     map_disable_bk_processes();
     partyMemberPrepLoad();
     gmouse_disable_scrolling();

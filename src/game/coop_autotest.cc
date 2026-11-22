@@ -697,7 +697,25 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
-    if (cmd == "looks_anywhere") {
+    if (cmd == "use_carried" && w.size() >= 2) {
+        // use_carried <pid>: the player uses that item from the inventory (as its Use does); notes if it is still carried.
+        int pid = atoi(w[1].c_str());
+        Object* item = NULL;
+        Inventory* inventory = &(obj_dude->data.inventory);
+        for (int i = 0; i < inventory->length; i++) {
+            if (inventory->items[i].item != NULL && inventory->items[i].item->pid == pid) {
+                item = inventory->items[i].item;
+            }
+        }
+        if (item == NULL) {
+            check_failed("use_carried: no item " + w[1] + " carried");
+        } else {
+            result_line("NOTE use_carried %d: script %d", pid, item->sid);
+            obj_use_item(obj_dude, item);
+            result_line("NOTE use_carried %d: still carried %d", pid, inven_pid_is_carried(obj_dude, pid) ? 1 : 0);
+            check_passed("use_carried " + w[1]);
+        }
+    } else if (cmd == "looks_anywhere") {
         // looks_anywhere: hero looks outside Fixt too (for the co-op test folders).
         game_mode_looks_anywhere = true;
         check_passed("looks_anywhere");

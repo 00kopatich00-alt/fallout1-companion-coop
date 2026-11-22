@@ -1008,7 +1008,12 @@ int scr_dialogue_init(int headFid, int reaction)
         gDialogMusicVol = gsound_background_volume_get_set(gDialogMusicVol / 2);
     } else {
         gDialogMusicVol = -1;
-        gsound_background_stop();
+        // Coop (Improvements: music goes on): paused, and on afterwards from where it was.
+        if (game_improvement("music_continues")) {
+            gsound_background_pause();
+        } else {
+            gsound_background_stop();
+        }
     }
 
     gdDialogWentOff = true;
@@ -1091,7 +1096,11 @@ int scr_dialogue_exit()
     gmouse_enable_scrolling();
 
     if (gDialogMusicVol == -1) {
-        gsound_background_restart_last(11);
+        if (game_improvement("music_continues")) {
+            gsound_background_unpause();
+        } else {
+            gsound_background_restart_last(11);
+        }
     } else {
         gsound_background_volume_set(gDialogMusicVol);
     }

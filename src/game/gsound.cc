@@ -1,4 +1,5 @@
 #include "game/gsound.h"
+#include "game/game.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -166,6 +167,8 @@ static char sfx_file_name[13];
 
 // 0x595562
 static char background_fname_requested[COMPAT_MAX_PATH];
+// Coop (Improvements: music goes on): the track playing now, so asking for it again does not start it over.
+static char background_fname_playing[COMPAT_MAX_PATH];
 
 // 0x4475A0
 int gsound_init()
@@ -648,6 +651,13 @@ int gsound_background_play(const char* fileName, int a2, int a3, int a4)
         return -1;
     }
 
+    // Coop: the track already playing goes on (a conversation, the next map of the same town).
+    if (game_improvement("music_continues") && gsound_background_tag != NULL && compat_stricmp(background_fname_playing, fileName) == 0
+        && soundPlaying(gsound_background_tag)) {
+        return 0;
+    }
+    snprintf(background_fname_playing, sizeof(background_fname_playing), "%s", fileName);
+
     if (gsound_debug) {
         debug_printf("Loading background sound file %s%s...", fileName, ".acm");
     }
@@ -825,6 +835,7 @@ int gsound_background_play_preloaded()
 // 0x4483E4
 void gsound_background_stop()
 {
+    background_fname_playing[0] = '\0';
     if (gsound_initialized && gsound_background_enabled && gsound_background_tag) {
         if (gsound_background_fade) {
             if (soundFade(gsound_background_tag, 2000, 0) == 0) {
