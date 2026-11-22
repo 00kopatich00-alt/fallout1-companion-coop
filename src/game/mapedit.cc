@@ -1259,8 +1259,8 @@ static void mapedit_undo_last(bool redo = false)
     to.push_back(action);
     tile_refresh_display();
     char text[120];
-    snprintf(text, sizeof(text), "Editor: %s (%d object%s). %s", redo ? "redone" : "undone", done, done == 1 ? "" : "s",
-        redo ? "Ctrl+Z undoes it again." : "Ctrl+Y redoes it.");
+    snprintf(text, sizeof(text), mod_text("Editor: %s (objects: %d). %s"), mod_text(redo ? "redone" : "undone"), done,
+        mod_text(redo ? "Ctrl+Z undoes it again." : "Ctrl+Y redoes it."));
     mapedit_say(text);
 }
 
