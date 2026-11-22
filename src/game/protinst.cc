@@ -1,4 +1,5 @@
 #include "game/protinst.h"
+#include "game/modtext.h"
 #include "game/survival.h"
 
 #include <assert.h>
@@ -923,6 +924,17 @@ int protinst_use_item(Object* critter, Object* item)
 // 0x48B1DC
 int obj_use_item(Object* a1, Object* a2)
 {
+    // Coop: the Overseer's holodisk of a new game (item 58 without a script, coopnet.cc) is read in the Pip-boy.
+    if (a2 != NULL && a2->pid == 58 && a2->sid == -1) {
+        if (a1 == obj_dude) {
+            // (display_print writes into the text it is given: a copy)
+            char text[256];
+            snprintf(text, sizeof(text), "%s", mod_text("The Overseer's holodisk is in your Pip-Boy: STATUS, under DATA."));
+            display_print(text);
+        }
+        return 0;
+    }
+
     int rc = protinst_use_item(a1, a2);
     if (rc == 1) {
         obj_destroy(a2);

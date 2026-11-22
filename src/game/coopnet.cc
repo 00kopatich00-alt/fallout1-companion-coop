@@ -13430,6 +13430,12 @@ static void coopnet_give_coop_tape(Object* critter)
     if (critter == NULL || inven_pid_is_carried(critter, kCoopTapePid) || obj_pid_new(&tape, kCoopTapePid) == -1) {
         return;
     }
+    // Without the item's own script: Fixt's generic holodisk script found no text for it and threw the disk away
+    // when used ("GENDISK_HOLODISK_POINT ... you throw away the useless disk"). The Pip-boy plays it instead.
+    if (tape->sid != -1) {
+        scr_remove(tape->sid);
+        tape->sid = -1;
+    }
     // As a script's add_obj_to_inven: a new object starts on the map, so take it off once it is carried
     // (left there, it was drawn as a stray box on the screen).
     if (item_add_force(critter, tape, 1) == 0) {
