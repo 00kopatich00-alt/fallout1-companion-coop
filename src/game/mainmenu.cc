@@ -1,6 +1,8 @@
 #include "game/mainmenu.h"
 #include "game/achieve.h"
 
+#include <algorithm>
+#include <vector>
 #include <ctype.h>
 #include <limits.h>
 #include <string.h>
@@ -233,18 +235,43 @@ int main_menu_create()
     const char* const buttonLabels[MAIN_MENU_BUTTON_COUNT] = {
         russian ? "\xC8\xC3\xD0\xC0\xD2\xDC" : "PLAY GAME",
         russian ? "\xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2" : "CO-OP",
-        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR",
-        russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC8\xD2\xC5\xCB\xDC\xCD\xCE" : "EXTRAS",
+        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0" : "MAP EDITOR",
+        russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC5\xCD\xC8\xDF" : "EXTRAS",
         russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS",
         russian ? "\xC2\xDB\xD5\xCE\xC4" : "EXIT",
     };
+    // Coop: a label wider than the button (the Russian KOOPERATIV, REDAKTOR KART, DOPOLNITELNO) is squeezed to
+    // fit, in the same font: drawn apart first, then copied narrower.
+    const int maxLabelWidth = 112;
     for (int index = 0; index < MAIN_MENU_BUTTON_COUNT; index++) {
         len = text_width(buttonLabels[index]);
-        text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * (42 * index - index + 46) + 520 - (len / 2),
-            buttonLabels[index],
-            MAIN_MENU_WINDOW_WIDTH - (520 - (len / 2)) - 1,
-            MAIN_MENU_WINDOW_WIDTH,
-            colorTable[21091]);
+        unsigned char* dest = main_window_buf + MAIN_MENU_WINDOW_WIDTH * (42 * index - index + 46);
+        if (len <= maxLabelWidth) {
+            text_to_buf(dest + 520 - (len / 2),
+                buttonLabels[index],
+                MAIN_MENU_WINDOW_WIDTH - (520 - (len / 2)) - 1,
+                MAIN_MENU_WINDOW_WIDTH,
+                colorTable[21091]);
+            continue;
+        }
+        int height = text_height();
+        std::vector<unsigned char> label(static_cast<size_t>(len) * height, 0);
+        text_to_buf(label.data(), buttonLabels[index], len, len, colorTable[21091]);
+        int left = 520 - maxLabelWidth / 2;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < maxLabelWidth; x++) {
+                // The darkest of the source pixels this one covers that are drawn (keeps thin strokes).
+                int from = x * len / maxLabelWidth;
+                int to = std::max(from + 1, (x + 1) * len / maxLabelWidth);
+                for (int sx = from; sx < to; sx++) {
+                    unsigned char c = label[static_cast<size_t>(y) * len + sx];
+                    if (c != 0) {
+                        dest[MAIN_MENU_WINDOW_WIDTH * y + left + x] = c;
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     // Coop: under the panel, which Fallout is running now (PLAY GAME or CO-OP switch it).
@@ -553,7 +580,7 @@ void main_menu_help_open(int topic)
         russian ? "\xD7\xC5\xD0\xC5\xC7 \xD0\xCE\xD3\xD2\xC5\xD0 (UPNP)" : "THROUGH THE ROUTER (UPNP)",
         russian ? "\xD2\xD3\xCD\xCD\xC5\xCB\xDC (PLAYIT.GG)" : "TUNNEL (PLAYIT.GG)",
         russian ? "\xCA\xCB\xC0\xC2\xC8\xD8\xC8 \xC2 \xCA\xCE\xCE\xCF\xC5\xD0\xC0\xD2\xC8\xC2\xC5" : "CO-OP KEYS",
-        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR",
+        russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0" : "MAP EDITOR",
         russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF \xC8 \xD0\xC5\xC6\xC8\xCC\xDB" : "IMPROVEMENTS AND MODES",
         russian ? "\xD1\xC5\xD0\xC2\xC5\xD0\xDB \xC8 \xD1\xCC\xC5\xCD\xC0 \xD5\xCE\xD1\xD2\xC0" : "SERVERS AND A NEW HOST",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
@@ -718,7 +745,7 @@ int main_menu_extras()
     };
     int last = 0;
     for (;;) {
-        int choice = main_menu_list(russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC8\xD2\xC5\xCB\xDC\xCD\xCE" : "EXTRAS", labels, abouts, 6, last);
+        int choice = main_menu_list(russian ? "\xC4\xCE\xCF\xCE\xCB\xCD\xC5\xCD\xC8\xDF" : "EXTRAS", labels, abouts, 6, last);
         last = choice >= 0 ? choice : last;
         switch (choice) {
         case 0:
@@ -980,7 +1007,7 @@ int main_menu_editor_start()
         russian ? "\xCE\xF2\xEA\xF0\xFB\xF2\xFC \xEA\xE0\xF0\xF2\xF3 \xE8\xE7 \xE8\xE3\xF0\xFB \xE8 \xE8\xE7\xEC\xE5\xED\xE8\xF2\xFC \xE5\xE5 (\xF1\xEE\xF5\xF0\xE0\xED\xFF\xE5\xF2\xF1\xFF \xEA\xE0\xEA \xE2\xE0\xF8\xE0)." : "Open one of the game's maps and change it (saved as yours).",
         NULL,
     };
-    int choice = main_menu_list(russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0 \xCA\xC0\xD0\xD2" : "MAP EDITOR", labels, abouts, 4, 0);
+    int choice = main_menu_list(russian ? "\xD0\xC5\xC4\xC0\xCA\xD2\xCE\xD0" : "MAP EDITOR", labels, abouts, 4, 0);
     return choice >= 0 && choice <= 2 ? choice : -1;
 }
 
