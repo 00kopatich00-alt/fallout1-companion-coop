@@ -349,6 +349,9 @@ void gfx_hd_fill(const Rect* rect)
     }
 }
 
+// (below, with the art registry) Is this inside an art file the game draws into itself?
+static bool ui_is_canvas(const uint8_t* p);
+
 void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original, int frameWidth, int frameHeight, int originX, int originY,
     const Rect* clip, int mode, int light, const unsigned char* blendTable, const unsigned char* grayTable, const int* lightMap,
     const Rect* eggRect, const unsigned char* eggMask, int eggWidth)
@@ -358,9 +361,10 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
         return;
     }
     HdBlitTimer timer;
-    // The 2x frame when there is one of exactly twice the size (else the original, each pixel doubled).
+    // The 2x frame when there is one of exactly twice the size (else the original, each pixel doubled). Not for art
+    // the game draws into itself (the action menu over a character: its 2x file showed a menu that never changed).
     const uint8_t* hd = NULL;
-    if (fid != -1) {
+    if (fid != -1 && !ui_is_canvas(original)) {
         HdArt* art = hd_art_try(fid);
         if (art != NULL && rotation >= 0 && rotation < 6 && frame >= 0 && frame < static_cast<int>(art->frames[rotation].size())) {
             const HdFrame& f = art->frames[rotation][frame];
@@ -650,6 +654,19 @@ void gfx_hd_art_loaded(int fid, const unsigned char* data, int size)
 void gfx_hd_art_freed(const void* data)
 {
     ui_blobs.erase(static_cast<const uint8_t*>(data));
+}
+
+static bool ui_is_canvas(const uint8_t* p)
+{
+    if (p == NULL || ui_blobs.empty()) {
+        return false;
+    }
+    auto it = ui_blobs.upper_bound(p);
+    if (it == ui_blobs.begin()) {
+        return false;
+    }
+    --it;
+    return p < it->second.end && it->second.canvas;
 }
 
 void gfx_hd_art_canvas(const void* frameData)
