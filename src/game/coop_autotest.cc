@@ -792,6 +792,13 @@ static bool execute_extra_command2(const std::string& cmd, const std::vector<std
         }
     } else if (cmd == "mouse_rel" && w.size() >= 3) {
         g_steps.push_back({ 0, STEP_MOUSE_MOVE, g_pressX + atoi(w[1].c_str()), g_pressY + atoi(w[2].c_str()) });
+    } else if (cmd == "menu_show" && w.size() >= 4) {
+        // menu_show <x> <y> <highlight>: a character's action menu shown there (gmouse_test_show_menu).
+        if (gmouse_test_show_menu(atoi(w[1].c_str()), atoi(w[2].c_str()), atoi(w[3].c_str())) == 0) {
+            check_passed("menu_show");
+        } else {
+            check_failed("menu_show: could not be shown");
+        }
     } else if (cmd == "release") {
         g_steps.push_back({ 0, STEP_MOUSE_BUTTONS, 0, 0 });
     } else {

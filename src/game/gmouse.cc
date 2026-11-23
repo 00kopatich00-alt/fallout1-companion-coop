@@ -1226,7 +1226,11 @@ void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                 }
 
                 actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_LOOK;
-                actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_INVENTORY;
+                // Coop: the menu's picture holds five icons: with Push there, the inventory icon (stealing from
+                // someone) is left out -- the Skilldex's Steal does the same; the sixth icon was cut off.
+                if (actionMenuItemsCount < 3 || target == obj_dude) {
+                    actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_INVENTORY;
+                }
                 actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_USE_SKILL;
                 actionMenuItems[actionMenuItemsCount++] = GAME_MOUSE_ACTION_MENU_ITEM_CANCEL;
                 break;
@@ -2030,6 +2034,27 @@ int gmouse_3d_menu_frame_hot(int* x, int* y)
 }
 
 // 0x4450BC
+// Autotest: the action menu of a character (Talk, Push, Look, Skilldex, Cancel) shown at x,y on the map, with
+// the given icon highlighted -- as a held click shows it, without the loop that waits for the button.
+int gmouse_test_show_menu(int x, int y, int highlight)
+{
+    const int items[] = { GAME_MOUSE_ACTION_MENU_ITEM_TALK, GAME_MOUSE_ACTION_MENU_ITEM_PUSH, GAME_MOUSE_ACTION_MENU_ITEM_LOOK,
+        GAME_MOUSE_ACTION_MENU_ITEM_USE_SKILL, GAME_MOUSE_ACTION_MENU_ITEM_CANCEL };
+    if (gmouse_3d_build_menu_frame(x, y, items, 5, scr_size.lrx - scr_size.ulx + 1, scr_size.lry - scr_size.uly - 99) != 0) {
+        return -1;
+    }
+    for (int index = 0; index < highlight; index++) {
+        gmouse_3d_highlight_menu_frame(index + 1);
+    }
+    Rect rect;
+    int fid = art_id(OBJ_TYPE_INTERFACE, 283, 0, 0, 0);
+    if (gmouse_3d_set_flat_fid(fid, &rect) != 0 || gmouse_3d_move_to(x, y, map_elevation, &rect) != 0) {
+        return -1;
+    }
+    tile_refresh_rect(&rect, map_elevation);
+    return 0;
+}
+
 int gmouse_3d_highlight_menu_frame(int menuItemIndex)
 {
     if (menuItemIndex < 0 || menuItemIndex >= gmouse_3d_menu_available_actions) {
