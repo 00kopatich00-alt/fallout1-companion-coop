@@ -1472,6 +1472,12 @@ void game_apply_overlays(bool flush)
         overlays[overlayCount++] = languageFolder;
     }
 
+    // The children's pictures as in the 1997 US release (DATA_KIDS\art\critters\NACHLD*): the European and the
+    // Steam/GOG data keep only a few of them, so in the Original a child could not even be hit -- every attack on
+    // one broke off. Fixt brings its own.
+    if (!game_fixt_version && !game_demo_version) {
+        overlays[overlayCount++] = "DATA_KIDS\\";
+    }
     // (the hero's looks are characters of their own now: art.cc, art_hero_look_index -- no folder over the game's)
     if (game_fixt_version && game_improvement("fixt_ui")) {
         overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";

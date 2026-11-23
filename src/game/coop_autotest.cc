@@ -1915,6 +1915,34 @@ void execute_line(const std::string& rawLine, uint32_t now)
             combat_attack_this(target);
             check_passed("attack_enemy pid " + std::to_string(target->pid));
         }
+    } else if (cmd == "attack_pid" && w.size() >= 2) {
+        // attack_pid <pid>: our own turn: the player's character attacks the nearest living critter of that kind,
+        // whatever its team (a villager, a child), with its current weapon.
+        // The one picked with pick_pid comes first, while it lives.
+        int pid = atoi(w[1].c_str());
+        Object* target = NULL;
+        int bestDistance = 1 << 30;
+        if (autotest_scenery != NULL && autotest_scenery->pid == pid && autotest_scenery->tile != -1 && !critter_is_dead(autotest_scenery)) {
+            target = autotest_scenery;
+            bestDistance = tile_dist(target->tile, obj_dude->tile);
+        }
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL && target != autotest_scenery; o = obj_find_next_at()) {
+            if (o->pid != pid || o->tile == -1 || critter_is_dead(o)) {
+                continue;
+            }
+            int d = tile_dist(o->tile, obj_dude->tile);
+            if (d < bestDistance) {
+                bestDistance = d;
+                target = o;
+            }
+        }
+        if (target == NULL) {
+            result_line("NOTE attack_pid: none of pid %d alive", pid);
+        } else {
+            result_line("NOTE attack_pid: target id %d hp %d distance %d", target->id, target->data.critter.hp, bestDistance);
+            combat_attack_this(target);
+            check_passed("attack_pid " + w[1]);
+        }
     } else if (cmd == "time" && w.size() >= 2) {
         // time <hours>: let game time pass (poison, radiation and other timed effects happen over game time).
         int hours = atoi(w[1].c_str());
@@ -3006,6 +3034,14 @@ void execute_line(const std::string& rawLine, uint32_t now)
         result_line("QUEST-STATE vars %d hash %08x, experience %d, level %d", num_game_global_vars, hash,
             stat_pc_get(PC_STAT_EXPERIENCE), stat_pc_get(PC_STAT_LEVEL));
         check_passed("quest_state");
+    } else if (cmd == "gvar" && w.size() == 2) {
+        // gvar <number>: what a global variable holds.
+        int index = atoi(w[1].c_str());
+        if (index < 0 || index >= num_game_global_vars) {
+            check_failed("gvar: no global variable " + w[1]);
+        } else {
+            result_line("NOTE gvar %d = %d", index, game_get_global_var(index));
+        }
     } else if (cmd == "gvar" && w.size() >= 3) {
         // gvar <number> <value>: set a global variable (a long test run pushes the water and invasion
         // deadlines away, or the game ends on day 150 in the middle of it).
