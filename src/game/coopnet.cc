@@ -12704,7 +12704,7 @@ void coopnet_open_menu()
             } else if (mode == COOP_MENU_PICK && lower == 'v' && g_coopRole == CoopRole::None) {
                 // A server for this world on this PC (a hidden copy of the game), and this game joins it.
                 if (coopserver_spawn_for_this_world(kCoopDefaultPort)) {
-                    coopnet_status(COOP_STATUS_GOOD, coopnet_tr("A server now runs this world on this PC (no window). You join it like everyone else."));
+                    coopnet_status(COOP_STATUS_GOOD, coopnet_tr("A server now runs this world on this PC (in its own small window). You join it like everyone else."));
                     coopnet_status(COOP_STATUS_INFO, coopnet_tr("Friends join this PC's address. The server closes itself 10 minutes after the last player leaves."));
                     coopnet_start_client("127.0.0.1", kCoopDefaultPort);
                     mode = COOP_MENU_JOIN;

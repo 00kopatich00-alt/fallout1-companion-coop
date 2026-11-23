@@ -17,12 +17,14 @@
 #include "game/coopworld.h"
 #include "game/critter.h"
 #include "game/game.h"
+#include "game/gconfig.h"
 #include "game/loadsave.h"
 #include "game/map.h"
 #include "game/object.h"
 #include "game/stat.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/input.h"
+#include "platform_compat.h"
 
 namespace fallout {
 
@@ -35,6 +37,132 @@ static bool server_had_friends = false;
 static unsigned int server_last_report = 0;
 static bool server_adopt = false;
 static char server_saves[32] = "";
+// No window for the server (one a test started).
+static bool server_no_window = false;
+
+// The server's window: a small text window (never in a test run) that says the server is on, who plays and on
+// which map; Q in it or closing it saves the world and stops the server.
+#ifdef _WIN32
+static bool server_console = false;
+static volatile LONG server_stop_requested = 0;
+static volatile LONG server_stopped = 0;
+static bool server_russian = false;
+static char server_last_players[512] = "?";
+static char server_last_map[16] = "";
+#endif
+
+#ifdef _WIN32
+static void coopserver_say(const char* english, const char* russian)
+{
+    if (!server_console) {
+        return;
+    }
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    char line[1024];
+    snprintf(line, sizeof(line), "[%02d:%02d] %s\r\n", now.wHour, now.wMinute, server_russian ? russian : english);
+    DWORD written;
+    WriteConsoleA(GetStdHandle(STD_OUTPUT_HANDLE), line, static_cast<DWORD>(strlen(line)), &written, NULL);
+}
+
+// The window's close button: the world is saved by the game's own loop (not this thread), which gets a few
+// seconds for it before Windows ends the process.
+static BOOL WINAPI coopserver_console_closing(DWORD event)
+{
+    if (event == CTRL_CLOSE_EVENT || event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) {
+        InterlockedExchange(&server_stop_requested, 1);
+        for (int waited = 0; waited < 4500 && server_stopped == 0; waited += 50) {
+            Sleep(50);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void coopserver_open_console()
+{
+    if (autotest_active() || server_no_window || !AllocConsole()) {
+        return;
+    }
+    server_console = true;
+    char* language = NULL;
+    server_russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+        && language != NULL && compat_stricmp(language, "russian") == 0;
+    SetConsoleOutputCP(1251);
+    SetConsoleCtrlHandler(coopserver_console_closing, TRUE);
+    char title[128];
+    snprintf(title, sizeof(title), server_russian ? "Fallout co-op: \xF1\xE5\xF0\xE2\xE5\xF0 (\xEF\xEE\xF0\xF2 %d)" : "Fallout co-op: server (port %d)", server_port);
+    SetConsoleTitleA(title);
+    char english[256];
+    char russian[256];
+    snprintf(english, sizeof(english), "The server is running on port %d. Friends join this PC's address as usual.", server_port);
+    snprintf(russian, sizeof(russian), "\xD1\xE5\xF0\xE2\xE5\xF0 \xF0\xE0\xE1\xEE\xF2\xE0\xE5\xF2, \xEF\xEE\xF0\xF2 %d. \xC4\xF0\xF3\xE7\xFC\xFF \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE0\xFE\xF2\xF1\xFF \xEA \xE0\xE4\xF0\xE5\xF1\xF3 \xFD\xF2\xEE\xE3\xEE \xCF\xCA, \xEA\xE0\xEA \xEE\xE1\xFB\xF7\xED\xEE.", server_port);
+    coopserver_say(english, russian);
+    coopserver_say("Q here (or closing this window) saves the world and stops the server.",
+        "Q \xE7\xE4\xE5\xF1\xFC (\xE8\xEB\xE8 \xE7\xE0\xEA\xF0\xFB\xF2\xE8\xE5 \xFD\xF2\xEE\xE3\xEE \xEE\xEA\xED\xE0) \xF1\xEE\xF5\xF0\xE0\xED\xFF\xE5\xF2 \xEC\xE8\xF0 \xE8 \xEE\xF1\xF2\xE0\xED\xE0\xE2\xEB\xE8\xE2\xE0\xE5\xF2 \xF1\xE5\xF0\xE2\xE5\xF0.");
+}
+
+// Q pressed in the server's window (read without waiting).
+static bool coopserver_console_q()
+{
+    if (!server_console) {
+        return false;
+    }
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD count = 0;
+    while (GetNumberOfConsoleInputEvents(input, &count) && count > 0) {
+        INPUT_RECORD record;
+        DWORD read = 0;
+        if (!ReadConsoleInputA(input, &record, 1, &read) || read == 0) {
+            break;
+        }
+        if (record.EventType == KEY_EVENT && record.Event.KeyEvent.bKeyDown
+            && (record.Event.KeyEvent.uChar.AsciiChar == 'q' || record.Event.KeyEvent.uChar.AsciiChar == 'Q')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Who plays and where, said again whenever it changes.
+static void coopserver_console_status(bool anybody)
+{
+    if (!server_console) {
+        return;
+    }
+    char players[512] = "";
+    int count = 0;
+    for (int slot = 0; slot < COOP_MAX_FRIENDS; slot++) {
+        Object* body = coopnet_get_companion_slot(slot);
+        if (body != NULL && coopnet_world_slot_ready(slot) && body->tile != -1) {
+            size_t used = strlen(players);
+            snprintf(players + used, sizeof(players) - used, "%s%s", count > 0 ? ", " : "", critter_name(body));
+            count++;
+        }
+    }
+    if (strcmp(players, server_last_players) != 0) {
+        snprintf(server_last_players, sizeof(server_last_players), "%s", players);
+        char english[640];
+        char russian[640];
+        if (count > 0) {
+            snprintf(english, sizeof(english), "Playing (%d): %s", count, players);
+            snprintf(russian, sizeof(russian), "\xC8\xE3\xF0\xE0\xFE\xF2 (%d): %s", count, players);
+        } else {
+            snprintf(english, sizeof(english), "Nobody is playing. The server closes by itself in %u min unless somebody joins.", server_idle_ms / 60000);
+            snprintf(russian, sizeof(russian), "\xCD\xE8\xEA\xF2\xEE \xED\xE5 \xE8\xE3\xF0\xE0\xE5\xF2. \xD1\xE5\xF0\xE2\xE5\xF0 \xE7\xE0\xEA\xF0\xEE\xE5\xF2\xF1\xFF \xF1\xE0\xEC \xF7\xE5\xF0\xE5\xE7 %u \xEC\xE8\xED, \xE5\xF1\xEB\xE8 \xED\xE8\xEA\xF2\xEE \xED\xE5 \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE8\xF2\xF1\xFF.", server_idle_ms / 60000);
+        }
+        coopserver_say(english, russian);
+    }
+    if (anybody && strcmp(map_data.name, server_last_map) != 0) {
+        snprintf(server_last_map, sizeof(server_last_map), "%s", map_data.name);
+        char english[64];
+        char russian[64];
+        snprintf(english, sizeof(english), "Map: %s", map_data.name);
+        snprintf(russian, sizeof(russian), "\xCA\xE0\xF0\xF2\xE0: %s", map_data.name);
+        coopserver_say(english, russian);
+    }
+}
+#endif
 
 void coopserver_parse_command_line(int argc, char** argv)
 {
@@ -45,6 +173,8 @@ void coopserver_parse_command_line(int argc, char** argv)
             snprintf(server_load, sizeof(server_load), "%s", argv[i] + 14);
         } else if (strncmp(argv[i], "--server-port=", 14) == 0) {
             server_port = atoi(argv[i] + 14);
+        } else if (strcmp(argv[i], "--server-no-window") == 0) {
+            server_no_window = true;
         } else if (strcmp(argv[i], "--server-adopt") == 0) {
             server_adopt = true;
         } else if (strncmp(argv[i], "--server-saves=", 15) == 0) {
@@ -88,6 +218,9 @@ void coopserver_start_hosting()
     }
     coopnet_start_host(server_port);
     server_empty_since = get_time();
+#ifdef _WIN32
+    coopserver_open_console();
+#endif
     debug_printf("\nCoop-server: ready, hosting on port %d (map %s)\n", server_port, map_data.name);
 }
 
@@ -138,6 +271,19 @@ void coopserver_tick()
         obj_move_to_tile(obj_dude, leader->tile, leader->elevation, &rect);
     }
 
+#ifdef _WIN32
+    // Stopped from its window (Q, or the window closed): the world is kept as when it closes by itself.
+    if (server_stop_requested != 0 || coopserver_console_q()) {
+        coopserver_say("Saving the world and stopping...", "\xD1\xEE\xF5\xF0\xE0\xED\xFF\xFE \xEC\xE8\xF0 \xE8 \xEE\xF1\xF2\xE0\xED\xE0\xE2\xEB\xE8\xE2\xE0\xFE\xF1\xFC...");
+        debug_printf("\nCoop-server: stopped from its window: saving the world and closing\n");
+        ls_world_save();
+        game_user_wants_to_quit = 2;
+        InterlockedExchange(&server_stopped, 1);
+        return;
+    }
+    coopserver_console_status(leader != NULL);
+#endif
+
     // Wanted only while somebody plays: empty for the idle time -> save the world and stop.
     unsigned int now = get_time();
     if (leader != NULL) {
@@ -148,6 +294,9 @@ void coopserver_tick()
         debug_printf("\nCoop-server: nobody is connected; closing in %u s unless somebody joins\n", server_idle_ms / 1000);
     } else if (now - server_empty_since >= server_idle_ms) {
         debug_printf("\nCoop-server: empty for %u s: saving the world and closing\n", server_idle_ms / 1000);
+#ifdef _WIN32
+        coopserver_say("Nobody came back: the world is saved, the server stops.", "\xCD\xE8\xEA\xF2\xEE \xED\xE5 \xE2\xE5\xF0\xED\xF3\xEB\xF1\xFF: \xEC\xE8\xF0 \xF1\xEE\xF5\xF0\xE0\xED\xB8\xED, \xF1\xE5\xF0\xE2\xE5\xF0 \xEE\xF1\xF2\xE0\xED\xE0\xE2\xEB\xE8\xE2\xE0\xE5\xF2\xF1\xFF.");
+#endif
         ls_world_save();
         game_user_wants_to_quit = 2;
     }
@@ -198,13 +347,13 @@ static bool coopserver_spawn(int port, bool adopt)
     }
     char command[MAX_PATH + 256];
     snprintf(command, sizeof(command), "\"%s\" --coop-server --server-load=world%s --server-port=%d --coop-debug --coop-name=SERVER%s%s",
-        exe, adopt ? " --server-adopt" : "", port, game_fixt_version ? " -fixt" : "", autotest_active() ? " --server-saves=SAVETEST --server-idle=25" : "");
+        exe, adopt ? " --server-adopt" : "", port, game_fixt_version ? " -fixt" : "", autotest_active() ? " --server-saves=SAVETEST --server-idle=25 --server-no-window" : "");
     STARTUPINFOA startup;
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process;
     memset(&process, 0, sizeof(process));
-    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process)) {
+    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, autotest_active() ? CREATE_NO_WINDOW : 0, NULL, NULL, &startup, &process)) {
         debug_printf("\nCoop-server: could not start the server (error %lu)\n", GetLastError());
         return false;
     }
