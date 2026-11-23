@@ -81,6 +81,7 @@ extern int gdialog_talk_floated;
 extern bool gdialog_probe_only;
 // Autotest: the answers on screen now; set to leave the open conversation at once.
 int gdialog_option_count();
+void gdialog_log_lines();
 extern bool gdialog_autotest_leave;
 
 } // namespace fallout

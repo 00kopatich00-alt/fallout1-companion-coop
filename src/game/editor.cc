@@ -8,6 +8,7 @@
 #include "game/anim.h"
 #include "game/art.h"
 #include "game/gamemode.h"
+#include "game/modtext.h"
 #include "game/bmpdlog.h"
 #include "game/critter.h"
 #include "game/cycle.h"
@@ -210,6 +211,16 @@ static void PrintBigname();
 static void ListDrvdStats();
 static void ListSkills(int a1);
 static void DrawInfoWin();
+static void DrawInfoWinCard();
+static bool LookControlShown();
+static void LookControlDraw();
+static void LookCardDraw();
+static void LookControlPressed(int eventCode);
+static void LookCardTick();
+static bool look_card = false; // the info card shows the hero's look (Coop, Fixt creation)
+static const int kLookControlY = 421; // top of the look control (the card ends at y 437)
+static const char* LookControlLabel();
+static int LookControlLabelX();
 static int NameWindow();
 static void PrintName(unsigned char* buf, int pitch);
 static int AgeWindow();
@@ -735,6 +746,13 @@ int editor_design(bool isCreationMode)
             AgeWindow();
         } else if (glblmode && (keyCode == 520 || keyCode == KEY_UPPERCASE_S || keyCode == KEY_LOWERCASE_S)) {
             SexWindow();
+            // The other gender has its own looks: the card shows the new one when it is up.
+            DrawInfoWin();
+        } else if (LookControlShown() && (keyCode == 611 || keyCode == 612 || keyCode == 613)) {
+            LookControlPressed(keyCode);
+        } else if (LookControlShown() && (keyCode == ',' || keyCode == '<' || keyCode == '.' || keyCode == '>')) {
+            // The keys of the look's arrows: < back, > forward.
+            LookControlPressed(keyCode == ',' || keyCode == '<' ? 611 : 612);
         } else if (glblmode && (keyCode >= 503 && keyCode < 517)) {
             StatButton(keyCode);
         } else if ((glblmode && (keyCode == 501 || keyCode == KEY_UPPERCASE_O || keyCode == KEY_LOWERCASE_O))
@@ -761,6 +779,7 @@ int editor_design(bool isCreationMode)
             dump_screen();
         }
 
+        LookCardTick();
         win_draw(edit_win);
 
         renderPresent();
@@ -1101,6 +1120,32 @@ static int CharEditStart()
             BUTTON_FLAG_TRANSPARENT | BUTTON_FLAG_0x40);
         win_register_button_sound_func(SliderPlusID, gsound_red_butt_press, NULL);
         win_register_button_sound_func(SliderNegID, gsound_red_butt_press, NULL);
+    }
+
+    // Coop: the hero's look control at the bottom of the info card (Fixt, a new character).
+    look_card = false;
+    if (LookControlShown()) {
+        int arrowY = kLookControlY;
+        int leftW = GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].width;
+        int leftH = GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height;
+        int btn = win_register_button(edit_win, 348, arrowY, leftW, leftH, -1, -1, -1, 611,
+            grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
+        if (btn != -1) {
+            win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
+        }
+        text_font(101);
+        int labelX = LookControlLabelX();
+        int labelW = text_width(LookControlLabel());
+        btn = win_register_button(edit_win, labelX, arrowY, labelW, leftH, -1, -1, -1, 613, NULL, NULL, NULL, 0);
+        if (btn != -1) {
+            win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
+        }
+        btn = win_register_button(edit_win, labelX + labelW + 6, arrowY, GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width,
+            GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height, -1, -1, -1, 612,
+            grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
+        if (btn != -1) {
+            win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
+        }
     }
 
     ListSkills(0);
@@ -2605,8 +2650,36 @@ static void ListSkills(int a1)
     }
 }
 
-// 0x4305DC
+// Coop: the card, and under it the hero's look control (Fixt, a new character); the look's own card while it is chosen.
+static int look_card_info_line = -1;
+
 static void DrawInfoWin()
+{
+    if (info_line < 0 || info_line >= 98) {
+        return;
+    }
+    if (!LookControlShown()) {
+        look_card = false;
+    }
+    // Another topic chosen since the look's card came up: that topic's card again.
+    if (look_card && look_card_info_line != -1 && look_card_info_line != info_line) {
+        look_card = false;
+    }
+    if (look_card) {
+        look_card_info_line = info_line;
+        buf_to_buf(bckgnd + (640 * 267) + 345, 277, 170, 640, win_buf + (267 * 640) + 345, 640);
+        LookCardDraw();
+    } else {
+        look_card_info_line = -1;
+        DrawInfoWinCard();
+    }
+    if (LookControlShown()) {
+        LookControlDraw();
+    }
+}
+
+// 0x4305DC
+static void DrawInfoWinCard()
 {
     int graphicId;
     char* title;
@@ -3187,43 +3260,129 @@ static int AgeWindow()
     return 0;
 }
 
-// Coop: the hero's look in the MALE / FEMALE window (Fixt, a new character; Fallout Et Tu's looks, as Fallout 2's
-// Restoration Project picks them): below the two buttons, the look's name and the hero standing, turning around.
-static const int kLookPanelHeight = 118;
-static const int kLookBoxWidth = 84;
-static const int kLookBoxHeight = 84;
+// Coop: the hero's look (Fixt, a new character; Fallout Et Tu's looks, picked as in Fallout 2's Restoration Project):
+// an "< APPEARANCE >" control at the bottom of the info card. Its arrows flip through the looks of the hero's gender,
+// and the card then shows the look: its name and the hero, large, turning around.
+static int look_rotation = 0;
+static unsigned int look_turned_at = 0;
 
-static void SexWindowDrawLook(unsigned char* windowBuf, int windowWidth, int top, int gender, int rotation)
+static bool LookControlShown()
 {
-    int boxX = (windowWidth - kLookBoxWidth) / 2;
-    int boxY = top + 22;
-    // The name, over the box.
-    buf_fill(windowBuf + windowWidth * (top + 4) + 4, windowWidth - 8, 14, windowWidth, colorTable[0]);
-    int look = game_mode_hero_look(gender);
-    char label[64];
-    snprintf(label, sizeof(label), "%s  %d/%d", game_mode_hero_look_name(gender, look), look + 1, game_mode_hero_look_count(gender));
+    return glblmode && game_fixt_version;
+}
+
+static const char* LookControlLabel()
+{
+    return mod_text("APPEARANCE");
+}
+
+// The control: two arrows (buttons 611/612, registered in CharEditStart) and the word between them (613).
+static int LookControlLabelX()
+{
+    return 348 + GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].width + 6;
+}
+
+static void LookControlDraw()
+{
     text_font(101);
-    int labelWidth = text_width(label);
-    text_to_buf(windowBuf + windowWidth * (top + 6) + std::max(6, (windowWidth - labelWidth) / 2), label, windowWidth - 12, windowWidth, colorTable[992]);
-    text_font(103);
-    // The hero, standing in the box (bottom-centred), in the look now in use.
-    buf_fill(windowBuf + windowWidth * boxY + boxX, kLookBoxWidth, kLookBoxHeight, windowWidth, colorTable[0]);
-    int fid = art_id(OBJ_TYPE_CRITTER, game_mode_hero_art(art_vault_person_nums[gender], gender), ANIM_STAND, 0, rotation);
+    text_to_buf(win_buf + 640 * (kLookControlY + 2) + LookControlLabelX(), LookControlLabel(), 640, 640, colorTable[0]);
+}
+
+// The card for the look, drawn as DrawCard draws the others (title, line, text; the hero where the picture goes).
+static void LookCardDraw()
+{
+    int gender = stat_level(obj_dude, STAT_GENDER);
+    int look = game_mode_hero_look(gender);
+    text_font(102);
+    const char* title = LookControlLabel();
+    text_to_buf(win_buf + 640 * 272 + 348, title, 640, 640, colorTable[0]);
+    int titleHeight = text_height();
+    char count[16];
+    snprintf(count, sizeof(count), "%d/%d", look + 1, game_mode_hero_look_count(gender));
+    int titleWidth = text_width(title);
+    text_font(101);
+    text_to_buf(win_buf + 640 * (268 + titleHeight - text_height()) + 348 + titleWidth + 8, count, 640, 640, colorTable[0]);
+    win_line(edit_win, 348, titleHeight + 272, 613, titleHeight + 272, colorTable[0]);
+    win_line(edit_win, 348, titleHeight + 273, 613, titleHeight + 273, colorTable[0]);
+
+    // The look's name, then what the arrows do.
+    char description[400];
+    snprintf(description, sizeof(description), "%s. %s", game_mode_hero_look_name(gender, look),
+        mod_text("How your hero looks in the game. Use the arrows below to choose; each gender has its own looks."));
+    short beginnings[WORD_WRAP_MAX_COUNT];
+    short beginningsCount;
+    if (word_wrap(description, 130, beginnings, &beginningsCount) == 0) {
+        int y = 315;
+        for (short i = 0; i < beginningsCount - 1 && y + text_height() <= kLookControlY - 2; i++) {
+            char c = description[beginnings[i + 1]];
+            description[beginnings[i + 1]] = '\0';
+            text_to_buf(win_buf + 640 * y + 348, description + beginnings[i], 640, 640, colorTable[0]);
+            description[beginnings[i + 1]] = c;
+            y += text_height();
+        }
+    }
+
+    // The hero, twice its size, standing in the picture's place (x 484..620, y 300..434), turning around.
+    int fid = art_id(OBJ_TYPE_CRITTER, game_mode_hero_art(art_vault_person_nums[gender], gender), ANIM_STAND, 0, look_rotation);
     CacheEntry* key = NULL;
     Art* art = art_ptr_lock(fid, &key);
     if (art != NULL) {
-        unsigned char* frame = art_frame_data(art, 0, rotation);
-        int frameWidth = art_frame_width(art, 0, rotation);
-        int frameHeight = art_frame_length(art, 0, rotation);
+        unsigned char* frame = art_frame_data(art, 0, look_rotation);
+        int frameWidth = art_frame_width(art, 0, look_rotation);
+        int frameHeight = art_frame_length(art, 0, look_rotation);
+        const int boxX = 484;
+        const int boxW = 136;
+        const int boxBottom = 434;
+        const int boxH = 134;
         if (frame != NULL && frameWidth > 0 && frameHeight > 0) {
-            int w = std::min(frameWidth, kLookBoxWidth - 4);
-            int h = std::min(frameHeight, kLookBoxHeight - 4);
-            int x = boxX + (kLookBoxWidth - w) / 2;
-            int y = boxY + kLookBoxHeight - 4 - h;
-            trans_buf_to_buf(frame + (frameWidth - w) / 2 + static_cast<size_t>(frameHeight - h) * frameWidth, w, h, frameWidth,
-                windowBuf + windowWidth * y + x, windowWidth);
+            int w = std::min(frameWidth, boxW / 2);
+            int h = std::min(frameHeight, boxH / 2);
+            int left = boxX + (boxW - w * 2) / 2;
+            int top = boxBottom - h * 2;
+            const unsigned char* src = frame + (frameWidth - w) / 2 + static_cast<size_t>(frameHeight - h) * frameWidth;
+            for (int y = 0; y < h * 2; y++) {
+                unsigned char* row = win_buf + 640 * (top + y) + left;
+                const unsigned char* srcRow = src + static_cast<size_t>(y / 2) * frameWidth;
+                for (int x = 0; x < w * 2; x++) {
+                    unsigned char pixel = srcRow[x / 2];
+                    if (pixel != 0) {
+                        row[x] = pixel;
+                    }
+                }
+            }
         }
         art_ptr_unlock(key);
+    }
+
+    // The card's sound when it changes, as DrawCard plays it.
+    if (old_fid1 != -2) {
+        if (frstc_draw1) {
+            gsound_play_sfx_file("isdxxxx1");
+        }
+        old_fid1 = -2;
+        strcpy(old_str1, "");
+    }
+}
+
+// An arrow (611 back, 612 forward) or the word (613): the card shows the look, changed by the arrows.
+static void LookControlPressed(int eventCode)
+{
+    if (eventCode != 613) {
+        int gender = stat_level(obj_dude, STAT_GENDER);
+        game_mode_set_hero_look(gender, game_mode_hero_look(gender) + (eventCode == 612 ? 1 : -1));
+    }
+    look_card = true;
+    look_turned_at = get_time();
+    DrawInfoWin();
+}
+
+// Each 0.6 s the hero on the card turns to its next side.
+static void LookCardTick()
+{
+    if (look_card && elapsed_time(look_turned_at) >= 600) {
+        look_turned_at = get_time();
+        look_rotation = (look_rotation + 1) % ROTATION_COUNT;
+        DrawInfoWin();
     }
 }
 
@@ -3239,12 +3398,7 @@ static void SexWindow()
         + GInfo[EDITOR_GRAPHIC_NAME_ON].width
         + GInfo[EDITOR_GRAPHIC_AGE_ON].width;
     int genderWindowY = (screenGetHeight() - EDITOR_WINDOW_HEIGHT) / 2;
-    // Coop: Fixt's new character picks the hero's look here too (a taller window).
-    const bool looks = glblmode && game_fixt_version;
     const int plateHeight = windowHeight;
-    if (looks) {
-        windowHeight += kLookPanelHeight;
-    }
     int win = win_add(genderWindowX, genderWindowY, windowWidth, windowHeight, 256, WINDOW_MODAL | WINDOW_DONT_MOVE_TOP);
 
     if (win == -1) {
@@ -3255,13 +3409,6 @@ static void SexWindow()
 
     // Copy background
     memcpy(windowBuf, grphbmp[EDITOR_GRAPHIC_CHARWIN], windowWidth * plateHeight);
-    if (looks) {
-        // The same metal plate again below, for the look.
-        for (int y = plateHeight; y < windowHeight; y++) {
-            memcpy(windowBuf + static_cast<size_t>(windowWidth) * y,
-                grphbmp[EDITOR_GRAPHIC_CHARWIN] + static_cast<size_t>(windowWidth) * ((y - plateHeight) % plateHeight), windowWidth);
-        }
-    }
 
     trans_buf_to_buf(grphbmp[EDITOR_GRAPHIC_DONE_BOX],
         GInfo[EDITOR_GRAPHIC_DONE_BOX].width,
@@ -3331,25 +3478,6 @@ static void SexWindow()
     int savedGender = stat_level(obj_dude, STAT_GENDER);
     win_set_button_rest_state(btns[savedGender], 1, 0);
 
-    // Coop: the look's arrows (the age window's) on both sides of the hero.
-    int lookRotation = 0;
-    unsigned int lookTurnedAt = get_time();
-    if (looks) {
-        int arrowY = plateHeight + 22 + (kLookBoxHeight - GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height) / 2;
-        int prevBtn = win_register_button(win, 8, arrowY, GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].width, GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height,
-            -1, -1, -1, 601, grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
-        if (prevBtn != -1) {
-            win_register_button_sound_func(prevBtn, gsound_med_butt_press, NULL);
-        }
-        int nextBtn = win_register_button(win, windowWidth - 8 - GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width, arrowY,
-            GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width, GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height,
-            -1, -1, -1, 602, grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
-        if (nextBtn != -1) {
-            win_register_button_sound_func(nextBtn, gsound_med_butt_press, NULL);
-        }
-        SexWindowDrawLook(windowBuf, windowWidth, plateHeight, savedGender, lookRotation);
-    }
-
     while (true) {
         sharedFpsLimiter.mark();
 
@@ -3377,28 +3505,7 @@ static void SexWindow()
             stat_set_base(obj_dude, STAT_GENDER, eventCode - 501);
             PrintBasicStat(RENDER_ALL_STATS, 0, 0);
             ListDrvdStats();
-            if (looks) {
-                SexWindowDrawLook(windowBuf, windowWidth, plateHeight, eventCode - 501, lookRotation);
-            }
             break;
-        case 601:
-        case 602:
-        case KEY_ARROW_LEFT:
-        case KEY_ARROW_RIGHT:
-            if (looks) {
-                int gender = stat_level(obj_dude, STAT_GENDER);
-                bool next = eventCode == 602 || eventCode == KEY_ARROW_RIGHT;
-                game_mode_set_hero_look(gender, game_mode_hero_look(gender) + (next ? 1 : -1));
-                SexWindowDrawLook(windowBuf, windowWidth, plateHeight, gender, lookRotation);
-            }
-            break;
-        }
-
-        // The hero turns around, a side every 0.6 s.
-        if (looks && elapsed_time(lookTurnedAt) >= 600) {
-            lookTurnedAt = get_time();
-            lookRotation = (lookRotation + 1) % ROTATION_COUNT;
-            SexWindowDrawLook(windowBuf, windowWidth, plateHeight, stat_level(obj_dude, STAT_GENDER), lookRotation);
         }
 
         win_draw(win);
@@ -4661,7 +4768,9 @@ static int DrawCard(int graphicId, const char* name, const char* attributes, cha
     }
 
     y = 315;
-    for (short i = 0; i < beginningsCount - 1; i++) {
+    // Coop: above the hero's look control at the card's bottom, when it is there.
+    const int lastY = LookControlShown() ? kLookControlY - 2 : 640;
+    for (short i = 0; i < beginningsCount - 1 && y + descriptionFontLineHeight <= lastY; i++) {
         short beginning = beginnings[i];
         short ending = beginnings[i + 1];
         char c = description[ending];
