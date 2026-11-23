@@ -351,6 +351,15 @@ void gfx_hd_fill(const Rect* rect)
 
 // (below, with the art registry) Is this inside an art file the game draws into itself?
 static bool ui_is_canvas(const uint8_t* p);
+struct UiCanvasLayer {
+    const uint8_t* frame = NULL;
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> copied;
+    std::vector<uint8_t> valid;
+    std::vector<uint8_t> px2;
+};
+static UiCanvasLayer* ui_canvas_layer(const uint8_t* p);
 
 void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original, int frameWidth, int frameHeight, int originX, int originY,
     const Rect* clip, int mode, int light, const unsigned char* blendTable, const unsigned char* grayTable, const int* lightMap,
@@ -364,7 +373,32 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
     // The 2x frame when there is one of exactly twice the size (else the original, each pixel doubled). Not for art
     // the game draws into itself (the action menu over a character: its 2x file showed a menu that never changed).
     const uint8_t* hd = NULL;
-    if (fid != -1 && !ui_is_canvas(original)) {
+    static std::vector<uint8_t> canvas2x;
+    if (ui_is_canvas(original)) {
+        UiCanvasLayer* layer = ui_canvas_layer(original);
+        if (layer != NULL && layer->frame == original && layer->width == frameWidth && layer->height == frameHeight) {
+            int W2 = frameWidth * 2;
+            canvas2x.resize(static_cast<size_t>(W2) * frameHeight * 2);
+            for (int y = 0; y < frameHeight; y++) {
+                for (int x = 0; x < frameWidth; x++) {
+                    size_t at = static_cast<size_t>(y) * frameWidth + x;
+                    uint8_t c = original[at];
+                    uint8_t* o0 = &canvas2x[static_cast<size_t>(y * 2) * W2 + x * 2];
+                    uint8_t* o1 = o0 + W2;
+                    if (layer->valid[at] && layer->copied[at] == c) {
+                        const uint8_t* p0 = &layer->px2[static_cast<size_t>(y * 2) * W2 + x * 2];
+                        o0[0] = p0[0];
+                        o0[1] = p0[1];
+                        o1[0] = p0[W2];
+                        o1[1] = p0[W2 + 1];
+                    } else {
+                        o0[0] = o0[1] = o1[0] = o1[1] = c;
+                    }
+                }
+            }
+            hd = canvas2x.data();
+        }
+    } else if (fid != -1) {
         HdArt* art = hd_art_try(fid);
         if (art != NULL && rotation >= 0 && rotation < 6 && frame >= 0 && frame < static_cast<int>(art->frames[rotation].size())) {
             const HdFrame& f = art->frames[rotation][frame];
@@ -656,6 +690,54 @@ void gfx_hd_art_freed(const void* data)
     ui_blobs.erase(static_cast<const uint8_t*>(data));
 }
 
+// A canvas's first frame at 2x, as far as it holds art pixels (copied: the 1x pixel as copied; valid: 1 where).
+static std::map<const uint8_t*, UiCanvasLayer> ui_canvas_layers; // canvas file start -> its layer
+
+// The canvas file holding p (its start), or NULL.
+static const uint8_t* ui_canvas_of(const uint8_t* p)
+{
+    if (p == NULL || ui_blobs.empty()) {
+        return NULL;
+    }
+    auto it = ui_blobs.upper_bound(p);
+    if (it == ui_blobs.begin()) {
+        return NULL;
+    }
+    --it;
+    return p < it->second.end && it->second.canvas ? it->first : NULL;
+}
+
+// The layer of the canvas holding p, when p is in its first frame (made the first time).
+static UiCanvasLayer* ui_canvas_layer(const uint8_t* p)
+{
+    const uint8_t* start = ui_canvas_of(p);
+    if (start == NULL) {
+        return NULL;
+    }
+    const uint8_t* end = ui_blobs[start].end;
+    const Art* art = reinterpret_cast<const Art*>(start);
+    long long first = static_cast<long long>(sizeof(Art)) + art->dataOffsets[0] + art->padding[0];
+    if (first < 0 || first + static_cast<long long>(sizeof(ArtFrame)) > end - start) {
+        return NULL;
+    }
+    const ArtFrame* frame = reinterpret_cast<const ArtFrame*>(start + first);
+    const uint8_t* data = start + first + sizeof(ArtFrame);
+    if (frame->width <= 0 || frame->height <= 0 || data + static_cast<size_t>(frame->width) * frame->height > end) {
+        return NULL;
+    }
+    UiCanvasLayer& layer = ui_canvas_layers[start];
+    if (layer.frame != data || layer.width != frame->width || layer.height != frame->height) {
+        layer.frame = data;
+        layer.width = frame->width;
+        layer.height = frame->height;
+        size_t n = static_cast<size_t>(layer.width) * layer.height;
+        layer.copied.assign(n, 0);
+        layer.valid.assign(n, 0);
+        layer.px2.assign(n * 4, 0);
+    }
+    return &layer;
+}
+
 static bool ui_is_canvas(const uint8_t* p)
 {
     if (p == NULL || ui_blobs.empty()) {
@@ -822,7 +904,40 @@ static void ui_copy(const unsigned char* src, int width, int height, int srcPitc
     int dy = 0;
     Window* w = win_find_by_buffer(dest, &dx, &dy);
     ui_stat[2]++;
-    if (w == NULL || destPitch != w->width || dx + width > w->width || dy + height > w->height) {
+    if (w == NULL) {
+        // Into a canvas (the action menu's icons, the arrow put together by the game): its 2x copy gets them.
+        UiCanvasLayer* layer = ui_canvas_layer(dest);
+        if (layer == NULL || destPitch != layer->width || dest < layer->frame) {
+            return;
+        }
+        size_t at0 = static_cast<size_t>(dest - layer->frame);
+        int cx = static_cast<int>(at0 % layer->width);
+        int cy = static_cast<int>(at0 / layer->width);
+        if (cx + width > layer->width || cy + height > layer->height) {
+            return;
+        }
+        int CF2 = s.frameW * 2;
+        int CW2 = layer->width * 2;
+        for (int y = 0; y < height; y++) {
+            const uint8_t* row = src + static_cast<size_t>(y) * srcPitch;
+            size_t at = static_cast<size_t>(cy + y) * layer->width + cx;
+            const uint8_t* a0 = s.f2 + static_cast<size_t>((s.sy + y) * 2) * CF2 + s.sx * 2;
+            const uint8_t* a1 = a0 + CF2;
+            uint8_t* o0 = &layer->px2[static_cast<size_t>((cy + y) * 2) * CW2 + cx * 2];
+            uint8_t* o1 = o0 + CW2;
+            for (int x = 0; x < width; x++) {
+                uint8_t c = row[x];
+                if (transparent && c == 0) {
+                    continue;
+                }
+                layer->copied[at + x] = c;
+                layer->valid[at + x] = 1;
+                ui_put4(o0 + x * 2, o1 + x * 2, a0[x * 2], a0[x * 2 + 1], a1[x * 2], a1[x * 2 + 1], c);
+            }
+        }
+        return;
+    }
+    if (destPitch != w->width || dx + width > w->width || dy + height > w->height) {
         return;
     }
     int F2 = s.frameW * 2;

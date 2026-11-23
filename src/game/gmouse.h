@@ -110,6 +110,7 @@ int gmouse_3d_pick_frame_hot(int* a1, int* a2);
 int gmouse_3d_build_menu_frame(int x, int y, const int* menuItems, int menuItemsCount, int width, int height);
 int gmouse_3d_menu_frame_hot(int* x, int* y);
 int gmouse_3d_highlight_menu_frame(int menuItemIndex);
+int gmouse_test_show_menu(int x, int y, int highlight);
 int gmouse_3d_build_to_hit_frame(const char* string, int color);
 int gmouse_3d_build_hex_frame(const char* string, int color);
 void gmouse_3d_synch_item_highlight();
