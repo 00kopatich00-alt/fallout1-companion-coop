@@ -695,6 +695,19 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "language" && w.size() >= 2) {
+        // language <english|russian>: switched as the settings screen switches it (all text again at once).
+        config_set_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, w[1].c_str());
+        game_apply_language();
+        check_passed("language " + w[1]);
+        return true;
+    }
+    if (cmd == "dialog_lines") {
+        // dialog_lines: the conversation's reply and answers as shown (Coop-dialoglines lines in the log).
+        gdialog_log_lines();
+        check_passed("dialog_lines");
+        return true;
+    }
     if (cmd == "use_carried" && w.size() >= 2) {
         // use_carried <pid>: the player uses that item from the inventory (as its Use does); notes if it is still carried.
         int pid = atoi(w[1].c_str());

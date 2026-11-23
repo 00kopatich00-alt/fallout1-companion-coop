@@ -618,6 +618,26 @@ int gdialog_option_count()
     return gdNumOptions;
 }
 
+// Autotest: the reply and the answers on screen, each with the message file and line it came from.
+void gdialog_log_lines()
+{
+    if (dialogBlock.replyMessageListId == -4) {
+        debug_printf("\nCoop-dialoglines: reply (text): %s\n", dialogBlock.replyText);
+    } else {
+        char* reply = scr_get_msg_str(dialogBlock.replyMessageListId, dialogBlock.replyMessageId);
+        debug_printf("\nCoop-dialoglines: reply %d/%d: %s\n", dialogBlock.replyMessageListId, dialogBlock.replyMessageId, reply != NULL ? reply : "(none)");
+    }
+    for (int index = 0; index < gdNumOptions; index++) {
+        GameDialogOptionEntry* option = &(dialogBlock.options[index]);
+        if (option->messageListId == -4) {
+            debug_printf("Coop-dialoglines: option (text): %s\n", option->text);
+        } else {
+            char* text = scr_get_msg_str(option->messageListId, option->messageId);
+            debug_printf("Coop-dialoglines: option %d/%d: %s\n", option->messageListId, option->messageId, text != NULL ? text : "(none)");
+        }
+    }
+}
+
 // Coop: one line per Talk in the log -- who talked (the host's character or a friend's), to whom, and what came
 // of it: "dialogue" (a conversation opened), "float" (a floating line only), "nothing", or why it was refused.
 static void gdialog_talk_result(Object* target, const char* result)
