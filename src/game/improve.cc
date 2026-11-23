@@ -23,6 +23,9 @@
 #include "game/object.h"
 #include "game/proto.h"
 #include "game/scripts.h"
+#include "game/skill.h"
+#include "game/skill_defs.h"
+#include <string.h>
 #include "game/stat.h"
 #include "game/worldmap.h"
 #include "game/tile.h"
@@ -304,19 +307,53 @@ void improve_item_highlight()
     }
 }
 
-// Improvements > MODEST STARTING GEAR (Fixt, on unless switched off): Fixt hands out gear by the skills the
-// player tagged when the game starts in the Vault 13 cave (V13CAVE.SSL) -- a Flamethrower for Big Guns, a Laser
-// Pistol for Energy Weapons, Plasma Grenades, a Stealth Boy. Those four go back (their ammo stays, to sell);
-// the knife, club, knuckles, ammo, stimpaks and lockpicks stay.
-static void improve_modest_start_kit()
+// Improvements > STARTING GEAR BY DIFFICULTY (Fixt, on unless switched off). Fixt's start script (V13CAVE.SSL)
+// hands out a kit plus gear for every tagged skill, a Flamethrower or Laser Pistol even on Hard. Right after it
+// ran (the first visit of the Vault 13 cave, day 0) that kit is swapped for this one, set by the game difficulty
+// (the host's in co-op): Easy is about Fixt's, Normal less, Hard least. What the original game gave
+// (its V13CAVE.INT: a pistol, 2 JHP, 4 Stimpaks, 2 Flares, and an item for some tagged skills) is never taken
+// away on any difficulty. Fixt's own start choices are kept: the fixes-only install, cheat mode, and
+// "start with" (everything, base items only, tag items only, nothing).
+static void kit_give(int pid, int quantity)
 {
-    if (!game_fixt_version || !game_improvement("modest_start", true) || map_get_index_number() != MAP_V13ENT
-        || improve_today() > 0 || obj_dude == NULL) {
+    Object* item;
+    if (quantity <= 0 || obj_pid_new(&item, pid) == -1) {
         return;
     }
-    static const int strong[] = { 11, 32, 16, 26, 54 }; // Flamethrower and its fuel (sells for 200+), Laser Pistol, Plasma Grenade, Stealth Boy
+    if (item_add_force(obj_dude, item, quantity) == 0) {
+        obj_disconnect(item, NULL);
+    } else {
+        obj_erase_object(item, NULL);
+    }
+}
+
+static bool kit_has(int pid)
+{
+    return inven_pid_is_carried_ptr(obj_dude, pid) != NULL;
+}
+
+static void improve_difficulty_start_kit()
+{
+    if (!game_fixt_version || !game_improvement("modest_start", true) || map_get_index_number() != MAP_V13ENT
+        || improve_today() > 0 || obj_dude == NULL || (map_data.flags & MAP_SAVED) != 0) {
+        return;
+    }
+    enum { GVAR_FIXES_ONLY = 0, GVAR_CHEAT_MODE = 302, GVAR_START_WITH = 444 };
+    int startWith = game_get_global_var(GVAR_START_WITH); // 0 everything, 1 base items, 2 tag items, 3 nothing
+    if (game_get_global_var(GVAR_FIXES_ONLY) != 0 || game_get_global_var(GVAR_CHEAT_MODE) == 1 || startWith == 3) {
+        return;
+    }
+    int difficulty = GAME_DIFFICULTY_NORMAL;
+    config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_GAME_DIFFICULTY_KEY, &difficulty);
+    auto by = [difficulty](int easy, int normal, int hard) {
+        return difficulty <= GAME_DIFFICULTY_EASY ? easy : (difficulty == GAME_DIFFICULTY_NORMAL ? normal : hard);
+    };
+
+    // Fixt's kit goes: every kind of item its start script can give (V13CAVE.SSL), nothing else.
+    static const int fixtKit[] = { 4, 5, 8, 11, 16, 20, 21, 25, 26, 29, 30, 32, 38, 40, 41, 45, 47, 48, 51, 53,
+        54, 75, 79, 84, 87, 91, 101, 126, 127 };
     int removed = 0;
-    for (int pid : strong) {
+    for (int pid : fixtKit) {
         Object* item;
         while ((item = inven_pid_is_carried_ptr(obj_dude, pid)) != NULL) {
             int quantity = item_count(obj_dude, item);
@@ -328,10 +365,140 @@ static void improve_modest_start_kit()
             removed += quantity;
         }
     }
-    if (removed > 0) {
-        debug_printf("\nCoop-improve: modest starting gear: %d strong item(s) taken back\n", removed);
-        intface_update_items(false);
+
+    enum {
+        KNIFE = 4, CLUB = 5, PISTOL_10MM = 8, FLAMER = 11, LASER_PISTOL = 16, CROWBAR = 20, BRASS_KNUCKLES = 21,
+        FRAG_GRENADE = 25, PLASMA_GRENADE = 26, JHP_10MM = 29, AP_10MM = 30, FLAMER_FUEL = 32,
+        SMALL_ENERGY_CELL = 38, STIMPAK = 40, CAPS = 41, THROWING_KNIFE = 45, FIRST_AID_KIT = 47, RADAWAY = 48,
+        DYNAMITE = 51, MENTATS = 53, STEALTH_BOY = 54, MULTI_TOOL = 75, FLARE = 79, LOCK_PICKS = 84, BUFFOUT = 87,
+        DOCTORS_BAG = 91, WATER_FLASK = 126, ROPE = 127,
+    };
+
+    // Everyone (the knife is on Ed's body by the cave). No Lighter.
+    if (startWith == 0 || startWith == 1) {
+        kit_give(PISTOL_10MM, 1);
+        kit_give(JHP_10MM, 2);
+        kit_give(STIMPAK, 4);
+        kit_give(FLARE, by(3, 2, 2));
+        kit_give(WATER_FLASK, by(2, 1, 0));
     }
+
+    // The tagged skills.
+    if (startWith == 0 || startWith == 2) {
+        int tags[NUM_TAGGED_SKILLS];
+        skill_get_tags(tags, NUM_TAGGED_SKILLS);
+        bool tagged[SKILL_COUNT] = {};
+        for (int tag : tags) {
+            if (tag >= 0 && tag < SKILL_COUNT) {
+                tagged[tag] = true;
+            }
+        }
+        if (tagged[SKILL_SMALL_GUNS]) {
+            kit_give(JHP_10MM, by(3, 2, 1));
+        }
+        if (tagged[SKILL_BIG_GUNS]) {
+            kit_give(FLAMER, by(1, 0, 0));
+            kit_give(FLAMER_FUEL, by(2, 0, 0));
+        }
+        if (tagged[SKILL_ENERGY_WEAPONS]) {
+            // The Laser Pistol is the weakest energy weapon in the game and still twice the 10mm pistol.
+            kit_give(LASER_PISTOL, by(1, 0, 0));
+            kit_give(SMALL_ENERGY_CELL, by(3, 2, 1));
+        }
+        if (tagged[SKILL_UNARMED]) {
+            kit_give(BRASS_KNUCKLES, 1); // the original game's
+            kit_give(BUFFOUT, by(1, 0, 0));
+        }
+        if (tagged[SKILL_MELEE_WEAPONS]) {
+            kit_give(CLUB, 1);
+            kit_give(BUFFOUT, by(1, 0, 0));
+        }
+        if (tagged[SKILL_THROWING]) {
+            kit_give(THROWING_KNIFE, 2); // the original game's
+            kit_give(FRAG_GRENADE, by(2, 1, 0));
+            kit_give(PLASMA_GRENADE, by(1, 0, 0));
+        }
+        if (tagged[SKILL_FIRST_AID]) {
+            kit_give(FIRST_AID_KIT, by(1, 1, 0));
+            kit_give(STIMPAK, by(3, 2, 2)); // the original game gave 2
+        }
+        if (tagged[SKILL_DOCTOR]) {
+            if (difficulty >= GAME_DIFFICULTY_HARD) {
+                if (!kit_has(FIRST_AID_KIT)) {
+                    kit_give(FIRST_AID_KIT, 1); // the original game's
+                }
+            } else {
+                kit_give(DOCTORS_BAG, 1);
+            }
+            kit_give(STIMPAK, by(3, 2, 1));
+        }
+        if (tagged[SKILL_SNEAK]) {
+            kit_give(STEALTH_BOY, by(1, 0, 0));
+        }
+        if (tagged[SKILL_LOCKPICK]) {
+            kit_give(LOCK_PICKS, 1); // the original game's
+        }
+        if (tagged[SKILL_STEAL]) {
+            if (difficulty <= GAME_DIFFICULTY_EASY && !kit_has(STEALTH_BOY)) {
+                kit_give(STEALTH_BOY, 1);
+            } else if (!kit_has(LOCK_PICKS)) {
+                kit_give(LOCK_PICKS, 1); // the original game's
+            } else {
+                kit_give(CAPS, 25);
+            }
+        }
+        if (tagged[SKILL_TRAPS]) {
+            kit_give(DYNAMITE, by(2, 1, 0));
+        }
+        if (tagged[SKILL_SCIENCE]) {
+            kit_give(MENTATS, 2); // the original game's, on every difficulty
+            kit_give(BUFFOUT, 2);
+        }
+        if (tagged[SKILL_REPAIR]) {
+            kit_give(MULTI_TOOL, 1);
+        }
+        if (tagged[SKILL_SPEECH]) {
+            kit_give(MENTATS, by(1, 0, 0));
+        }
+        if (tagged[SKILL_BARTER]) {
+            kit_give(MENTATS, by(1, 0, 0));
+        }
+        if (tagged[SKILL_GAMBLING]) {
+            kit_give(CAPS, by(75, 50, 25));
+        }
+        if (tagged[SKILL_OUTDOORSMAN]) {
+            kit_give(WATER_FLASK, 3); // the original game's
+            kit_give(FLARE, by(2, 1, 0));
+            kit_give(RADAWAY, by(1, 0, 0));
+        }
+    }
+
+    // The ready-made characters' own things (Fixt's and the original game's).
+    const char* name = critter_name(obj_dude);
+    if (name != NULL) {
+        if (strcmp(name, "Max Stone") == 0) {
+            kit_give(AP_10MM, 1);
+            kit_give(BRASS_KNUCKLES, 1);
+        } else if (strcmp(name, "Natalia") == 0) {
+            kit_give(THROWING_KNIFE, 2);
+            if (!kit_has(LOCK_PICKS)) {
+                kit_give(LOCK_PICKS, 1);
+            }
+        } else if (strcmp(name, "Albert") == 0) {
+            kit_give(STIMPAK, 1);
+            kit_give(MENTATS, 1);
+        } else if (strcmp(name, "Hell Razor") == 0 || strcmp(name, "Angela Deth") == 0 || strcmp(name, "Thrasher") == 0
+            || strncmp(name, "Snake", 5) == 0 || strcmp(name, "Vargas") == 0) {
+            kit_give(ROPE, 1);
+            kit_give(WATER_FLASK, 1);
+            kit_give(CROWBAR, 1);
+            kit_give(KNIFE, 1);
+        }
+    }
+
+    debug_printf("\nCoop-improve: starting gear for difficulty %d: Fixt's %d item(s) swapped for %d kind(s)\n",
+        difficulty, removed, obj_dude->data.inventory.length);
+    intface_update_items(false);
 }
 
 void improve_map_entered()
@@ -339,7 +506,7 @@ void improve_map_entered()
     if (mapedit_in_session() || coopnet_get_role() == CoopRole::Client) {
         return;
     }
-    improve_modest_start_kit();
+    improve_difficulty_start_kit();
     if (game_improvement("restock")) {
         improve_restock();
     }
