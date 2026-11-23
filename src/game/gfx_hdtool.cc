@@ -25,6 +25,7 @@
 
 #include "game/art.h"
 #include "game/coopnet.h"
+#include "game/gconfig.h"
 #include "game/object_types.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -42,6 +43,9 @@ static int hd_chunk = 0;
 static bool hd_pack = false;
 static bool hd_import = false;
 static bool hd_missing_only = false;
+// --hd-lang: only the pictures with words in them (the ones DATA_LANG\ENGLISH has its own copy of), in the language
+// the game is set to; their 2x goes to DATA_HD_LANG\<LANGUAGE>\ (the game takes it from there in that language).
+static bool hd_lang = false;
 
 void gfx_hdtool_parse(int argc, char** argv)
 {
@@ -65,6 +69,8 @@ void gfx_hdtool_parse(int argc, char** argv)
         } else if (strcmp(argv[i], "--hd-pack") == 0) {
             // Every unpacked FRM of DATA_HD packed ("HDLZ"): the same pictures in less space.
             hd_pack = true;
+        } else if (strcmp(argv[i], "--hd-lang") == 0) {
+            hd_lang = true;
         } else if (strcmp(argv[i], "--hd-missing") == 0) {
             hd_missing_only = true;
         } else if (strcmp(argv[i], "--hd-import") == 0) {
@@ -192,6 +198,33 @@ static bool hd_looks_only()
     return ("," + hd_types + ",").find(",looks,") != std::string::npos;
 }
 
+// --hd-lang: whether this art has no words in it (not one of DATA_LANG\ENGLISH's pictures).
+static bool hd_lang_skip(int fid)
+{
+    if (!hd_lang) {
+        return false;
+    }
+    char* name = art_get_name(fid);
+    // ...and only those the English pack has a 2x of (not the endings' slides, with palettes of their own).
+    return name == NULL || !std::filesystem::exists(std::string("DATA_LANG\\ENGLISH\\") + name)
+        || !std::filesystem::exists(std::string("DATA_HD\\") + name);
+}
+
+// Where the 2x art goes: DATA_HD\, or DATA_HD_LANG\<LANGUAGE>\ for --hd-lang.
+static std::string hd_out_root()
+{
+    if (!hd_lang) {
+        return "DATA_HD\\";
+    }
+    char* language = NULL;
+    std::string folder = "RUSSIAN";
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) && language != NULL) {
+        folder = language;
+    }
+    std::transform(folder.begin(), folder.end(), folder.begin(), [](unsigned char c) { return static_cast<char>(toupper(c)); });
+    return "DATA_HD_LANG\\" + folder + "\\";
+}
+
 // Every art file of a type, as FIDs: one per list entry; heads have one per mood and fidget/talk picture.
 static std::vector<int> hd_fids(int objectType)
 {
@@ -259,7 +292,7 @@ static int hd_run_export()
         std::vector<int> fids = hd_fids(type.objectType);
         int total = static_cast<int>(fids.size());
         for (int fid : fids) {
-            if (!art_exists(fid)) {
+            if (!art_exists(fid) || hd_lang_skip(fid)) {
                 continue;
             }
             // --hd-missing: only art that has no 2x file yet (a picture that failed before skipped its whole file).
@@ -497,7 +530,7 @@ static int hd_run_import()
                 put32(file, static_cast<uint32_t>(body.size()));
                 file.insert(file.end(), body.begin(), body.end());
                 std::string name = art_get_name(fid);
-                std::string path = "DATA_HD\\" + name;
+                std::string path = hd_out_root() + name;
                 hd_mkdirs(path);
                 FILE* stream = fopen(path.c_str(), "wb");
                 if (stream != NULL) {

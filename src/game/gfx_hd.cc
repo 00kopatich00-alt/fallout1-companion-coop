@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,6 +23,7 @@
 
 #include "game/art.h"
 #include "game/coopnet.h"
+#include "game/gconfig.h"
 #include "game/gfx.h"
 #include "game/map.h"
 #include "game/mapedit.h"
@@ -194,8 +196,30 @@ static void hd_worker()
 
 // Where a file's 2x art is. A hero look's file ("critters\LK<n>\...") has its own 2x when its pack has the file;
 // an animation the pack lacks is the standard hero's (db.cc reads the game's own for it), so is its 2x.
+// The game's language, upper case ("ENGLISH", "RUSSIAN").
+static std::string hd_language()
+{
+    char* language = NULL;
+    std::string folder = "ENGLISH";
+    if (config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) && language != NULL) {
+        folder = language;
+    }
+    std::transform(folder.begin(), folder.end(), folder.begin(), [](unsigned char c) { return static_cast<char>(toupper(c)); });
+    return folder;
+}
+
 static std::string hd_path_of(const char* name)
 {
+    // Pictures with words in them, in a language other than English: their own 2x (DATA_HD_LANG\<LANGUAGE>\,
+    // made from that language's pictures -- DATA_HD's are the English ones).
+    std::string language = hd_language();
+    if (language != "ENGLISH") {
+        std::string own = "DATA_HD_LANG\\" + language + "\\" + name;
+        std::error_code error;
+        if (std::filesystem::exists(own, error)) {
+            return own;
+        }
+    }
     std::string path = std::string("DATA_HD\\") + name;
     static const char key[] = "critters\\lk";
     for (size_t at = 0; at + sizeof(key) < path.size(); at++) {
@@ -265,6 +289,24 @@ void gfx_hd_forget_critters()
     std::lock_guard<std::mutex> lock(hd_mutex);
     for (auto it = hd_cache.begin(); it != hd_cache.end();) {
         if (FID_TYPE(it->first) == OBJ_TYPE_CRITTER) {
+            if (it->second != nullptr) {
+                hd_cache_bytes -= it->second->file.size();
+            }
+            it = hd_cache.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+// The language changed: the 2x art of everything but the world (the interface, pictures, heads) is looked at again,
+// for the pictures with words in them.
+void gfx_hd_forget_language()
+{
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    for (auto it = hd_cache.begin(); it != hd_cache.end();) {
+        int type = FID_TYPE(it->first);
+        if (type == OBJ_TYPE_INTERFACE || type == OBJ_TYPE_SKILLDEX || type == OBJ_TYPE_BACKGROUND || type == OBJ_TYPE_INVENTORY) {
             if (it->second != nullptr) {
                 hd_cache_bytes -= it->second->file.size();
             }

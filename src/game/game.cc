@@ -469,6 +469,8 @@ bool game_language_art_installed()
 void game_apply_language()
 {
     int reloaded = message_reload_recorded();
+    // UPSCALED: the pictures with words in them have their own 2x in each language.
+    gfx_hd_forget_language();
     // Scripts' dialogue loads again on use; names kept by skills, perks and traits are looked up again.
     scr_message_free();
     skill_refresh_names();
