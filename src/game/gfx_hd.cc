@@ -57,6 +57,7 @@ static std::deque<std::pair<int, std::string>>& hd_queue = *new std::deque<std::
 static std::unordered_set<int>& hd_queued = *new std::unordered_set<int>();
 static bool hd_worker_started = false;
 static int hd_ready_since_tick = 0; // loaded in the background since the last gfx_hd_tick
+static int hd_ready_for_ui = 0; // loaded in the background since the interface last looked (ui_replay_pending)
 
 static int be16(const uint8_t* p)
 {
@@ -186,6 +187,7 @@ static void hd_worker()
         hd_queued.erase(job.first);
         if (had) {
             hd_ready_since_tick++;
+            hd_ready_for_ui++;
         }
     }
 }
@@ -223,6 +225,13 @@ static HdArt* hd_art(int fid)
     std::unique_ptr<HdArt> art = name != NULL ? hd_read(path) : nullptr;
     std::lock_guard<std::mutex> lock(hd_mutex);
     return hd_store(fid, std::move(art), SDL_GetTicks() - started);
+}
+
+// Not known yet whether this fid has 2x art (asked for, still being read).
+static bool hd_art_waiting(int fid)
+{
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    return hd_cache.find(fid) == hd_cache.end();
 }
 
 // The 2x art of a fid if it is loaded; else it is read in the background and NULL for now (the world: the
@@ -683,6 +692,10 @@ void gfx_hd_art_loaded(int fid, const unsigned char* data, int size)
         blob.fid = fid;
         ui_blobs[data] = blob;
     }
+    // Interface art: its 2x is read in the background from now on, so it is mostly there when first shown.
+    if (ui_interface_type(type)) {
+        gfx_hd_prefetch(fid);
+    }
 }
 
 void gfx_hd_art_freed(const void* data)
@@ -764,9 +777,89 @@ void gfx_hd_art_canvas(const void* frameData)
     }
 }
 
+struct UiSource {
+    int fid;
+    bool interface;
+    int frameW;
+    int frameH;
+    int sx;
+    int sy;
+    const uint8_t* f2;
+    int frame = 0;
+    int dir = 0;
+};
+
+// The interface's 2x art is read in the background too (reading it at once stopped the game, a stutter when a
+// screen opened). A picture copied before its 2x art arrived is kept here and copied again, at 2x, once it has.
+static bool ui_last_pending = false;       // the last ui_locate found the frame, its 2x art still on its way
+static const UiSource* ui_override = NULL; // a pending copy being done again: where it came from
+static const uint8_t* ui_override_scaled = NULL; // ... and, for a scaled one, its 1x result as it was then
+struct UiPending {
+    const unsigned char* buffer; // the window's picture
+    int dx;
+    int dy;
+    int width;
+    int height;
+    bool scaled;
+    int destWidth;
+    int destHeight;
+    bool transparent;
+    UiSource s;
+    std::vector<uint8_t> src; // the 1x pixels copied (width x height)
+    std::vector<uint8_t> scaledResult; // scaled: the 1x picture it made (destWidth x destHeight; text drawn over it later is not it)
+};
+static std::vector<UiPending> ui_pending;
+
 static void ui_window_freed(const unsigned char* buffer)
 {
     ui_layers.erase(buffer);
+    for (size_t i = 0; i < ui_pending.size();) {
+        if (ui_pending[i].buffer == buffer) {
+            ui_pending.erase(ui_pending.begin() + i);
+        } else {
+            i++;
+        }
+    }
+}
+
+// A copy into a window whose 2x art is still on its way: kept, to be done again when it has arrived.
+static void ui_pend(const unsigned char* src, int srcPitch, int width, int height, unsigned char* dest, int destPitch, bool transparent,
+    const UiSource& s, bool scaled, int destWidth, int destHeight)
+{
+    if (s.sx + width > s.frameW || s.sy + height > s.frameH || ui_pending.size() >= 4096) {
+        return;
+    }
+    int dx = 0;
+    int dy = 0;
+    Window* w = win_find_by_buffer(dest, &dx, &dy);
+    if (w == NULL || w->id == display_win || destPitch != w->width) {
+        return;
+    }
+    UiPending p;
+    p.buffer = w->buffer;
+    p.dx = dx;
+    p.dy = dy;
+    p.width = width;
+    p.height = height;
+    p.scaled = scaled;
+    p.destWidth = destWidth;
+    p.destHeight = destHeight;
+    p.transparent = transparent;
+    p.s = s;
+    p.src.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; y++) {
+        memcpy(&p.src[static_cast<size_t>(y) * width], src + static_cast<size_t>(y) * srcPitch, width);
+    }
+    if (scaled) {
+        if (dx + destWidth > w->width || dy + destHeight > w->height) {
+            return;
+        }
+        p.scaledResult.resize(static_cast<size_t>(destWidth) * destHeight);
+        for (int y = 0; y < destHeight; y++) {
+            memcpy(&p.scaledResult[static_cast<size_t>(y) * destWidth], dest + static_cast<size_t>(y) * destPitch, destWidth);
+        }
+    }
+    ui_pending.push_back(std::move(p));
 }
 
 static int ui_stat[6]; // copies from art, frame found, 2x found, window found, pixels composed, layers
@@ -793,18 +886,14 @@ static const uint8_t* hd_frame_2x_try(int fid, int frame, int dir, int width, in
 }
 
 // Where a copy reads from: the art file, its frame, the spot in it, and the frame at 2x (or false).
-struct UiSource {
-    int fid;
-    bool interface;
-    int frameW;
-    int frameH;
-    int sx;
-    int sy;
-    const uint8_t* f2;
-};
 
 static bool ui_locate(const unsigned char* src, int srcPitch, UiSource* out)
 {
+    ui_last_pending = false;
+    if (ui_override != NULL) {
+        *out = *ui_override;
+        return out->f2 != NULL;
+    }
     if (ui_blobs.empty()) {
         return false;
     }
@@ -862,7 +951,10 @@ static bool ui_locate(const unsigned char* src, int srcPitch, UiSource* out)
             out->frameH = fh;
             out->sx = static_cast<int>((src - fd) % fw);
             out->sy = static_cast<int>((src - fd) / fw);
-            out->f2 = out->interface ? hd_frame_2x(fid, f, d, fw, fh) : hd_frame_2x_try(fid, f, d, fw, fh);
+            out->frame = f;
+            out->dir = d;
+            out->f2 = hd_frame_2x_try(fid, f, d, fw, fh);
+            ui_last_pending = out->f2 == NULL && hd_art_waiting(fid);
             ui_stat[1]++;
             return out->f2 != NULL;
         }
@@ -897,7 +989,16 @@ static void ui_copy(const unsigned char* src, int width, int height, int srcPitc
 {
     // Kept in every mode: switching to UPSCALED later finds the interface already drawn.
     UiSource s;
-    if (width <= 0 || height <= 0 || !ui_locate(src, srcPitch, &s) || s.sx + width > s.frameW || s.sy + height > s.frameH) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (!ui_locate(src, srcPitch, &s)) {
+        if (ui_last_pending) {
+            ui_pend(src, srcPitch, width, height, dest, destPitch, transparent, s, false, 0, 0);
+        }
+        return;
+    }
+    if (s.sx + width > s.frameW || s.sy + height > s.frameH) {
         return;
     }
     int dx = 0;
@@ -990,8 +1091,16 @@ static void ui_scale(const unsigned char* src, int srcWidth, int srcHeight, int 
     bool transparent)
 {
     UiSource s;
-    if (srcWidth <= 0 || srcHeight <= 0 || destWidth <= 0 || destHeight <= 0 || !ui_locate(src, srcPitch, &s)
-        || s.sx + srcWidth > s.frameW || s.sy + srcHeight > s.frameH) {
+    if (srcWidth <= 0 || srcHeight <= 0 || destWidth <= 0 || destHeight <= 0) {
+        return;
+    }
+    if (!ui_locate(src, srcPitch, &s)) {
+        if (ui_last_pending) {
+            ui_pend(src, srcPitch, srcWidth, srcHeight, dest, destPitch, transparent, s, true, destWidth, destHeight);
+        }
+        return;
+    }
+    if (s.sx + srcWidth > s.frameW || s.sy + srcHeight > s.frameH) {
         return;
     }
     int dx = 0;
@@ -1031,7 +1140,7 @@ static void ui_scale(const unsigned char* src, int srcWidth, int srcHeight, int 
                 continue;
             }
             size_t at = static_cast<size_t>(dy + y) * layer.width + dx + x;
-            layer.copied[at] = dest[static_cast<size_t>(y) * destPitch + x];
+            layer.copied[at] = ui_override_scaled != NULL ? ui_override_scaled[static_cast<size_t>(y) * destWidth + x] : dest[static_cast<size_t>(y) * destPitch + x];
             layer.valid[at] = 1;
             uint8_t p[4];
             for (int j = 0; j < 2; j++) {
@@ -1054,8 +1163,66 @@ void gfx_hd_ui_init()
     win_free_hook = ui_window_freed;
 }
 
+// The pending copies whose 2x art has arrived, done again (at 2x now).
+static void ui_replay_pending()
+{
+    if (ui_pending.empty()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(hd_mutex);
+        if (hd_ready_for_ui == 0) {
+            return;
+        }
+        hd_ready_for_ui = 0;
+    }
+    std::vector<UiPending> waiting;
+    std::vector<UiPending> list;
+    list.swap(ui_pending);
+    for (UiPending& p : list) {
+        const uint8_t* f2 = hd_frame_2x_try(p.s.fid, p.s.frame, p.s.dir, p.s.frameW, p.s.frameH);
+        if (f2 == NULL) {
+            if (hd_art_waiting(p.s.fid)) {
+                waiting.push_back(std::move(p));
+            }
+            continue;
+        }
+        int dx = 0;
+        int dy = 0;
+        Window* w = win_find_by_buffer(p.buffer, &dx, &dy);
+        if (w == NULL || w->buffer != p.buffer) {
+            continue;
+        }
+        UiSource s = p.s;
+        s.f2 = f2;
+        ui_override = &s;
+        unsigned char* dest = w->buffer + static_cast<size_t>(p.dy) * w->width + p.dx;
+        if (p.scaled) {
+            ui_override_scaled = p.scaledResult.data();
+            ui_scale(p.src.data(), p.width, p.height, p.width, dest, p.destWidth, p.destHeight, w->width, p.transparent);
+            ui_override_scaled = NULL;
+        } else {
+            ui_copy(p.src.data(), p.width, p.height, p.width, dest, w->width, p.transparent);
+        }
+        ui_override = NULL;
+    }
+    for (UiPending& p : waiting) {
+        ui_pending.push_back(std::move(p));
+    }
+}
+
+bool gfx_hd_ui_has_ready()
+{
+    if (ui_pending.empty()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(hd_mutex);
+    return hd_ready_for_ui > 0;
+}
+
 void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette)
 {
+    ui_replay_pending();
     if (ui_layers.empty()) {
         return;
     }

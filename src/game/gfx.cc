@@ -477,7 +477,7 @@ static const void* gfx_present_filter(const void* pixels, int pitch, int width, 
     }
     unsigned int serial = svga_frame_serial();
     bool lightChanged = gfx_lighting() && obj_dude != NULL && map_data.name[0] != '\0' && gfx_build_light(width, height);
-    if (!lightChanged && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
+    if (!lightChanged && !gfx_hd_ui_has_ready() && serial == lastSerial && light_version == lastLight && gfx_mode_value == lastMode && pixels == lastPixels
         && lastShown != NULL) {
         *outPitch = lastPitch;
         *outWidth = lastOutW;

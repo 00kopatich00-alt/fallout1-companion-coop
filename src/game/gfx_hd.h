@@ -60,6 +60,8 @@ void gfx_hd_blit_stats(unsigned int* ms, int* count);
 // once per game loop: true when some arrived since the last call (the world is then drawn again with it).
 void gfx_hd_prefetch(int fid);
 bool gfx_hd_tick();
+// Interface 2x art arrived for pictures drawn before it (the screen is made again to show them at 2x).
+bool gfx_hd_ui_has_ready();
 void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette);
 // The mouse pointer at 2x on the screen's 2x picture, when its picture is interface art.
 void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* palette);
