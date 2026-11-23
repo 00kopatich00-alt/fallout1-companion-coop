@@ -793,8 +793,18 @@ void gdialog_enter(Object* target, int a2)
             obj_dude = coopnet_dialogue_driver_companion();
             debug_printf("\nCoop: the friend's character is the one talking (scripts see it as the player)\n");
         }
+        // Only read here: reaction_get() is not a plain getter -- the first time it writes 50 / 2 / 1 into the
+        // script's local variables 0-2 (the original reaction layout), and many scripts keep other things there
+        // (a Junktown peasant's line to say, its "attacked by the player" flag: "Error" over its head and it ran
+        // away from then on).
+        int coopReaction = -1;
+        ProgramValue coopReactionValue;
+        if (scr_get_local_var(target->sid, 2, coopReactionValue) == 0 && coopReactionValue.integerValue != 0
+            && scr_get_local_var(target->sid, 0, coopReactionValue) == 0) {
+            coopReaction = coopReactionValue.integerValue;
+        }
         debug_printf("\nCoop-talk: talker pid %d, charisma %d, speech %d, NPC reaction %d\n", obj_dude->pid,
-            stat_level(obj_dude, STAT_CHARISMA), skill_level(obj_dude, SKILL_SPEECH), reaction_get(target));
+            stat_level(obj_dude, STAT_CHARISMA), skill_level(obj_dude, SKILL_SPEECH), coopReaction);
         Script* traceScript = NULL;
         if ((coopnet_get_role() == CoopRole::Host || game_demo_version) && scr_ptr(target->sid, &traceScript) != -1 && traceScript->program != NULL) {
             interpretTraceProgram(traceScript->program);

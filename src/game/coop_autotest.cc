@@ -1067,6 +1067,54 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
         check_passed("game_mode " + w[1] + " " + w[2]);
+    } else if (cmd == "lvars" && w.size() >= 2) {
+        // lvars <script index>: for every object on the map run by that script (SCRIPTS.LST line - 1), where its
+        // local variables sit in the map's array and the first four.
+        int wanted = atoi(w[1].c_str());
+        int found = 0;
+        for (Object* obj = obj_find_first(); obj != NULL; obj = obj_find_next()) {
+            Script* script;
+            if (obj->sid == -1 || scr_ptr(obj->sid, &script) == -1 || script->scr_script_idx != wanted) {
+                continue;
+            }
+            int v[4] = { 0, 0, 0, 0 };
+            for (int i = 0; i < 4 && i < script->scr_num_local_vars; i++) {
+                ProgramValue value;
+                if (scr_get_local_var(obj->sid, i, value) == 0) {
+                    v[i] = value.integerValue;
+                }
+            }
+            result_line("NOTE lvars obj %d tile %d offset %d count %d: %d %d %d %d", obj->id, obj->tile,
+                script->scr_local_var_offset, script->scr_num_local_vars, v[0], v[1], v[2], v[3]);
+            found++;
+        }
+        result_line("NOTE lvars total map local vars %d, objects %d", num_map_local_vars, found);
+        // Every script's slice of the map's local variables: two scripts sharing slots, or a slice past the end.
+        std::vector<std::pair<int, int>> slices; // offset, count
+        std::vector<int> owners;
+        for (Object* obj = obj_find_first(); obj != NULL; obj = obj_find_next()) {
+            Script* script;
+            if (obj->sid != -1 && scr_ptr(obj->sid, &script) != -1 && script->scr_num_local_vars > 0) {
+                slices.push_back({ script->scr_local_var_offset, script->scr_num_local_vars });
+                owners.push_back(script->scr_script_idx);
+            }
+        }
+        int overlaps = 0;
+        for (size_t a = 0; a < slices.size(); a++) {
+            if (slices[a].first < 0 || slices[a].first + slices[a].second > num_map_local_vars) {
+                result_line("NOTE lvars slice past the end: script %d offset %d count %d", owners[a], slices[a].first, slices[a].second);
+                overlaps++;
+            }
+            for (size_t b = a + 1; b < slices.size(); b++) {
+                if (slices[a].first < slices[b].first + slices[b].second && slices[b].first < slices[a].first + slices[a].second) {
+                    result_line("NOTE lvars shared: script %d (offset %d count %d) and script %d (offset %d count %d)",
+                        owners[a], slices[a].first, slices[a].second, owners[b], slices[b].first, slices[b].second);
+                    overlaps++;
+                }
+            }
+        }
+        result_line("NOTE lvars objects with variables %d, problems %d", static_cast<int>(slices.size()), overlaps);
+        check_passed("lvars");
     } else if (cmd == "list_inven") {
         // list_inven: what the player carries (pid, count, name).
         Inventory* inventory = &(obj_dude->data.inventory);
