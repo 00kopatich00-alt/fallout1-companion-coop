@@ -314,11 +314,36 @@ void improve_item_highlight()
 // (its V13CAVE.INT: a pistol, 2 JHP, 4 Stimpaks, 2 Flares, and an item for some tagged skills) is never taken
 // away on any difficulty. Fixt's own start choices are kept: the fixes-only install, cheat mode, and
 // "start with" (everything, base items only, tag items only, nothing).
+static bool kit_has(int pid);
+
+// Kept to one: a weapon (thrown ones stack: throwing knives, grenades) or a tool -- a second one is no use at
+// the start (Max Stone's own Brass Knuckles and the Unarmed tag's made two).
+static bool kit_one_only(Object* item)
+{
+    // pids: throwing knife 45, frag grenade 25, plasma grenade 26; first aid kit 47, doctor's bag 91,
+    // lock picks 84, multi tool 75, crowbar 20, rope 127
+    int pid = item->pid;
+    if (pid == 45 || pid == 25 || pid == 26 || pid == 79 || pid == 51) { // and flares 79, dynamite 51
+        return false;
+    }
+    if (item_get_type(item) == ITEM_TYPE_WEAPON) {
+        return true;
+    }
+    return pid == 47 || pid == 91 || pid == 84 || pid == 75 || pid == 20 || pid == 127;
+}
+
 static void kit_give(int pid, int quantity)
 {
     Object* item;
     if (quantity <= 0 || obj_pid_new(&item, pid) == -1) {
         return;
+    }
+    if (kit_one_only(item)) {
+        if (kit_has(pid)) {
+            obj_erase_object(item, NULL);
+            return;
+        }
+        quantity = 1;
     }
     if (item_add_force(obj_dude, item, quantity) == 0) {
         obj_disconnect(item, NULL);
