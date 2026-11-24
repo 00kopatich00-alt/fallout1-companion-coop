@@ -1374,7 +1374,10 @@ int main_menu_settings()
     const int startScale = scale2x;
     const bool startWindowed = windowed;
 
-    const int count = 8;
+    // The rows as shown: IMPROVEMENTS first (the one place for them, from the main menu and in a game), then the
+    // screen and language; the intro is in EXTRAS. Each shown row stands for one of the eight built below.
+    static const int shown[] = { 6, 0, 1, 2, 3, 5, 7 };
+    const int count = 7;
     int last = 0;
     int rc = -1;
     while (rc == -1) {
@@ -1412,7 +1415,7 @@ int main_menu_settings()
         }
         const char* labels[8];
         for (int index = 0; index < count; index++) {
-            labels[index] = rows[index];
+            labels[index] = rows[shown[index]];
         }
         const char* const abouts[8] = {
             russian ? "\xDF\xE7\xFB\xEA \xF2\xE5\xEA\xF1\xF2\xE0 \xE8\xE3\xF0\xFB \xE8 \xEC\xEE\xE4\xE0. \xCC\xE5\xED\xFF\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3 \xEF\xEE\xF1\xEB\xE5 \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC." : "The language of the game's and the mod's text. Changes right after SAVE.",
@@ -1425,8 +1428,12 @@ int main_menu_settings()
             NULL,
         };
 
-        int choice = main_menu_list(russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS", labels, abouts, count, last);
-        int keyCode = choice < 0 ? KEY_ESCAPE : '1' + choice;
+        const char* shownAbouts[8];
+        for (int index = 0; index < count; index++) {
+            shownAbouts[index] = abouts[shown[index]];
+        }
+        int choice = main_menu_list(russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS", labels, shownAbouts, count, last);
+        int keyCode = choice < 0 || choice >= count ? KEY_ESCAPE : '1' + shown[choice];
         last = choice < 0 ? last : choice;
 
         switch (keyCode) {
@@ -1621,14 +1628,12 @@ void main_menu_in_game_more()
     const bool russian = main_menu_russian();
     const char* const labels[] = {
         russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS",
-        russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF" : "IMPROVEMENTS",
         russian ? "\xC4\xCE\xD1\xD2\xC8\xC6\xC5\xCD\xC8\xDF" : "ACHIEVEMENTS",
         russian ? "\xCF\xCE\xCC\xCE\xD9\xDC" : "HELP",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
-        russian ? "\xDF\xE7\xFB\xEA, \xF0\xE0\xE7\xEC\xE5\xF0 \xEE\xEA\xED\xE0 \xE8 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1\xE0, \xEF\xEE\xEB\xED\xFB\xE9 \xFD\xEA\xF0\xE0\xED. \xDF\xE7\xFB\xEA \xE8 \xF0\xE0\xE7\xEC\xE5\xF0 \xEC\xE5\xED\xFF\xFE\xF2\xF1\xFF \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB." : "Language, window and interface size, fullscreen. The language and the size change after the game is restarted.",
-        russian ? "\xD3\xEB\xF3\xF7\xF8\xE5\xED\xE8\xFF \xEC\xEE\xE4\xE0 (\xF0\xE0\xE1\xEE\xF2\xE0\xFE\xF2 \xE2 Fallout Fixt). \xCF\xEE\xF7\xF2\xE8 \xE2\xF1\xE5 \xE4\xE5\xE9\xF1\xF2\xE2\xF3\xFE\xF2 \xF1\xF0\xE0\xE7\xF3; \xEE\xE1\xEB\xE8\xEA \xE3\xE5\xF0\xEE\xFF, \xEA\xE0\xF0\xF2\xE8\xED\xEA\xE8 \xE8 \xE7\xE2\xF3\xEA\xE8 Fixt - \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB." : "The mod's improvements (they work in Fallout Fixt). Almost all of them work at once; the hero's look and Fixt's pictures and sounds after the game is restarted.",
+        russian ? "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xC8\xDF \xEC\xEE\xE4\xE0, \xE7\xE0\xF2\xE5\xEC \xFF\xE7\xFB\xEA, \xF0\xE0\xE7\xEC\xE5\xF0 \xEE\xEA\xED\xE0 \xE8 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1\xE0, \xEF\xEE\xEB\xED\xFB\xE9 \xFD\xEA\xF0\xE0\xED. \xDF\xE7\xFB\xEA \xE8 \xF0\xE0\xE7\xEC\xE5\xF0 \xEC\xE5\xED\xFF\xFE\xF2\xF1\xFF \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB." : "The mod's IMPROVEMENTS, then language, window and interface size, fullscreen. The language and the size change after the game is restarted.",
         russian ? "\xD7\xF2\xEE \xE2\xFB \xF3\xE6\xE5 \xF1\xE4\xE5\xEB\xE0\xEB\xE8 \xE2 \xEC\xEE\xE4\xE5 \xE8 \xF7\xF2\xEE \xE5\xF9\xE5 \xEC\xEE\xE6\xED\xEE." : "What you have done in the mod so far, and what is still to do.",
         russian ? "\xD7\xF2\xEE \xFD\xF2\xEE \xE7\xE0 \xEC\xEE\xE4, \xEA\xE0\xEA \xE8\xE3\xF0\xE0\xF2\xFC \xE2\xEC\xE5\xF1\xF2\xE5, \xF1\xEF\xEE\xF1\xEE\xE1\xFB \xEF\xEE\xE4\xEA\xEB\xFE\xF7\xE5\xED\xE8\xFF, \xEA\xEB\xE0\xE2\xE8\xF8\xE8, \xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0." : "What this mod is, how to play together, the ways to connect, keys, the editor.",
         NULL,
@@ -1637,7 +1642,7 @@ void main_menu_in_game_more()
     const char* restartText = russian ? "\xD7\xE0\xF1\xF2\xFC \xE8\xE7\xEC\xE5\xED\xE5\xED\xE8\xE9 \xED\xE0\xF7\xED\xE5\xF2 \xE4\xE5\xE9\xF1\xF2\xE2\xEE\xE2\xE0\xF2\xFC \xF2\xEE\xEB\xFC\xEA\xEE \xEF\xEE\xF1\xEB\xE5 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xEA\xE0 \xE8\xE3\xF0\xFB. \xD1\xEE\xF5\xF0\xE0\xED\xE8\xF2\xE5\xF1\xFC, \xE2\xFB\xE9\xE4\xE8\xF2\xE5 \xE2 \xE3\xEB\xE0\xE2\xED\xEE\xE5 \xEC\xE5\xED\xFE (\xE8\xEB\xE8 \xE7\xE0\xEA\xF0\xEE\xE9\xF2\xE5 \xE8\xE3\xF0\xF3) \xE8 \xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xE5\xF1\xFC \xF1\xED\xEE\xE2\xE0." : "Some of the changes only take effect after the game is restarted. Save, quit to the main menu (or close the game) and load again.";
     int last = 0;
     for (;;) {
-        int choice = main_menu_list(russian ? "\xC5\xD9\xC5" : "MORE", labels, abouts, 5, last);
+        int choice = main_menu_list(russian ? "\xC5\xD9\xC5" : "MORE", labels, abouts, 4, last);
         last = choice >= 0 ? choice : last;
         switch (choice) {
         case 0: {
@@ -1652,14 +1657,9 @@ void main_menu_in_game_more()
             continue;
         }
         case 1:
-            if (main_menu_improvements()) {
-                main_menu_message(restartTitle, restartText);
-            }
-            continue;
-        case 2:
             achieve_show_list();
             continue;
-        case 3:
+        case 2:
             main_menu_help();
             continue;
         default:
