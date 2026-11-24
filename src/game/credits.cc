@@ -1,9 +1,14 @@
 #include "game/credits.h"
 
+#include <stdio.h>
 #include <string.h>
+
+#include <string>
+#include <vector>
 
 #include "game/art.h"
 #include "game/cycle.h"
+#include "game/game.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
 #include "game/message.h"
@@ -28,6 +33,154 @@ static bool credits_get_next_line(char* dest, int* font, int* color);
 
 // 0x56BEE0
 static DB_FILE* credits_file;
+
+// Coop: the credits of every version: the mod (its creator), Fallout Fixt's own block (from its file, in
+// the Original too), the work the mod was built on, then the game's own 1997 credits.
+static const char* const credits_mod_en[] = {
+    "#= FALLOUT: EXTREME =",
+    "",
+    "@Co-op for up to 8 players, game modes,",
+    "@a map editor and achievements for Fallout",
+    "",
+    "@Created by",
+    "YOUR NAME HERE",
+    "",
+    "",
+    "",
+};
+static const char* const credits_mod_ru[] = {
+    "#= FALLOUT: EXTREME =",
+    "",
+    "@\xCA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2 \xE4\xEE 8 \xE8\xE3\xF0\xEE\xEA\xEE\xE2, \xF0\xE5\xE6\xE8\xEC\xFB \xE8\xE3\xF0\xFB,",
+    "@\xF0\xE5\xE4\xE0\xEA\xF2\xEE\xF0 \xEA\xE0\xF0\xF2 \xE8 \xE4\xEE\xF1\xF2\xE8\xE6\xE5\xED\xE8\xFF \xE4\xEB\xFF Fallout",
+    "",
+    "@\xC0\xE2\xF2\xEE\xF0",
+    "YOUR NAME HERE",
+    "",
+    "",
+    "",
+};
+static const char* const credits_borrowed_en[] = {
+    "",
+    "#= THE WORK WE BUILT ON =",
+    "",
+    "@Fallout Community Edition (the engine)",
+    "Alexander Batalov",
+    "@and its contributors",
+    "",
+    "@Fallout Fixt (fixes, restored content, its options)",
+    "Sduibek",
+    "@and everyone in the Fixt credits above",
+    "",
+    "@Fallout Et Tu (the hero looks; party control and doors ideas)",
+    "The Fallout Et Tu team",
+    "",
+    "@sfall (engine fixes)",
+    "timeslip and the sfall team",
+    "",
+    "@Fallout 2 Restoration Project (the looks picker idea)",
+    "Killap",
+    "",
+    "@Fallout 2 (the Take All button pictures)",
+    "Interplay Entertainment",
+    "",
+    "@Real-ESRGAN (the upscaled pictures)",
+    "Xintao Wang and contributors",
+    "",
+    "",
+    "",
+};
+static const char* const credits_borrowed_ru[] = {
+    "",
+    "#= \xCD\xC0 \xD7\xC5\xCC \xCF\xCE\xD1\xD2\xD0\xCE\xC5\xCD \xCC\xCE\xC4 =",
+    "",
+    "@Fallout Community Edition (\xE4\xE2\xE8\xE6\xEE\xEA)",
+    "Alexander Batalov",
+    "@\xE8 \xF3\xF7\xE0\xF1\xF2\xED\xE8\xEA\xE8 \xEF\xF0\xEE\xE5\xEA\xF2\xE0",
+    "",
+    "@Fallout Fixt (\xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF, \xE2\xFB\xF0\xE5\xE7\xE0\xED\xED\xFB\xE9 \xEA\xEE\xED\xF2\xE5\xED\xF2, \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE8)",
+    "Sduibek",
+    "@\xE8 \xE2\xF1\xE5 \xE8\xE7 \xF2\xE8\xF2\xF0\xEE\xE2 Fixt \xE2\xFB\xF8\xE5",
+    "",
+    "@Fallout Et Tu (\xEE\xE1\xEB\xE8\xEA \xE3\xE5\xF0\xEE\xFF; \xE8\xE4\xE5\xE8 \xF3\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF \xEE\xF2\xF0\xFF\xE4\xEE\xEC \xE8 \xE4\xE2\xE5\xF0\xE5\xE9)",
+    "The Fallout Et Tu team",
+    "",
+    "@sfall (\xE8\xF1\xEF\xF0\xE0\xE2\xEB\xE5\xED\xE8\xFF \xE4\xE2\xE8\xE6\xEA\xE0)",
+    "timeslip and the sfall team",
+    "",
+    "@Fallout 2 Restoration Project (\xE8\xE4\xE5\xFF \xE2\xFB\xE1\xEE\xF0\xE0 \xEE\xE1\xEB\xE8\xEA\xE0)",
+    "Killap",
+    "",
+    "@Fallout 2 (\xEA\xED\xEE\xEF\xEA\xE0 \"\xC2\xE7\xFF\xF2\xFC \xE2\xF1\xE5\")",
+    "Interplay Entertainment",
+    "",
+    "@Real-ESRGAN (\xF3\xE2\xE5\xEB\xE8\xF7\xE5\xED\xED\xFB\xE5 \xEA\xE0\xF0\xF2\xE8\xED\xEA\xE8)",
+    "Xintao Wang and contributors",
+    "",
+    "",
+    "",
+};
+static std::vector<std::string> credits_lines;
+static size_t credits_line_next = 0;
+
+static void credits_add(const char* const* lines, size_t count)
+{
+    for (size_t index = 0; index < count; index++) {
+        credits_lines.push_back(std::string(lines[index]) + "\n");
+    }
+}
+
+// The lines of a credits text up to a line starting with `stop` (NULL: all), or from it on (`from`).
+static void credits_add_text(DB_FILE* dbStream, FILE* plainStream, const char* stop, bool from)
+{
+    char string[256];
+    bool on = !from;
+    while (dbStream != NULL ? db_fgets(string, sizeof(string), dbStream) != NULL : fgets(string, sizeof(string), plainStream) != NULL) {
+        if (stop != NULL && strncmp(string, stop, strlen(stop)) == 0) {
+            if (!from) {
+                return;
+            }
+            on = true;
+        }
+        if (on) {
+            credits_lines.push_back(string);
+        }
+    }
+}
+
+static void credits_build(DB_FILE* gameCredits)
+{
+    credits_lines.clear();
+    credits_line_next = 0;
+    char* language = NULL;
+    bool russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+        && language != NULL && compat_stricmp(language, "russian") == 0;
+    if (russian) {
+        credits_add(credits_mod_ru, sizeof(credits_mod_ru) / sizeof(credits_mod_ru[0]));
+    } else {
+        credits_add(credits_mod_en, sizeof(credits_mod_en) / sizeof(credits_mod_en[0]));
+    }
+    // Fixt's block: its own text up to the game's credits, which it repeats after "- FALLOUT -".
+    FILE* fixt = fopen("DATA_FIXT\\TEXT\\ENGLISH\\CREDITS.TXT", "rt");
+    if (fixt != NULL) {
+        credits_add_text(NULL, fixt, "#- FALLOUT -", false);
+        fclose(fixt);
+    }
+    if (russian) {
+        credits_add(credits_borrowed_ru, sizeof(credits_borrowed_ru) / sizeof(credits_borrowed_ru[0]));
+    } else {
+        credits_add(credits_borrowed_en, sizeof(credits_borrowed_en) / sizeof(credits_borrowed_en[0]));
+    }
+    // The game's own: in Fixt its file has Fixt's block first (already shown), the 1997 credits from "- FALLOUT -".
+    if (gameCredits != NULL) {
+        if (game_fixt_version) {
+            credits_add_text(gameCredits, NULL, "#- FALLOUT -", true);
+        } else {
+            credits_add_text(gameCredits, NULL, NULL, false);
+        }
+    }
+    debug_printf("\nCoop-credits: %d lines\n", static_cast<int>(credits_lines.size()));
+}
 
 // 0x56BEE4
 static int name_color;
@@ -65,6 +218,10 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
     char localizedPath[COMPAT_MAX_PATH];
     if (message_make_path(localizedPath, sizeof(localizedPath), filePath)) {
         credits_file = db_fopen(localizedPath, "rt");
+        credits_lines.clear();
+        if (compat_stricmp(filePath, "credits.txt") == 0) {
+            credits_build(credits_file);
+        }
         if (credits_file != NULL) {
             soundUpdate();
 
@@ -305,7 +462,10 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
 static bool credits_get_next_line(char* dest, int* font, int* color)
 {
     char string[256];
-    while (db_fgets(string, 256, credits_file)) {
+    while (!credits_lines.empty() ? credits_line_next < credits_lines.size() : db_fgets(string, 256, credits_file) != NULL) {
+        if (!credits_lines.empty()) {
+            snprintf(string, sizeof(string), "%s", credits_lines[credits_line_next++].c_str());
+        }
         char* pch;
         if (string[0] == ';') {
             continue;
