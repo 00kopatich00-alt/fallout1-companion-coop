@@ -516,7 +516,8 @@ static bool holodisk_known(int index)
 {
     if (index == COOP_TAPE_HOLODISK) {
         Object* owner = coop_tape_owner();
-        return coop_tape_loaded && owner != NULL && inven_pid_is_carried(owner, COOP_TAPE_PID);
+        // Only while playing co-op (the disk itself may be the game's own Overseer's Holodisk).
+        return coop_tape_loaded && coopnet_get_role() != CoopRole::None && owner != NULL && inven_pid_is_carried(owner, COOP_TAPE_PID);
     }
     return game_global_vars[holodisks[index]] != 0;
 }

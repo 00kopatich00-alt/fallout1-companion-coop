@@ -13857,6 +13857,10 @@ void coopnet_new_game_lobby()
     coopnet_status(COOP_STATUS_INFO, coopnet_tr("New game: press H to wait for friends, then Escape to start together."));
     coopnet_open_menu();
 
+    // Only in a co-op game (hosting or joined when the lobby closes): played alone, the Overseer gives no tape.
+    if (g_coopRole == CoopRole::None) {
+        return;
+    }
     coopnet_give_coop_tape(obj_dude);
     if (g_coopRole != CoopRole::Host) {
         return;
