@@ -9,7 +9,12 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _MSC_VER
 #include <intrin.h>
+#define COOP_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define COOP_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
 
 #include "game/actions.h"
 #include "game/anim.h"
@@ -1173,7 +1178,7 @@ int game_set_global_var(int var, int value)
 
     if (var == 11 && value != game_global_vars[var]) {
         // Coop: VAULT_13_WAS_INVADED (Fixt kills the cave rats when it is set) -- who sets it.
-        debug_printf("\nCoop-gvar: global var 11 (Vault 13 invaded) %d -> %d, called from %p\n", game_global_vars[var], value, _ReturnAddress());
+        debug_printf("\nCoop-gvar: global var 11 (Vault 13 invaded) %d -> %d, called from %p\n", game_global_vars[var], value, COOP_RETURN_ADDRESS());
     }
     game_global_vars[var] = value;
 
