@@ -1125,6 +1125,10 @@ void GNW95_process_message()
         case SDL_KEYUP:
             if (!kb_is_disabled()) {
                 keyboardData.key = e.key.keysym.scancode;
+                // Coop: a phone's Back button is Escape (closing windows, skipping movies, menus).
+                if (keyboardData.key == SDL_SCANCODE_AC_BACK) {
+                    keyboardData.key = SDL_SCANCODE_ESCAPE;
+                }
                 keyboardData.down = (e.key.state & SDL_PRESSED) != 0;
                 GNW95_process_key(&keyboardData);
             }
