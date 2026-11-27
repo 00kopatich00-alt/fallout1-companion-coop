@@ -461,14 +461,14 @@ bool game_language_art_folder(char* path, size_t size)
         *ch = static_cast<char>(toupper(static_cast<unsigned char>(*ch)));
     }
     std::error_code error;
-    return std::filesystem::is_directory(std::string(path, strlen(path) - 1), error);
+    return std::filesystem::is_directory(compat_native_path(std::string(path, strlen(path) - 1)), error);
 }
 
 // Whether this install has per-language art at all (DATA_LANG).
 bool game_language_art_installed()
 {
     std::error_code error;
-    return std::filesystem::is_directory("DATA_LANG", error);
+    return std::filesystem::is_directory(compat_native_path("DATA_LANG"), error);
 }
 
 void game_apply_language()

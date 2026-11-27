@@ -117,6 +117,7 @@ static void art_add_hero_looks()
         char folder[COMPAT_MAX_PATH];
         snprintf(folder, sizeof(folder), "%sart\\critters", pack.folder);
         compat_windows_path_to_native(folder);
+        compat_resolve_path(folder);
         std::set<std::string> bodies;
         std::error_code error;
         for (const auto& file : std::filesystem::directory_iterator(folder, error)) {

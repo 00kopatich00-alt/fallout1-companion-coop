@@ -4,6 +4,8 @@ plugins {
 
 android {
     compileSdk 32
+    // NDK 25: its C++ library has std::filesystem (the co-op world copy and the host's maps use it); 21 had not.
+    ndkVersion '25.2.9519653'
 
     defaultConfig {
         applicationId 'com.alexbatalov.falloutce'

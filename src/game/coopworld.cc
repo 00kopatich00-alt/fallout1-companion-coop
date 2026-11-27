@@ -78,7 +78,7 @@ static bool coopworld_pack_folder(const char* folder, std::vector<unsigned char>
     out.clear();
     std::error_code error;
     std::vector<std::filesystem::path> files;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
+    for (const auto& entry : std::filesystem::directory_iterator(compat_native_path(folder), error)) {
         if (entry.is_regular_file(error)) {
             files.push_back(entry.path());
         }
@@ -131,7 +131,7 @@ static bool coopworld_unpack_folder(const std::vector<unsigned char>& in, const 
         return false;
     }
     // Into a fresh folder next to it first; the old copy is replaced only once the new one is whole.
-    std::string target = folder;
+    std::string target = compat_native_path(folder);
     std::string fresh = target + ".NEW";
     std::error_code error;
     std::filesystem::remove_all(fresh, error);

@@ -82,7 +82,8 @@ static bool coopcontent_pack(const std::string& folder, std::vector<unsigned cha
     out.clear();
     std::error_code error;
     std::vector<std::filesystem::path> files;
-    for (auto it = std::filesystem::recursive_directory_iterator(folder, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
+    const std::string nativeFolder = compat_native_path(folder);
+    for (auto it = std::filesystem::recursive_directory_iterator(nativeFolder, error); !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
         if (it->is_regular_file(error) && it->path().filename().string().find(".bak") == std::string::npos) {
             files.push_back(it->path());
         }
@@ -98,7 +99,7 @@ static bool coopcontent_pack(const std::string& folder, std::vector<unsigned cha
     put32(kContentPackMagic);
     put32(static_cast<uint32_t>(files.size()));
     for (const auto& path : files) {
-        std::string name = std::filesystem::relative(path, folder, error).string();
+        std::string name = std::filesystem::relative(path, nativeFolder, error).string();
         std::replace(name.begin(), name.end(), '/', '\\');
         FILE* stream = compat_fopen(path.string().c_str(), "rb");
         if (stream == NULL) {
@@ -228,7 +229,8 @@ static bool coopcontent_unpack(const std::vector<unsigned char>& in, const std::
     if (!get32(magic) || magic != kContentPackMagic || !get32(count) || count > 4096) {
         return false;
     }
-    std::string fresh = target + ".NEW";
+    const std::string nativeTarget = compat_native_path(target);
+    std::string fresh = nativeTarget + ".NEW";
     std::error_code error;
     std::filesystem::remove_all(fresh, error);
     std::filesystem::create_directories(fresh, error);
@@ -247,6 +249,9 @@ static bool coopcontent_unpack(const std::vector<unsigned char>& in, const std::
         if (!get32(size) || pos + size > in.size()) {
             return false;
         }
+#ifndef _WIN32
+        std::replace(name.begin(), name.end(), '\\', '/');
+#endif
         std::filesystem::path path = std::filesystem::path(fresh) / name;
         std::filesystem::create_directories(path.parent_path(), error);
         FILE* stream = compat_fopen(path.string().c_str(), "wb");
@@ -259,8 +264,8 @@ static bool coopcontent_unpack(const std::vector<unsigned char>& in, const std::
         fclose(stream);
         pos += size;
     }
-    std::filesystem::remove_all(target, error);
-    std::filesystem::rename(fresh, target, error);
+    std::filesystem::remove_all(nativeTarget, error);
+    std::filesystem::rename(fresh, nativeTarget, error);
     return !error;
 }
 
