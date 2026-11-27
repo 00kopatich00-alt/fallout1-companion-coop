@@ -842,7 +842,7 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         // crash_exit: the game is gone at once (a crash, the plug pulled): nothing is said to anyone.
         debug_printf("\nAutotest: crash_exit\n");
         fflush(NULL);
-        _exit(3);
+        _Exit(3);
     } else if (cmd == "start_server") {
         // start_server: as the co-op screen's V -- a server for this world on this PC, and this game joins it.
         g_actionMark = log_position();

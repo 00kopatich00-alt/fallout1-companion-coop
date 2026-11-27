@@ -5,7 +5,12 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _MSC_VER
 #include <intrin.h>
+#define COOP_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define COOP_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
 
 #include "game/anim.h"
 #include "game/combat.h"
@@ -883,7 +888,7 @@ void critter_kill(Object* critter, int anim, bool refresh_window)
 {
     // Coop: who dies, and from where (the caller's address, for tracking down unexpected deaths).
     debug_printf("\nCoop-kill: pid %d id %d tile %d, called from %p\n", critter != NULL ? critter->pid : -1,
-        critter != NULL ? critter->id : -1, critter != NULL ? critter->tile : -1, _ReturnAddress());
+        critter != NULL ? critter->id : -1, critter != NULL ? critter->tile : -1, COOP_RETURN_ADDRESS());
     // Coop: on the client both player characters are copies of the host's world; their
     // real death (radiation in the Glow, a script) is decided on the host, which then
     // sends GAME_OVER. Killing the copy here quit the client to the menu by itself while
