@@ -1,4 +1,5 @@
 #include "game/coopworld.h"
+#include "platform_compat.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -94,7 +95,7 @@ static bool coopworld_pack_folder(const char* folder, std::vector<unsigned char>
     put32(static_cast<uint32_t>(files.size()));
     for (const auto& path : files) {
         std::string name = path.filename().string();
-        FILE* stream = fopen(path.string().c_str(), "rb");
+        FILE* stream = compat_fopen(path.string().c_str(), "rb");
         if (stream == NULL) {
             return false;
         }
@@ -149,7 +150,7 @@ static bool coopworld_unpack_folder(const std::vector<unsigned char>& in, const 
         if (!get32(size) || pos + size > in.size()) {
             return false;
         }
-        FILE* stream = fopen((fresh + "\\" + name).c_str(), "wb");
+        FILE* stream = compat_fopen((fresh + "\\" + name).c_str(), "wb");
         if (stream == NULL) {
             return false;
         }

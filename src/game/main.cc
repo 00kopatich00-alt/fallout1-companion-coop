@@ -220,7 +220,7 @@ int gnw_main(int argc, char** argv)
     // Developer check (only when a file named wrap_test.txt sits next to the exe): wraps every
     // skill and stat description the way the character screen does and logs failures.
     {
-        FILE* probe = fopen("wrap_test.txt", "rb");
+        FILE* probe = compat_fopen("wrap_test.txt", "rb");
         if (probe != NULL) {
             fclose(probe);
             text_font(101);

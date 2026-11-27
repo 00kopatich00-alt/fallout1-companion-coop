@@ -2912,7 +2912,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
             mapName = mapName.substr(0, mapName.find('.'));
         }
         std::string path = g_outDir + "\\map_" + mapName + "_" + std::to_string(map_elevation) + ".txt";
-        FILE* f = fopen(path.c_str(), "w");
+        FILE* f = compat_fopen(path.c_str(), "w");
         if (f != NULL) {
             fprintf(f, "map %s elevation %d, player on tile %d (x %d, y %d). Column = 199 - x.\n",
                 map_data.name, map_elevation, obj_dude->tile, obj_dude->tile % 200, obj_dude->tile / 200);
@@ -2928,7 +2928,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
             fclose(f);
             // And every wall and scenery object: "tile pid flags" (what a cave is made of, piece by piece).
             std::string objectsPath = g_outDir + "\\objects_" + mapName + "_" + std::to_string(map_elevation) + ".txt";
-            FILE* objects = fopen(objectsPath.c_str(), "w");
+            FILE* objects = compat_fopen(objectsPath.c_str(), "w");
             if (objects != NULL) {
                 for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
                     int type = FID_TYPE(o->fid);
@@ -3158,7 +3158,7 @@ void autotest_parse_command_line(int argc, char** argv)
         return;
     }
 
-    FILE* script = fopen(g_scriptPath.c_str(), "rb");
+    FILE* script = compat_fopen(g_scriptPath.c_str(), "rb");
     if (script == NULL) {
         fprintf(stderr, "autotest: cannot open %s\n", g_scriptPath.c_str());
         return;
@@ -3180,7 +3180,7 @@ void autotest_parse_command_line(int argc, char** argv)
 
     compat_mkdir(g_outDir.c_str());
     std::string resultPath = g_outDir + "/result.txt";
-    g_result = fopen(resultPath.c_str(), "wt");
+    g_result = compat_fopen(resultPath.c_str(), "wt");
     g_active = true;
 }
 

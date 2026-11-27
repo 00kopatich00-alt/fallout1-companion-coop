@@ -1620,20 +1620,20 @@ static void coopnet_connection_log(int severity, const char* text)
     if (!started) {
         started = true;
         // Don't let it grow forever: past ~256 KB start over.
-        FILE* probe = fopen("coop_connection.log", "rb");
+        FILE* probe = compat_fopen("coop_connection.log", "rb");
         if (probe != NULL) {
             fseek(probe, 0, SEEK_END);
             long size = ftell(probe);
             fclose(probe);
             if (size > 256 * 1024) {
-                FILE* reset = fopen("coop_connection.log", "wb");
+                FILE* reset = compat_fopen("coop_connection.log", "wb");
                 if (reset != NULL) {
                     fclose(reset);
                 }
             }
         }
 
-        FILE* header = fopen("coop_connection.log", "ab");
+        FILE* header = compat_fopen("coop_connection.log", "ab");
         if (header != NULL) {
             time_t now = time(NULL);
             struct tm* local = localtime(&now);
@@ -1646,7 +1646,7 @@ static void coopnet_connection_log(int severity, const char* text)
         }
     }
 
-    FILE* f = fopen("coop_connection.log", "ab");
+    FILE* f = compat_fopen("coop_connection.log", "ab");
     if (f == NULL) {
         return;
     }
@@ -1703,7 +1703,7 @@ static void coopnet_stage(const char* fmt, ...)
 
 static long coopnet_file_size(const char* path)
 {
-    FILE* f = fopen(path, "rb");
+    FILE* f = compat_fopen(path, "rb");
     if (f == NULL) {
         return -1;
     }
@@ -12342,7 +12342,7 @@ static void coopnet_menu_format_time(uint32_t ms, char* out, size_t outSize)
 // coop_report.txt: everything a bug report needs, next to the exe.
 static bool coopnet_write_report()
 {
-    FILE* f = fopen("coop_report.txt", "w");
+    FILE* f = compat_fopen("coop_report.txt", "w");
     if (f == NULL) {
         return false;
     }
@@ -12390,7 +12390,7 @@ static bool coopnet_write_report()
 
 static void coopnet_menu_load_last_ip(char* out, size_t outSize)
 {
-    FILE* f = fopen("coop_last_ip.txt", "r");
+    FILE* f = compat_fopen("coop_last_ip.txt", "r");
     if (f == NULL) {
         return;
     }
@@ -12431,7 +12431,7 @@ static void coopnet_join_address(const char* text)
 
 static void coopnet_menu_save_last_ip(const char* ip)
 {
-    FILE* f = fopen("coop_last_ip.txt", "w");
+    FILE* f = compat_fopen("coop_last_ip.txt", "w");
     if (f != NULL) {
         fprintf(f, "%s\n", ip);
         fclose(f);

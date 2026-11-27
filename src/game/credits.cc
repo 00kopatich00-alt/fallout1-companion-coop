@@ -161,7 +161,7 @@ static void credits_build(DB_FILE* gameCredits)
         credits_add(credits_mod_en, sizeof(credits_mod_en) / sizeof(credits_mod_en[0]));
     }
     // Fixt's block: its own text up to the game's credits, which it repeats after "- FALLOUT -".
-    FILE* fixt = fopen("DATA_FIXT\\TEXT\\ENGLISH\\CREDITS.TXT", "rt");
+    FILE* fixt = compat_fopen("DATA_FIXT\\TEXT\\ENGLISH\\CREDITS.TXT", "rt");
     if (fixt != NULL) {
         credits_add_text(NULL, fixt, "#- FALLOUT -", false);
         fclose(fixt);

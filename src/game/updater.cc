@@ -1,4 +1,5 @@
 #include "game/updater.h"
+#include "platform_compat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,7 +145,7 @@ static bool updater_get(const std::wstring& host, const std::wstring& path, std:
         } else {
             FILE* out = NULL;
             if (!file.empty()) {
-                out = fopen(file.c_str(), "wb");
+                out = compat_fopen(file.c_str(), "wb");
                 if (out == NULL) {
                     *error = "could not write " + file;
                 }
@@ -253,7 +254,7 @@ bool updater_start_install(const std::string& zipPath, std::string* error)
     char game[MAX_PATH];
     GetCurrentDirectoryA(sizeof(game), game);
     std::string script = std::string(game) + "\\UPDATE\\apply_update.ps1";
-    FILE* out = fopen(script.c_str(), "w");
+    FILE* out = compat_fopen(script.c_str(), "w");
     if (out == NULL) {
         *error = "could not write " + script;
         return false;
