@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include <string>
+
 namespace fallout {
 
 // TODO: This is compatibility cross-platform layer. Designed to have minimal
@@ -40,6 +42,9 @@ int compat_rename(const char* oldFileName, const char* newFileName);
 void compat_windows_path_to_native(char* path);
 void compat_resolve_path(char* path);
 char* compat_strdup(const char* string);
+// A game path ("DATA_FIXT\\SAVEGAME") as this system wants it: / on Android, macOS and Linux, with the
+// letters of the folders that exist matched (for std::filesystem, which does neither).
+std::string compat_native_path(const std::string& path);
 long getFileSize(FILE* stream);
 
 } // namespace fallout

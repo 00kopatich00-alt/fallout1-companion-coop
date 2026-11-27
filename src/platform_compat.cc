@@ -340,6 +340,15 @@ void compat_resolve_path(char* path)
 #endif
 }
 
+std::string compat_native_path(const std::string& path)
+{
+    char native[COMPAT_MAX_PATH];
+    snprintf(native, sizeof(native), "%s", path.c_str());
+    compat_windows_path_to_native(native);
+    compat_resolve_path(native);
+    return native;
+}
+
 char* compat_strdup(const char* string)
 {
     return SDL_strdup(string);
