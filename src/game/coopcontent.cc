@@ -1,4 +1,5 @@
 #include "game/coopcontent.h"
+#include "platform_compat.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -99,7 +100,7 @@ static bool coopcontent_pack(const std::string& folder, std::vector<unsigned cha
     for (const auto& path : files) {
         std::string name = std::filesystem::relative(path, folder, error).string();
         std::replace(name.begin(), name.end(), '/', '\\');
-        FILE* stream = fopen(path.string().c_str(), "rb");
+        FILE* stream = compat_fopen(path.string().c_str(), "rb");
         if (stream == NULL) {
             continue;
         }
@@ -248,7 +249,7 @@ static bool coopcontent_unpack(const std::vector<unsigned char>& in, const std::
         }
         std::filesystem::path path = std::filesystem::path(fresh) / name;
         std::filesystem::create_directories(path.parent_path(), error);
-        FILE* stream = fopen(path.string().c_str(), "wb");
+        FILE* stream = compat_fopen(path.string().c_str(), "wb");
         if (stream == NULL) {
             return false;
         }

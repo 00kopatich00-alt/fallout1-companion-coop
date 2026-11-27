@@ -325,7 +325,7 @@ bool coopserver_world_exists()
     char folder[260];
     ls_world_folder(folder, sizeof(folder), false);
     std::string path = std::string(folder) + "\\SAVE.DAT";
-    FILE* stream = fopen(path.c_str(), "rb");
+    FILE* stream = compat_fopen(path.c_str(), "rb");
     if (stream == NULL) {
         return false;
     }

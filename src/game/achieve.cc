@@ -1,4 +1,5 @@
 #include "game/achieve.h"
+#include "platform_compat.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -141,7 +142,7 @@ static void achieve_load()
         return;
     }
     achieve_loaded = true;
-    FILE* stream = fopen(ACHIEVE_FILE, "rt");
+    FILE* stream = compat_fopen(ACHIEVE_FILE, "rt");
     if (stream == NULL) {
         return;
     }
@@ -165,7 +166,7 @@ static void achieve_load()
 
 static void achieve_save()
 {
-    FILE* stream = fopen(ACHIEVE_FILE, "wt");
+    FILE* stream = compat_fopen(ACHIEVE_FILE, "wt");
     if (stream == NULL) {
         return;
     }
