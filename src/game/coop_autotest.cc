@@ -697,6 +697,27 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "my_walk" && w.size() >= 2) {
+        // my_walk <hexes>: a friend clicks that many hexes to the left of its own character (it walks there).
+        Object* me = coopnet_get_view_companion();
+        if (me == NULL) {
+            check_failed("my_walk: not a friend");
+            return true;
+        }
+        int target = me->tile;
+        for (int step = 0; step < atoi(w[1].c_str()); step++) {
+            target = tile_num_in_direction(target, 4, 1);
+        }
+        result_line("NOTE my_walk from %d to %d", me->tile, target);
+        coopnet_on_client_click(target);
+        check_passed("my_walk");
+        return true;
+    }
+    if (cmd == "my_tile") {
+        Object* me = coopnet_get_view_companion();
+        result_line("NOTE my_tile %d", me != NULL ? me->tile : -1);
+        return true;
+    }
     if (cmd == "stack_friend") {
         // stack_friend: the first friend's character is put on the player's own hex (as random encounters did).
         Object* body = coopnet_get_companion_slot(0);
