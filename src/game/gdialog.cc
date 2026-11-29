@@ -738,7 +738,7 @@ void gdialog_enter(Object* target, int a2)
     gdCenterTile = tile_center_tile;
     gdBarterMod = 0;
     gdPlayerTile = obj_dude->tile;
-    map_disable_bk_processes();
+    map_disable_bk_processes_for_screen();
 
     dialog_state_fix = 1;
     dialog_target = target;

@@ -495,6 +495,10 @@ void handle_inventory()
 
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host) {
+            coopnet_poll();
+        }
 
         int keyCode = get_input();
 
@@ -1366,7 +1370,7 @@ bool setup_inventory(int inventoryWindowType)
 
     adjust_fid();
 
-    bool isoWasEnabled = map_disable_bk_processes();
+    bool isoWasEnabled = map_disable_bk_processes_for_screen();
 
     gmouse_disable(0);
 
@@ -2437,6 +2441,10 @@ void use_inventory_on(Object* a1)
     inven_set_mouse(INVENTORY_WINDOW_CURSOR_HAND);
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host) {
+            coopnet_poll();
+        }
 
         if (game_user_wants_to_quit != 0) {
             break;
@@ -3956,6 +3964,10 @@ int loot_container(Object* a1, Object* a2)
 
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host) {
+            coopnet_poll();
+        }
 
         if (game_user_wants_to_quit != 0) {
             break;
@@ -4797,6 +4809,10 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
     int keyCode = -1;
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host) {
+            coopnet_poll();
+        }
 
         if (keyCode == KEY_ESCAPE || game_user_wants_to_quit != 0) {
             break;
@@ -5289,6 +5305,10 @@ static int do_move_timer(int inventoryWindowType, Object* item, int max)
     bool v5 = false;
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host) {
+            coopnet_poll();
+        }
 
         int keyCode = get_input();
         if (keyCode == KEY_ESCAPE) {
