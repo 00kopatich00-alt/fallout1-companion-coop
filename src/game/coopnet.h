@@ -527,6 +527,10 @@ void coopnet_host_tell_client(Object* companion, const char* text);
 struct MapTransition;
 bool coopnet_vote_intercept_exit(Object* who, const struct MapTransition* transition);
 bool coopnet_vote_key(int keyCode);
+// A friend: its own loot screen (looting in the background) is open.
+bool coopnet_client_loot_open();
+void coopnet_autotest_friend_loot(Object* container);
+void coopnet_autotest_loot_take_all();
 
 // The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
 const char* coopnet_tr(const char* english);

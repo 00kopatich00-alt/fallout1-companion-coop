@@ -695,6 +695,31 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "loot_take_all") {
+        coopnet_autotest_loot_take_all();
+        check_passed("loot_take_all");
+        return true;
+    }
+    if (cmd == "friend_loot_new" && w.size() >= 4) {
+        // friend_loot_new <critter pid> <item pid> <quantity>: a body 3 hexes from the player holding those items;
+        // the first friend loots it (as its click would).
+        Object* critter = NULL;
+        Object* item = NULL;
+        if (obj_pid_new(&critter, atoi(w[1].c_str())) == -1 || critter == NULL) {
+            check_failed("friend_loot_new: no critter");
+            return true;
+        }
+        obj_move_to_tile(critter, tile_num_in_direction(obj_dude->tile, 2, 3), obj_dude->elevation, NULL);
+        critter_kill(critter, -1, true);
+        if (obj_pid_new(&item, atoi(w[2].c_str())) != -1 && item != NULL) {
+            item_add_force(critter, item, atoi(w[3].c_str()));
+            obj_disconnect(item, NULL);
+        }
+        result_line("NOTE friend_loot_new: body id %d at %d", critter->id, critter->tile);
+        coopnet_autotest_friend_loot(critter);
+        check_passed("friend_loot_new");
+        return true;
+    }
     if (cmd == "hurt_talker" && w.size() >= 2) {
         // hurt_talker <hit points>: whoever the conversation is with loses that many (as if another player hit them).
         if (dialog_target != NULL && FID_TYPE(dialog_target->fid) == OBJ_TYPE_CRITTER) {

@@ -204,6 +204,8 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_SKILL_DONE = 82, // host -> client, the friend's character just used a skill with success (int32 skill) -- for the skill achievements
     COOP_MSG_VOTE_ASK = 92, // host -> client, a vote on leaving the map (CoopVoteAsk; seconds 0 = over)
     COOP_MSG_VOTE_ANSWER = 93, // client -> host, int32: 1 go, 0 stay
+    COOP_MSG_LOOT_OPEN = 94, // host -> client, a container the friend loots in a screen of its own (CoopLootOpen)
+    COOP_MSG_LOOT_DONE = 95, // client -> host, what is left in it when the friend closed that screen (CoopLootDone)
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
 
@@ -315,7 +317,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 21; // 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 22; // 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3569,6 +3571,73 @@ bool coopnet_vote_key(int keyCode)
         return true;
     }
     return false;
+}
+
+// ---- Looting in the background --------------------------------------------------------------------------------
+// A friend looting no longer runs the host's loot screen (which held the host's own game): the host sends what the
+// container holds, the friend loots it in a loot screen of its own game, and sends back what is left in it; the host
+// moves the real items between the container and the friend's character -- only what is still there, so two
+// players looting at the same time never make an item twice. The host goes on playing meanwhile (looting too).
+struct CoopLootOpen {
+    int32_t containerId;
+    int32_t pid;
+    int32_t tile;
+    int32_t elevation;
+    CoopInventorySync contents;
+};
+
+struct CoopLootDone {
+    int32_t containerId;
+    CoopInventorySync contents; // what is left in the container
+};
+
+static Object* g_coopLootContainer_[kCoopMaxPeers] = COOP_PER_PEER(NULL); // host: what each friend is looting
+static CoopInventorySync g_coopLootOrig_[kCoopMaxPeers]; // host: what it held when the friend opened it
+static bool g_coopClientLootPending = false; // friend: a loot screen to open on the next main loop pass
+static bool g_coopClientLootOpen = false; // friend: its loot screen is open
+static CoopLootOpen g_coopClientLoot;
+static Object* g_coopClientLootObj = NULL; // friend: the container its loot screen shows
+
+static bool coopnet_host_background_loot(Object* container);
+static void coopnet_host_apply_loot_done(const CoopLootDone& done);
+static void coopnet_client_run_loot();
+
+bool coopnet_client_loot_open()
+{
+    return g_coopClientLootOpen;
+}
+
+static void coopnet_enqueue_companion_action(CoopCompanionActionKind kind, const CoopItemEvent& evt, int32_t skill, bool targetIsHostDude);
+
+// Tests: the first friend asks to loot this (as its click would).
+// Tests: the friend takes everything in its open loot screen.
+void coopnet_autotest_loot_take_all()
+{
+    Object* me = coopnet_get_view_companion();
+    if (g_coopClientLootObj == NULL || me == NULL) {
+        return;
+    }
+    while (g_coopClientLootObj->data.inventory.length > 0) {
+        InventoryItem* entry = &(g_coopClientLootObj->data.inventory.items[0]);
+        if (item_move_force(g_coopClientLootObj, me, entry->item, entry->quantity) != 0) {
+            break;
+        }
+    }
+}
+
+void coopnet_autotest_friend_loot(Object* container)
+{
+    Object* body = coopnet_get_companion_slot(0);
+    CoopSlotScope scope;
+    if (container == NULL || body == NULL || !coopnet_select_slot_of(body)) {
+        return;
+    }
+    CoopItemEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.pid = container->pid;
+    evt.tile = container->tile;
+    evt.elevation = container->elevation;
+    coopnet_enqueue_companion_action(COOP_COMPANION_ACTION_LOOT, evt, -1, false);
 }
 
 void coopnet_chat_send(const char* text)
@@ -7576,6 +7645,12 @@ static void coopnet_poll_host_slot()
         uint16_t payloadLen;
         while (coopnet_try_recv_message(g_coopPeerSocket, &type, payload, &payloadLen)) {
             g_coopLastRecvTimeMs = coopnet_now_ms();
+            if (type == COOP_MSG_LOOT_DONE && payloadLen == sizeof(CoopLootDone)) {
+                CoopLootDone done;
+                memcpy(&done, payload, sizeof(done));
+                coopnet_host_apply_loot_done(done);
+                continue;
+            }
             if (type == COOP_MSG_VOTE_ANSWER && payloadLen == sizeof(int32_t)) {
                 int32_t value;
                 memcpy(&value, payload, sizeof(value));
@@ -9804,6 +9879,8 @@ static void coopnet_poll_client()
                 memcpy(&evt, payload, sizeof(evt));
                 debug_printf("\nCoop: received ITEM_PICKED_UP from host (pid=%d, tile=%d)\n", evt.pid, evt.tile);
                 coopnet_apply_item_picked_up(evt);
+            } else if (type == COOP_MSG_COMPANION_INVENTORY && payloadLen == sizeof(CoopInventorySync) && kCoopCompanionInventorySyncEnabled && g_coopClientLootOpen) {
+                // (its loot screen is open: the host sends the inventory again once the loot is done)
             } else if (type == COOP_MSG_COMPANION_INVENTORY && payloadLen == sizeof(CoopInventorySync) && kCoopCompanionInventorySyncEnabled) {
                 CoopInventorySync sync;
                 memcpy(&sync, payload, sizeof(sync));
@@ -9978,6 +10055,9 @@ static void coopnet_poll_client()
                 id[sizeof(id) - 1] = '\0';
                 debug_printf("\nCoop: the host shares achievement %s\n", id);
                 achieve_unlock(id);
+            } else if (type == COOP_MSG_LOOT_OPEN && payloadLen == sizeof(CoopLootOpen)) {
+                memcpy(&g_coopClientLoot, payload, sizeof(g_coopClientLoot));
+                g_coopClientLootPending = true;
             } else if (type == COOP_MSG_VOTE_ASK && payloadLen == sizeof(CoopVoteAsk)) {
                 CoopVoteAsk ask;
                 memcpy(&ask, payload, sizeof(ask));
@@ -11078,6 +11158,12 @@ static bool coopnet_host_run_companion_screen(Object* looter, Object* container,
     }
     if (g_coopRole != CoopRole::Host || g_coopConnState != CoopConnState::Connected || looter != g_coopCompanion || looter == NULL) {
         return false;
+    }
+
+    // Looting (not stealing): in the background -- the friend loots in its own game, the host plays on.
+    if (!steal && coopnet_host_background_loot(container)) {
+        g_coopCompanionActionBusy = false;
+        return true;
     }
 
     Object* savedDude = obj_dude;
@@ -13894,6 +13980,159 @@ static void coopnet_give_inventory(Object* critter, const CoopInventorySync& syn
     }
 }
 
+// Host: a friend's character reached a container -- its contents go to the friend instead of a loot screen here.
+static bool coopnet_host_background_loot(Object* container)
+{
+    if (container == NULL || g_coopCompanion == NULL) {
+        return false;
+    }
+    CoopLootOpen open;
+    memset(&open, 0, sizeof(open));
+    open.containerId = container->id;
+    open.pid = container->pid;
+    open.tile = container->tile;
+    open.elevation = container->elevation;
+    coopnet_build_inventory_snapshot(container, open.contents);
+    g_coopLootContainer_[g_coopPeerIdx] = container;
+    g_coopLootOrig_[g_coopPeerIdx] = open.contents;
+    bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_LOOT_OPEN, &open, sizeof(open));
+    debug_printf("\nCoop-loot: friend %d loots container id %d (pid %d, %d item kinds) in the background: sent %d\n", g_coopPeerIdx,
+        open.containerId, open.pid, open.contents.itemCount, sent ? 1 : 0);
+    return sent;
+}
+
+// Moves up to `count` of item pid `pid` from one inventory to another (the real objects, ammo and all). Returns moved.
+static int coopnet_move_items(Object* from, Object* to, int pid, int count, bool unequip)
+{
+    int moved = 0;
+    while (count > 0) {
+        Object* item = NULL;
+        int have = 0;
+        Inventory* inventory = &(from->data.inventory);
+        for (int i = 0; i < inventory->length; i++) {
+            if (inventory->items[i].item != NULL && inventory->items[i].item->pid == pid) {
+                item = inventory->items[i].item;
+                have = inventory->items[i].quantity;
+                break;
+            }
+        }
+        if (item == NULL) {
+            break;
+        }
+        int n = std::min(have, count);
+        if (unequip) {
+            item->flags &= ~OBJECT_EQUIPPED;
+        }
+        if (item_move_force(from, to, item, n) != 0) {
+            break;
+        }
+        moved += n;
+        count -= n;
+    }
+    return moved;
+}
+
+// Host: the friend closed its loot screen -- what it took and what it put in, item kind by item kind.
+static void coopnet_host_apply_loot_done(const CoopLootDone& done)
+{
+    Object* container = g_coopLootContainer_[g_coopPeerIdx];
+    g_coopLootContainer_[g_coopPeerIdx] = NULL;
+    if (container == NULL || container->id != done.containerId || g_coopCompanion == NULL) {
+        debug_printf("\nCoop-loot: a loot result for container id %d with no loot of it open here (host changed?): ignored\n", done.containerId);
+        coopnet_host_broadcast_companion_inventory();
+        return;
+    }
+    std::map<int, int> before;
+    std::map<int, int> after;
+    const CoopInventorySync& orig = g_coopLootOrig_[g_coopPeerIdx];
+    for (int i = 0; i < orig.itemCount; i++) {
+        before[orig.items[i].pid] += orig.items[i].quantity;
+    }
+    for (int i = 0; i < done.contents.itemCount; i++) {
+        after[done.contents.items[i].pid] += done.contents.items[i].quantity;
+    }
+    std::set<int> pids;
+    for (const auto& entry : before) {
+        pids.insert(entry.first);
+    }
+    for (const auto& entry : after) {
+        pids.insert(entry.first);
+    }
+    int taken = 0;
+    int put = 0;
+    for (int pid : pids) {
+        int delta = before[pid] - after[pid];
+        if (delta > 0) {
+            taken += coopnet_move_items(container, g_coopCompanion, pid, delta, false);
+        } else if (delta < 0) {
+            put += coopnet_move_items(g_coopCompanion, container, pid, -delta, true);
+        }
+    }
+    debug_printf("\nCoop-loot: friend %d done with container id %d: took %d, put in %d\n", g_coopPeerIdx, done.containerId, taken, put);
+    coopnet_refresh_critter_fid(g_coopCompanion);
+    coopnet_host_broadcast_companion_inventory();
+}
+
+// Friend: the host sent a container to loot -- its loot screen, in this game, on the friend's own character.
+static void coopnet_client_run_loot()
+{
+    const CoopLootOpen& open = g_coopClientLoot;
+    Object* me = coopnet_get_view_companion();
+    Object* container = NULL;
+    int best = 1 << 30;
+    for (Object* o = obj_find_first_at(open.elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->pid != open.pid || o->tile == -1) {
+            continue;
+        }
+        if (o->id == open.containerId) {
+            container = o;
+            break;
+        }
+        int d = tile_dist(o->tile, open.tile);
+        if (d < best) {
+            best = d;
+            container = o;
+        }
+    }
+    CoopLootDone done;
+    memset(&done, 0, sizeof(done));
+    done.containerId = open.containerId;
+    // Not on this map here (something the host's game made): a hidden copy for the loot screen, gone afterwards.
+    Object* temporary = NULL;
+    if (container == NULL && me != NULL && obj_pid_new(&temporary, open.pid) != -1 && temporary != NULL) {
+        obj_move_to_tile(temporary, open.tile, open.elevation, NULL);
+        temporary->flags |= OBJECT_HIDDEN;
+        if (FID_TYPE(temporary->fid) == OBJ_TYPE_CRITTER) {
+            temporary->data.critter.combat.results |= DAM_DEAD;
+        }
+        container = temporary;
+    }
+    if (me == NULL || container == NULL) {
+        debug_printf("\nCoop-loot: the container to loot (id %d pid %d) could not be shown here\n", open.containerId, open.pid);
+        done.contents = open.contents; // nothing changed
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_LOOT_DONE, &done, sizeof(done));
+        return;
+    }
+    coopnet_give_inventory(container, open.contents);
+    debug_printf("\nCoop-loot: looting container id %d here (%d item kinds)\n", open.containerId, open.contents.itemCount);
+    g_coopClientLootOpen = true;
+    g_coopClientLootObj = container;
+    Object* savedDude = obj_dude;
+    obj_dude = me;
+    inven_set_dude(obj_dude, obj_dude->pid);
+    loot_container(me, container);
+    obj_dude = savedDude;
+    inven_set_dude(obj_dude, obj_dude->pid);
+    g_coopClientLootOpen = false;
+    g_coopClientLootObj = NULL;
+    coopnet_build_inventory_snapshot(container, done.contents);
+    if (temporary != NULL) {
+        obj_erase_object(temporary, NULL);
+    }
+    bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_LOOT_DONE, &done, sizeof(done));
+    debug_printf("\nCoop-loot: done looting container id %d, %d item kinds left in it: sent %d\n", open.containerId, done.contents.itemCount, sent ? 1 : 0);
+}
+
 // The friend taking over, right after the world loaded: the loaded player is the old host's character. Make
 // it this PC's own character, and keep the old host's in the seat this friend had (it gets it back by joining).
 static void coopnet_takeover_swap()
@@ -14100,6 +14339,10 @@ static void coopnet_host_spread_party()
 void coopnet_main_tick()
 {
     coopnet_host_spread_party();
+    if (g_coopClientLootPending && g_coopRole == CoopRole::Client && !dialog_active()) {
+        g_coopClientLootPending = false;
+        coopnet_client_run_loot();
+    }
     coopnet_vote_tick();
     if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {
         g_coopTakeoverPending = false;

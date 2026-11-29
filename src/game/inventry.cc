@@ -496,7 +496,7 @@ void handle_inventory()
     for (;;) {
         sharedFpsLimiter.mark();
         // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
-        if (coopnet_get_role() == CoopRole::Host) {
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
             coopnet_poll();
         }
 
@@ -2442,7 +2442,7 @@ void use_inventory_on(Object* a1)
     for (;;) {
         sharedFpsLimiter.mark();
         // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
-        if (coopnet_get_role() == CoopRole::Host) {
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
             coopnet_poll();
         }
 
@@ -3965,7 +3965,7 @@ int loot_container(Object* a1, Object* a2)
     for (;;) {
         sharedFpsLimiter.mark();
         // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
-        if (coopnet_get_role() == CoopRole::Host) {
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
             coopnet_poll();
         }
 
@@ -4810,7 +4810,7 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
     for (;;) {
         sharedFpsLimiter.mark();
         // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
-        if (coopnet_get_role() == CoopRole::Host) {
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
             coopnet_poll();
         }
 
@@ -5306,7 +5306,7 @@ static int do_move_timer(int inventoryWindowType, Object* item, int max)
     for (;;) {
         sharedFpsLimiter.mark();
         // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
-        if (coopnet_get_role() == CoopRole::Host) {
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
             coopnet_poll();
         }
 
