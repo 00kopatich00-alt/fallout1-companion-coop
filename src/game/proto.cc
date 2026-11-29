@@ -379,6 +379,13 @@ char* proto_name(int pid)
         return critter_name(obj_dude);
     }
 
+    // Coop: a friend's character type (one per seat, with no name of its own in the game's lists: "<None>" in
+    // conversations a friend drives) is called by that friend's character name.
+    const char* friendName = coopnet_friend_name_for_pid(pid);
+    if (friendName != NULL) {
+        return const_cast<char*>(friendName);
+    }
+
     char* tapeText = proto_coop_tape_text(pid, PROTOTYPE_MESSAGE_NAME);
     if (tapeText != NULL) {
         return tapeText;
