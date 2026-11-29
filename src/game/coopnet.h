@@ -529,8 +529,13 @@ bool coopnet_vote_intercept_exit(Object* who, const struct MapTransition* transi
 bool coopnet_vote_key(int keyCode);
 // A friend: its own loot screen (looting in the background) is open.
 bool coopnet_client_loot_open();
+// A friend's own Sneak (host: is that friend's character sneaking / unseen now; friend: tell the host).
+void coopnet_note_sneak(bool on);
+bool coopnet_critter_sneaking(Object* critter);
+bool coopnet_critter_sneak_working(Object* critter);
 void coopnet_autotest_friend_loot(Object* container);
 void coopnet_autotest_loot_take_all();
+void coopnet_autotest_friend_skill(Object* target, int skill);
 
 // The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
 const char* coopnet_tr(const char* english);

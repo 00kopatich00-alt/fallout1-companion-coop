@@ -32,6 +32,7 @@
 #include "game/places.h"
 #include "game/worldmap.h"
 #include "game/combat.h"
+#include "game/combatai.h"
 #include "game/combat_defs.h"
 #include "game/coopnet.h"
 #include "game/critter.h"
@@ -695,6 +696,46 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "friend_steal_new" && w.size() >= 4) {
+        // friend_steal_new <critter pid> <item pid> <quantity>: a living character 2 hexes from the player carrying
+        // those items; the first friend uses Steal on it.
+        Object* critter = NULL;
+        Object* item = NULL;
+        if (obj_pid_new(&critter, atoi(w[1].c_str())) == -1 || critter == NULL) {
+            check_failed("friend_steal_new: no critter");
+            return true;
+        }
+        obj_move_to_tile(critter, tile_num_in_direction(obj_dude->tile, 2, 2), obj_dude->elevation, NULL);
+        if (obj_pid_new(&item, atoi(w[2].c_str())) != -1 && item != NULL) {
+            item_add_force(critter, item, atoi(w[3].c_str()));
+            obj_disconnect(item, NULL);
+        }
+        result_line("NOTE friend_steal_new: character id %d at %d", critter->id, critter->tile);
+        coopnet_autotest_friend_skill(critter, SKILL_STEAL);
+        check_passed("friend_steal_new");
+        return true;
+    }
+    if (cmd == "seen_by") {
+        // seen_by: does the nearest NPC notice the first friend's character (its sneaking counted), and from how far.
+        Object* body = coopnet_get_companion_slot(0);
+        Object* best = NULL;
+        int bestDistance = 1 << 30;
+        for (Object* o = obj_find_first_at(map_elevation); body != NULL && o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || o == body || critter_is_dead(o) || coopnet_is_companion(o)) {
+                continue;
+            }
+            int d = obj_dist(o, body);
+            if (d < bestDistance) {
+                bestDistance = d;
+                best = o;
+            }
+        }
+        if (best != NULL) {
+            result_line("NOTE seen_by: NPC pid %d at %d hexes sees the friend: %d (friend sneaking %d, unseen %d)", best->pid, bestDistance,
+                is_within_perception(best, body) ? 1 : 0, coopnet_critter_sneaking(body) ? 1 : 0, coopnet_critter_sneak_working(body) ? 1 : 0);
+        }
+        return true;
+    }
     if (cmd == "loot_take_all") {
         coopnet_autotest_loot_take_all();
         check_passed("loot_take_all");

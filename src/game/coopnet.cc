@@ -205,6 +205,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_VOTE_ASK = 92, // host -> client, a vote on leaving the map (CoopVoteAsk; seconds 0 = over)
     COOP_MSG_VOTE_ANSWER = 93, // client -> host, int32: 1 go, 0 stay
     COOP_MSG_LOOT_OPEN = 94, // host -> client, a container the friend loots in a screen of its own (CoopLootOpen)
+    COOP_MSG_SNEAK = 96, // client -> host, int32: the friend's Sneak is on (1) / off (0)
     COOP_MSG_LOOT_DONE = 95, // client -> host, what is left in it when the friend closed that screen (CoopLootDone)
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
@@ -317,7 +318,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 22; // 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 23; // 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3580,6 +3581,7 @@ bool coopnet_vote_key(int keyCode)
 // players looting at the same time never make an item twice. The host goes on playing meanwhile (looting too).
 struct CoopLootOpen {
     int32_t containerId;
+    int32_t steal; // 1: stealing from a living character (skill rolls, may be caught)
     int32_t pid;
     int32_t tile;
     int32_t elevation;
@@ -3588,17 +3590,19 @@ struct CoopLootOpen {
 
 struct CoopLootDone {
     int32_t containerId;
+    int32_t caught; // the friend was caught stealing
     CoopInventorySync contents; // what is left in the container
 };
 
 static Object* g_coopLootContainer_[kCoopMaxPeers] = COOP_PER_PEER(NULL); // host: what each friend is looting
 static CoopInventorySync g_coopLootOrig_[kCoopMaxPeers]; // host: what it held when the friend opened it
+static bool g_coopLootSteal_[kCoopMaxPeers] = COOP_PER_PEER(false); // host: that was a steal
 static bool g_coopClientLootPending = false; // friend: a loot screen to open on the next main loop pass
 static bool g_coopClientLootOpen = false; // friend: its loot screen is open
 static CoopLootOpen g_coopClientLoot;
 static Object* g_coopClientLootObj = NULL; // friend: the container its loot screen shows
 
-static bool coopnet_host_background_loot(Object* container);
+static bool coopnet_host_background_loot(Object* container, bool steal);
 static void coopnet_host_apply_loot_done(const CoopLootDone& done);
 static void coopnet_client_run_loot();
 
@@ -3625,6 +3629,22 @@ void coopnet_autotest_loot_take_all()
     }
 }
 
+// Tests: the first friend uses a skill on this (as its skilldex would).
+void coopnet_autotest_friend_skill(Object* target, int skill)
+{
+    Object* body = coopnet_get_companion_slot(0);
+    CoopSlotScope scope;
+    if (target == NULL || body == NULL || !coopnet_select_slot_of(body)) {
+        return;
+    }
+    CoopItemEvent evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.pid = target->pid;
+    evt.tile = target->tile;
+    evt.elevation = target->elevation;
+    coopnet_enqueue_companion_action(COOP_COMPANION_ACTION_SKILL, evt, skill, false);
+}
+
 void coopnet_autotest_friend_loot(Object* container)
 {
     Object* body = coopnet_get_companion_slot(0);
@@ -3638,6 +3658,59 @@ void coopnet_autotest_friend_loot(Object* container)
     evt.tile = container->tile;
     evt.elevation = container->elevation;
     coopnet_enqueue_companion_action(COOP_COMPANION_ACTION_LOOT, evt, -1, false);
+}
+
+// ---- A friend's own Sneak --------------------------------------------------------------------------------------
+// Fallout's Sneak is one switch for "the player" (the host's character): a friend sneaking changed nothing in the
+// host's world. Now each friend has its own: its game says when Sneak goes on or off, and the host rolls that
+// friend's own Sneak skill every few seconds -- NPCs see a sneaking friend from a quarter of the distance, as the
+// player.
+static bool g_coopFriendSneak_[kCoopMaxPeers] = COOP_PER_PEER(false);
+static bool g_coopFriendSneakWorking_[kCoopMaxPeers] = COOP_PER_PEER(false);
+static unsigned int g_coopFriendSneakRoll_[kCoopMaxPeers] = COOP_PER_PEER(0);
+
+void coopnet_note_sneak(bool on)
+{
+    if (g_coopRole != CoopRole::Client || g_coopConnState != CoopConnState::Connected) {
+        return;
+    }
+    int32_t value = on ? 1 : 0;
+    coopnet_send_message(g_coopPeerSocket, COOP_MSG_SNEAK, &value, sizeof(value));
+    debug_printf("\nCoop-sneak: told the host Sneak is %s\n", on ? "on" : "off");
+}
+
+static int coopnet_friend_seat_of(Object* critter)
+{
+    if (critter == NULL || g_coopRole != CoopRole::Host) {
+        return -1;
+    }
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (coopnet_get_companion_slot(slot) == critter) {
+            return slot;
+        }
+    }
+    return -1;
+}
+
+bool coopnet_critter_sneaking(Object* critter)
+{
+    int slot = coopnet_friend_seat_of(critter);
+    return slot != -1 && g_coopFriendSneak_[slot];
+}
+
+bool coopnet_critter_sneak_working(Object* critter)
+{
+    int slot = coopnet_friend_seat_of(critter);
+    if (slot == -1 || !g_coopFriendSneak_[slot]) {
+        return false;
+    }
+    unsigned int now = get_time();
+    if (g_coopFriendSneakRoll_[slot] == 0 || now - g_coopFriendSneakRoll_[slot] > 5000) {
+        g_coopFriendSneakRoll_[slot] = now;
+        g_coopFriendSneakWorking_[slot] = skill_result(critter, SKILL_SNEAK, 0, NULL) >= ROLL_SUCCESS;
+        debug_printf("\nCoop-sneak: friend %d's Sneak roll: %s\n", slot, g_coopFriendSneakWorking_[slot] ? "unseen" : "noticed");
+    }
+    return g_coopFriendSneakWorking_[slot];
 }
 
 void coopnet_chat_send(const char* text)
@@ -7645,6 +7718,14 @@ static void coopnet_poll_host_slot()
         uint16_t payloadLen;
         while (coopnet_try_recv_message(g_coopPeerSocket, &type, payload, &payloadLen)) {
             g_coopLastRecvTimeMs = coopnet_now_ms();
+            if (type == COOP_MSG_SNEAK && payloadLen == sizeof(int32_t)) {
+                int32_t value;
+                memcpy(&value, payload, sizeof(value));
+                g_coopFriendSneak_[g_coopPeerIdx] = value != 0;
+                g_coopFriendSneakRoll_[g_coopPeerIdx] = 0;
+                debug_printf("\nCoop-sneak: friend %d's Sneak is %s\n", g_coopPeerIdx, value != 0 ? "on" : "off");
+                continue;
+            }
             if (type == COOP_MSG_LOOT_DONE && payloadLen == sizeof(CoopLootDone)) {
                 CoopLootDone done;
                 memcpy(&done, payload, sizeof(done));
@@ -11160,8 +11241,8 @@ static bool coopnet_host_run_companion_screen(Object* looter, Object* container,
         return false;
     }
 
-    // Looting (not stealing): in the background -- the friend loots in its own game, the host plays on.
-    if (!steal && coopnet_host_background_loot(container)) {
+    // Looting and stealing: in the background -- the friend does it in its own game, the host plays on.
+    if (coopnet_host_background_loot(container, steal)) {
         g_coopCompanionActionBusy = false;
         return true;
     }
@@ -13981,7 +14062,7 @@ static void coopnet_give_inventory(Object* critter, const CoopInventorySync& syn
 }
 
 // Host: a friend's character reached a container -- its contents go to the friend instead of a loot screen here.
-static bool coopnet_host_background_loot(Object* container)
+static bool coopnet_host_background_loot(Object* container, bool steal)
 {
     if (container == NULL || g_coopCompanion == NULL) {
         return false;
@@ -13989,6 +14070,8 @@ static bool coopnet_host_background_loot(Object* container)
     CoopLootOpen open;
     memset(&open, 0, sizeof(open));
     open.containerId = container->id;
+    open.steal = steal ? 1 : 0;
+    g_coopLootSteal_[g_coopPeerIdx] = steal;
     open.pid = container->pid;
     open.tile = container->tile;
     open.elevation = container->elevation;
@@ -14068,7 +14151,15 @@ static void coopnet_host_apply_loot_done(const CoopLootDone& done)
             put += coopnet_move_items(g_coopCompanion, container, pid, -delta, true);
         }
     }
-    debug_printf("\nCoop-loot: friend %d done with container id %d: took %d, put in %d\n", g_coopPeerIdx, done.containerId, taken, put);
+    debug_printf("\nCoop-loot: friend %d done with container id %d: took %d, put in %d, caught %d\n", g_coopPeerIdx, done.containerId, taken, put, done.caught);
+    // Caught stealing: the one stolen from reacts to the friend's character, as to the player (its pickup script).
+    if (done.caught != 0 && g_coopLootSteal_[g_coopPeerIdx]) {
+        int sid;
+        if (obj_sid(container, &sid) != -1) {
+            scr_set_objs(sid, g_coopCompanion, NULL);
+            exec_script_proc(sid, SCRIPT_PROC_PICKUP);
+        }
+    }
     coopnet_refresh_critter_fid(g_coopCompanion);
     coopnet_host_broadcast_companion_inventory();
 }
@@ -14120,7 +14211,13 @@ static void coopnet_client_run_loot()
     Object* savedDude = obj_dude;
     obj_dude = me;
     inven_set_dude(obj_dude, obj_dude->pid);
-    loot_container(me, container);
+    inven_last_steal_caught = false;
+    if (open.steal != 0) {
+        inven_steal_container(me, container);
+    } else {
+        loot_container(me, container);
+    }
+    done.caught = inven_last_steal_caught ? 1 : 0;
     obj_dude = savedDude;
     inven_set_dude(obj_dude, obj_dude->pid);
     g_coopClientLootOpen = false;

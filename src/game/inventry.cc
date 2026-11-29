@@ -4217,6 +4217,9 @@ int loot_container(Object* a1, Object* a2)
     // NOTE: Uninline.
     inven_exit();
 
+    // Coop: whether this steal was caught (a friend stealing in its own game tells the host).
+    inven_last_steal_caught = gIsSteal && isCaughtStealing;
+
     if (gIsSteal) {
         if (isCaughtStealing) {
             if (gStealCount > 0) {
@@ -4234,6 +4237,8 @@ int loot_container(Object* a1, Object* a2)
 
     return 0;
 }
+
+bool inven_last_steal_caught = false;
 
 // 0x467658
 int inven_steal_container(Object* a1, Object* a2)

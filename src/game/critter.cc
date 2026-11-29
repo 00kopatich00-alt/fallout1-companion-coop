@@ -1351,6 +1351,10 @@ void pc_flag_off(int pc_flag)
 
     if (pc_flag == PC_FLAG_SNEAKING) {
         queue_remove_this(obj_dude, EVENT_TYPE_SNEAK);
+        // Coop: a friend's Sneak goes off -- the host keeps each friend's own.
+        if (coopnet_get_role() == CoopRole::Client) {
+            coopnet_note_sneak(false);
+        }
     }
 
     refresh_box_bar_win();
@@ -1366,6 +1370,9 @@ void pc_flag_on(int pc_flag)
 
     if (pc_flag == PC_FLAG_SNEAKING) {
         critter_sneak_check(NULL, NULL);
+        if (coopnet_get_role() == CoopRole::Client) {
+            coopnet_note_sneak(true);
+        }
     }
 
     refresh_box_bar_win();

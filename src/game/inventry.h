@@ -82,6 +82,8 @@ void inven_obj_examine_func(Object* critter, Object* item);
 void inven_action_cursor(int eventCode, int inventoryWindowType);
 int loot_container(Object* a1, Object* a2);
 int inven_steal_container(Object* a1, Object* a2);
+// Coop: the last steal was caught.
+extern bool inven_last_steal_caught;
 int move_inventory(Object* a1, int a2, Object* a3, bool a4);
 void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5);
 void container_enter(int a1, int a2);
