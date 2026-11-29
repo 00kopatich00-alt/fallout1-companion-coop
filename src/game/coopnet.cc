@@ -207,6 +207,10 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_LOOT_OPEN = 94, // host -> client, a container the friend loots in a screen of its own (CoopLootOpen)
     COOP_MSG_SNEAK = 96, // client -> host, int32: the friend's Sneak is on (1) / off (0)
     COOP_MSG_LOOT_DONE = 95, // client -> host, what is left in it when the friend closed that screen (CoopLootDone)
+    COOP_MSG_BARTER_OPEN = 97, // host -> client, a merchant the friend trades with in a screen of its own (CoopBarterOpen)
+    COOP_MSG_ABOUT_OPEN = 99, // host -> client, the friend's "tell me about" box opens in its own game
+    COOP_MSG_ABOUT_WORD = 100, // client -> host, a word typed in it, or that it was closed (CoopAboutWord)
+    COOP_MSG_BARTER_DONE = 98, // client -> host, how the merchant's goods changed in that trade (CoopBarterDone)
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
 
@@ -318,7 +322,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 23; // 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 25; // 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3612,6 +3616,51 @@ static bool g_coopClientLootPending = false; // friend: a loot screen to open on
 static bool g_coopClientLootOpen = false; // friend: its loot screen is open
 static CoopLootOpen g_coopClientLoot;
 static Object* g_coopClientLootObj = NULL; // friend: the container its loot screen shows
+
+// ---- Bartering in the background ------------------------------------------------------------------------------
+// A friend trading no longer runs the host's trade screen (which held the host's game): the host sends what the
+// merchant carries, the friend trades in a trade screen of its own game, and sends back how the merchant's goods
+// changed, item kind by item kind; the host moves the real items between the merchant and the friend's character.
+// The host plays on meanwhile; the friend's conversation (in the background) waits for the result.
+struct CoopBarterOpen {
+    int32_t merchantId;
+    int32_t pid;
+    int32_t tile;
+    int32_t elevation;
+    int32_t mod; // the conversation's barter modifier
+    int32_t reaction; // the merchant's reaction (its script lives on the host)
+    CoopInventorySync contents;
+};
+
+const int kCoopMaxBarterDeltas = 60;
+
+struct CoopBarterDone {
+    int32_t merchantId;
+    int32_t count;
+    int32_t pid[kCoopMaxBarterDeltas];
+    int32_t delta[kCoopMaxBarterDeltas]; // > 0: the merchant got that many from the friend; < 0: gave them
+};
+
+static Object* g_coopBarterMerchant_[kCoopMaxPeers] = COOP_PER_PEER(NULL); // host: whom each friend trades with
+static bool g_coopBarterWaiting_[kCoopMaxPeers] = COOP_PER_PEER(false); // host: that trade is still open
+static bool g_coopClientBarterPending = false; // friend: a trade screen to open on the next main loop pass
+static CoopBarterOpen g_coopClientBarter;
+
+// ---- "Tell me about" in the background ------------------------------------------------------------------------
+// A friend's "tell me about" box opens in the friend's own game; each word it types comes to the host, which looks
+// it up in the NPC's script (in the friend's background conversation) -- the answer reaches the friend as any reply.
+struct CoopAboutWord {
+    int32_t close; // 1: the friend closed the box
+    char text[128];
+};
+
+static bool g_coopAboutWaiting_[kCoopMaxPeers] = COOP_PER_PEER(false); // host: that friend's box is open
+static bool g_coopAboutHaveWord_[kCoopMaxPeers] = COOP_PER_PEER(false);
+static char g_coopAboutWord_[kCoopMaxPeers][128];
+static bool g_coopClientAboutPending = false; // friend: a box to open on the next main loop pass
+
+static void coopnet_host_apply_barter_done(const CoopBarterDone& done);
+static void coopnet_client_run_barter();
 
 static bool coopnet_host_background_loot(Object* container, bool steal);
 static void coopnet_host_apply_loot_done(const CoopLootDone& done);
@@ -7737,6 +7786,24 @@ static void coopnet_poll_host_slot()
                 debug_printf("\nCoop-sneak: friend %d's Sneak is %s\n", g_coopPeerIdx, value != 0 ? "on" : "off");
                 continue;
             }
+            if (type == COOP_MSG_ABOUT_WORD && payloadLen == sizeof(CoopAboutWord)) {
+                CoopAboutWord word;
+                memcpy(&word, payload, sizeof(word));
+                word.text[sizeof(word.text) - 1] = '\0';
+                if (word.close != 0) {
+                    g_coopAboutWaiting_[g_coopPeerIdx] = false;
+                } else if (g_coopAboutWaiting_[g_coopPeerIdx]) {
+                    snprintf(g_coopAboutWord_[g_coopPeerIdx], sizeof(g_coopAboutWord_[g_coopPeerIdx]), "%s", word.text);
+                    g_coopAboutHaveWord_[g_coopPeerIdx] = true;
+                }
+                continue;
+            }
+            if (type == COOP_MSG_BARTER_DONE && payloadLen == sizeof(CoopBarterDone)) {
+                CoopBarterDone done;
+                memcpy(&done, payload, sizeof(done));
+                coopnet_host_apply_barter_done(done);
+                continue;
+            }
             if (type == COOP_MSG_LOOT_DONE && payloadLen == sizeof(CoopLootDone)) {
                 CoopLootDone done;
                 memcpy(&done, payload, sizeof(done));
@@ -10147,6 +10214,11 @@ static void coopnet_poll_client()
                 id[sizeof(id) - 1] = '\0';
                 debug_printf("\nCoop: the host shares achievement %s\n", id);
                 achieve_unlock(id);
+            } else if (type == COOP_MSG_ABOUT_OPEN) {
+                g_coopClientAboutPending = true;
+            } else if (type == COOP_MSG_BARTER_OPEN && payloadLen == sizeof(CoopBarterOpen)) {
+                memcpy(&g_coopClientBarter, payload, sizeof(g_coopClientBarter));
+                g_coopClientBarterPending = true;
             } else if (type == COOP_MSG_LOOT_OPEN && payloadLen == sizeof(CoopLootOpen)) {
                 memcpy(&g_coopClientLoot, payload, sizeof(g_coopClientLoot));
                 g_coopClientLootPending = true;
@@ -14175,6 +14247,202 @@ static void coopnet_host_apply_loot_done(const CoopLootDone& done)
     coopnet_host_broadcast_companion_inventory();
 }
 
+// Host, from a friend's background conversation: the friend trades with `merchant` in its own game. False: could not.
+bool coopnet_host_background_barter(Object* companion, Object* merchant, int mod, int reaction)
+{
+    CoopSlotScope scope;
+    if (g_coopRole != CoopRole::Host || merchant == NULL || companion == NULL || !coopnet_select_slot_of(companion)
+        || g_coopConnState != CoopConnState::Connected) {
+        return false;
+    }
+    CoopBarterOpen open;
+    memset(&open, 0, sizeof(open));
+    open.merchantId = merchant->id;
+    open.pid = merchant->pid;
+    open.tile = merchant->tile;
+    open.elevation = merchant->elevation;
+    open.mod = mod;
+    open.reaction = reaction;
+    coopnet_build_inventory_snapshot(merchant, open.contents);
+    bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_BARTER_OPEN, &open, sizeof(open));
+    g_coopBarterMerchant_[g_coopPeerIdx] = sent ? merchant : NULL;
+    g_coopBarterWaiting_[g_coopPeerIdx] = sent;
+    debug_printf("\nCoop-barter: friend %d trades with merchant id %d (pid %d, %d item kinds) in the background: sent %d\n",
+        g_coopPeerIdx, open.merchantId, open.pid, open.contents.itemCount, sent ? 1 : 0);
+    return sent;
+}
+
+// Host: the friend's trade is still open (false once its result came, or the friend left).
+bool coopnet_host_barter_waiting(Object* companion)
+{
+    CoopSlotScope scope;
+    if (companion == NULL || !coopnet_select_slot_of(companion)) {
+        return false;
+    }
+    if (g_coopConnState != CoopConnState::Connected) {
+        g_coopBarterWaiting_[g_coopPeerIdx] = false;
+        g_coopBarterMerchant_[g_coopPeerIdx] = NULL;
+    }
+    return g_coopBarterWaiting_[g_coopPeerIdx];
+}
+
+static void coopnet_host_apply_barter_done(const CoopBarterDone& done)
+{
+    Object* merchant = g_coopBarterMerchant_[g_coopPeerIdx];
+    g_coopBarterMerchant_[g_coopPeerIdx] = NULL;
+    g_coopBarterWaiting_[g_coopPeerIdx] = false;
+    if (merchant == NULL || merchant->id != done.merchantId || g_coopCompanion == NULL) {
+        debug_printf("\nCoop-barter: a trade result for merchant id %d with no trade of it open here: ignored\n", done.merchantId);
+        coopnet_host_broadcast_companion_inventory();
+        return;
+    }
+    int got = 0;
+    int gave = 0;
+    int count = std::min<int>(std::max<int>(done.count, 0), kCoopMaxBarterDeltas);
+    for (int i = 0; i < count; i++) {
+        if (done.delta[i] > 0) {
+            got += coopnet_move_items(g_coopCompanion, merchant, done.pid[i], done.delta[i], true);
+        } else if (done.delta[i] < 0) {
+            gave += coopnet_move_items(merchant, g_coopCompanion, done.pid[i], -done.delta[i], false);
+        }
+    }
+    debug_printf("\nCoop-barter: friend %d done trading with merchant id %d: merchant got %d, gave %d\n", g_coopPeerIdx,
+        done.merchantId, got, gave);
+    coopnet_refresh_critter_fid(g_coopCompanion);
+    coopnet_host_broadcast_companion_inventory();
+}
+
+// Friend: the host sent a merchant to trade with -- the trade screen, in this game, on the friend's own character.
+static void coopnet_client_run_barter()
+{
+    const CoopBarterOpen& open = g_coopClientBarter;
+    Object* me = coopnet_get_view_companion();
+    Object* merchant = NULL;
+    int best = 1 << 30;
+    for (Object* o = obj_find_first_at(open.elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->pid != open.pid || o->tile == -1) {
+            continue;
+        }
+        if (o->id == open.merchantId) {
+            merchant = o;
+            break;
+        }
+        int d = tile_dist(o->tile, open.tile);
+        if (d < best) {
+            best = d;
+            merchant = o;
+        }
+    }
+    CoopBarterDone done;
+    memset(&done, 0, sizeof(done));
+    done.merchantId = open.merchantId;
+    Object* temporary = NULL;
+    if (merchant == NULL && me != NULL && obj_pid_new(&temporary, open.pid) != -1 && temporary != NULL) {
+        obj_move_to_tile(temporary, open.tile, open.elevation, NULL);
+        temporary->flags |= OBJECT_HIDDEN;
+        merchant = temporary;
+    }
+    if (me == NULL || merchant == NULL || !coopnet_client_dialogue_visual_active()) {
+        debug_printf("\nCoop-barter: the merchant (id %d pid %d) could not be shown here: no trade\n", open.merchantId, open.pid);
+        if (temporary != NULL) {
+            obj_erase_object(temporary, NULL);
+        }
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_BARTER_DONE, &done, sizeof(done));
+        return;
+    }
+    coopnet_give_inventory(merchant, open.contents);
+    debug_printf("\nCoop-barter: trading with merchant id %d here (%d item kinds)\n", open.merchantId, open.contents.itemCount);
+    // (as a loot screen: the network keeps going in it, the host's inventory updates wait until it is closed)
+    g_coopClientLootOpen = true;
+    inven_barter_reaction_override = open.reaction;
+    gdialog_client_barter(merchant, me, open.mod);
+    inven_barter_reaction_override = -1;
+    g_coopClientLootOpen = false;
+
+    std::map<int, int> before;
+    std::map<int, int> after;
+    for (int i = 0; i < open.contents.itemCount; i++) {
+        before[open.contents.items[i].pid] += open.contents.items[i].quantity;
+    }
+    Inventory* inventory = &(merchant->data.inventory);
+    for (int i = 0; i < inventory->length; i++) {
+        if (inventory->items[i].item != NULL) {
+            after[inventory->items[i].item->pid] += inventory->items[i].quantity;
+        }
+    }
+    std::set<int> pids;
+    for (const auto& entry : before) {
+        pids.insert(entry.first);
+    }
+    for (const auto& entry : after) {
+        pids.insert(entry.first);
+    }
+    for (int pid : pids) {
+        int delta = after[pid] - before[pid];
+        if (delta != 0 && done.count < kCoopMaxBarterDeltas) {
+            done.pid[done.count] = pid;
+            done.delta[done.count] = delta;
+            done.count++;
+        }
+    }
+    if (temporary != NULL) {
+        obj_erase_object(temporary, NULL);
+    }
+    bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_BARTER_DONE, &done, sizeof(done));
+    debug_printf("\nCoop-barter: done trading with merchant id %d, %d item kinds changed hands: sent %d\n", open.merchantId,
+        done.count, sent ? 1 : 0);
+}
+
+// Host, from a friend's background conversation: its "tell me about" box opens in the friend's game.
+bool coopnet_host_background_about(Object* companion)
+{
+    CoopSlotScope scope;
+    if (g_coopRole != CoopRole::Host || companion == NULL || !coopnet_select_slot_of(companion)
+        || g_coopConnState != CoopConnState::Connected) {
+        return false;
+    }
+    bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_ABOUT_OPEN, NULL, 0);
+    g_coopAboutWaiting_[g_coopPeerIdx] = sent;
+    g_coopAboutHaveWord_[g_coopPeerIdx] = false;
+    debug_printf("\nCoop-about: friend %d asks \"tell me about\" in its own game: sent %d\n", g_coopPeerIdx, sent ? 1 : 0);
+    return sent;
+}
+
+// Host: 1 = a word the friend typed (in `out`), 0 = nothing yet, -1 = the friend closed its box (or left).
+int coopnet_host_about_take(Object* companion, char* out, int size)
+{
+    CoopSlotScope scope;
+    if (companion == NULL || !coopnet_select_slot_of(companion)) {
+        return -1;
+    }
+    if (g_coopConnState != CoopConnState::Connected) {
+        g_coopAboutWaiting_[g_coopPeerIdx] = false;
+        g_coopAboutHaveWord_[g_coopPeerIdx] = false;
+    }
+    if (g_coopAboutHaveWord_[g_coopPeerIdx]) {
+        g_coopAboutHaveWord_[g_coopPeerIdx] = false;
+        snprintf(out, size, "%s", g_coopAboutWord_[g_coopPeerIdx]);
+        return 1;
+    }
+    return g_coopAboutWaiting_[g_coopPeerIdx] ? 0 : -1;
+}
+
+// Friend: a word typed in its "tell me about" box (NULL, close: the box was closed).
+void coopnet_client_about_send(const char* word, bool close)
+{
+    if (g_coopRole != CoopRole::Client || g_coopConnState != CoopConnState::Connected) {
+        return;
+    }
+    CoopAboutWord msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.close = close ? 1 : 0;
+    if (word != NULL) {
+        snprintf(msg.text, sizeof(msg.text), "%s", word);
+    }
+    coopnet_send_message(g_coopPeerSocket, COOP_MSG_ABOUT_WORD, &msg, sizeof(msg));
+    debug_printf("\nCoop-about: sent %s\n", close ? "close" : "a word");
+}
+
 // Friend: the host sent a container to loot -- its loot screen, in this game, on the friend's own character.
 static void coopnet_client_run_loot()
 {
@@ -14450,6 +14718,14 @@ void coopnet_main_tick()
     if (g_coopClientLootPending && g_coopRole == CoopRole::Client && !dialog_active()) {
         g_coopClientLootPending = false;
         coopnet_client_run_loot();
+    }
+    if (g_coopClientAboutPending && g_coopRole == CoopRole::Client) {
+        g_coopClientAboutPending = false;
+        gdialog_client_about();
+    }
+    if (g_coopClientBarterPending && g_coopRole == CoopRole::Client) {
+        g_coopClientBarterPending = false;
+        coopnet_client_run_barter();
     }
     coopnet_vote_tick();
     if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {

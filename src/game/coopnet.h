@@ -530,6 +530,12 @@ bool coopnet_vote_intercept_exit(Object* who, const struct MapTransition* transi
 bool coopnet_vote_key(int keyCode);
 // A friend: its own loot screen (looting in the background) is open.
 bool coopnet_client_loot_open();
+// Coop: a friend trading in the background (the host plays on meanwhile).
+bool coopnet_host_background_barter(Object* companion, Object* merchant, int mod, int reaction);
+bool coopnet_host_barter_waiting(Object* companion);
+bool coopnet_host_background_about(Object* companion);
+int coopnet_host_about_take(Object* companion, char* out, int size);
+void coopnet_client_about_send(const char* word, bool close);
 // A friend's own Sneak (host: is that friend's character sneaking / unseen now; friend: tell the host).
 void coopnet_note_sneak(bool on);
 bool coopnet_critter_sneaking(Object* critter);

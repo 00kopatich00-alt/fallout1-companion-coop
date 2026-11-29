@@ -64,9 +64,14 @@ namespace fallout {
 // "tell me about" and the review screen come to the front for their time (the friend watches the host's screen
 // for those).
 bool gdialog_in_background();
+// The conversation's background process (head_bk: the switch to the trade screen and back, the talking head) runs
+// in the host's main loop, not in the fiber: it belongs to the background conversation all the same.
+static bool gdHeadBkBackground = false;
+// The friend's own "tell me about" box is open (see gdialog_client_about()).
+static bool gdClientAboutActive = false;
 static bool gdialog_bg_ui()
 {
-    return gdialog_in_background();
+    return gdialog_in_background() || gdHeadBkBackground;
 }
 #define map_disable_bk_processes_for_screen() (gdialog_bg_ui() ? false : map_disable_bk_processes_for_screen())
 #define map_enable_bk_processes() (gdialog_bg_ui() ? (void)0 : map_enable_bk_processes())
@@ -225,6 +230,7 @@ static void talk_to_blend_table_exit();
 static int about_init();
 static void about_exit();
 static void about_loop();
+static void about_loop_remote(Object* asker);
 static int about_process_input(int input);
 static void about_update_display(unsigned char should_redraw);
 static void about_clear_display(unsigned char should_redraw);
@@ -1996,6 +2002,10 @@ void coopnet_client_apply_dialogue_visual_state(int replyListId, int replyMsgId,
     // gdialog_setup_speech()). Falls back to the text already placed
     // above when the id is one of the literal-text sentinels (-1/-2/-4).
     gDialogProcessUpdate();
+    // (the friend's "tell me about" box is open: the answer shows above it, as on the host)
+    if (gdClientAboutActive) {
+        gdialog_unhide_reply();
+    }
 }
 
 // Client puppet dialogue: the option buttons report hover (1200+i) / unhover
@@ -2126,6 +2136,24 @@ static int gDialogProcess()
             if (dialogue_switch_mode == 3) {
                 dialogue_state = 4;
 
+                // Coop: a friend's conversation in the background: the friend trades in its own game (the host
+                // plays on); this conversation waits for the result.
+                Object* coopBgTrader = coopnet_dialogue_driver_companion();
+                if (gdialog_in_background() && coopBgTrader != NULL
+                    && coopnet_host_background_barter(coopBgTrader, dialog_target, gdBarterMod, reaction_get(dialog_target))) {
+                    while (coopnet_host_barter_waiting(coopBgTrader)) {
+                        gdialog_background_yield();
+                    }
+                    int v5 = dialogue_state;
+                    talk_to_destroy_barter_win();
+                    dialogue_state = v5;
+                    if (v5 == 4) {
+                        dialogue_switch_mode = 1;
+                        dialogue_state = 1;
+                    }
+                    continue;
+                }
+
                 // Coop: a client-driven barter is the COMPANION's trade -- its
                 // inventory, not the host character's -- and the client sees
                 // and operates the host's real trade screen (remote screen).
@@ -2164,9 +2192,15 @@ static int gDialogProcess()
             }
 
             if (dialogue_switch_mode == 6) {
-                coopnet_remote_begin();
-                about_loop();
-                coopnet_remote_end();
+                // Coop: a friend's background conversation: the box is in the friend's game, the host plays on.
+                Object* coopBgAsker = coopnet_dialogue_driver_companion();
+                if (gdialog_in_background() && coopBgAsker != NULL && coopnet_host_background_about(coopBgAsker)) {
+                    about_loop_remote(coopBgAsker);
+                } else {
+                    coopnet_remote_begin();
+                    about_loop();
+                    coopnet_remote_end();
+                }
             } else if (keyCode == KEY_LOWERCASE_B) {
                 talk_to_pressed_barter(-1, -1);
             } else if (keyCode == KEY_LOWERCASE_A) {
@@ -2880,9 +2914,51 @@ static void gDialogRefreshOptionsRect(int win, Rect* drawRect)
         destWidth);
 }
 
+// Coop, friend: a trade the host sent (the friend's conversation runs on the host): its trade screen, here, in place
+// of the conversation window, on the friend's own character; the conversation window comes back afterwards.
+void gdialog_client_barter(Object* merchant, Object* me, int mod)
+{
+    if (!g_coopClientDialogueVisualActive || merchant == NULL || me == NULL) {
+        return;
+    }
+    Object* savedTarget = dialog_target;
+    Object* savedDude = obj_dude;
+    dialog_target = merchant;
+    gdialog_hide();
+    talk_to_destroy_dialogue_win();
+    if (talk_to_create_barter_win() == 0) {
+        obj_dude = me;
+        inven_set_dude(obj_dude, obj_dude->pid);
+        barter_inventory(dialogueWindow, merchant, peon_table_obj, barterer_table_obj, mod);
+        dialogue_barter_cleanup_tables();
+        obj_dude = savedDude;
+        inven_set_dude(obj_dude, obj_dude->pid);
+    }
+    talk_to_destroy_barter_win();
+    talk_to_create_dialogue_win();
+    gdialog_unhide();
+    dialogue_switch_mode = 0;
+    dialogue_state = 1;
+    dialog_target = savedTarget;
+    gDialogProcessUpdate();
+}
+
 // 0x43FC14
 static void head_bk()
 {
+    struct HeadBkBackground {
+        bool saved;
+        HeadBkBackground()
+            : saved(gdHeadBkBackground)
+        {
+            gdHeadBkBackground = gdFiberActive && !gdFiberForeground;
+        }
+        ~HeadBkBackground()
+        {
+            gdHeadBkBackground = saved;
+        }
+    } headBkBackground;
+
     // 0x5051AC
     static int loop_cnt = -1;
 
@@ -4778,6 +4854,74 @@ static void about_loop()
     gDialogProcessReply();
 }
 
+// Coop, friend: "tell me about" in a background conversation: the box is here, each word goes to the host (the
+// NPC's script is there), the answer comes back as a reply.
+
+void gdialog_client_about()
+{
+    if (!g_coopClientDialogueVisualActive) {
+        coopnet_client_about_send(NULL, true);
+        return;
+    }
+    gdialog_hide();
+    if (about_init() != 0) {
+        gdialog_unhide();
+        coopnet_client_about_send(NULL, true);
+        return;
+    }
+    gdClientAboutActive = true;
+    beginTextInput();
+    while (1) {
+        sharedFpsLimiter.mark();
+        coopnet_poll();
+        if (!g_coopClientDialogueVisualActive) {
+            break;
+        }
+        if (about_process_input(get_input()) == -1) {
+            break;
+        }
+        int typed;
+        while ((typed = text_input_take()) != -1) {
+            about_process_input(-1000 - typed);
+        }
+        renderPresent();
+        sharedFpsLimiter.throttle();
+    }
+    endTextInput();
+    gdClientAboutActive = false;
+    about_exit();
+    if (g_coopClientDialogueVisualActive) {
+        gdialog_unhide();
+    }
+    coopnet_client_about_send(NULL, true);
+}
+
+// Coop, host: the friend's "tell me about" box is in the friend's game: its words are looked up here.
+static void about_loop_remote(Object* asker)
+{
+    if (about_init() != 0) {
+        return;
+    }
+    char word[128];
+    int got;
+    while ((got = coopnet_host_about_take(asker, word, sizeof(word))) != -1) {
+        if (got == 1) {
+            debug_printf("\nCoop-about: the friend asks about '%s'\n", word);
+            snprintf(about_input_string, 127, "%s", word);
+            about_input_index = static_cast<int>(strlen(about_input_string));
+            about_process_string();
+            coopnet_dialogue_sync_tick();
+        }
+        gdialog_background_yield();
+    }
+    about_exit();
+    strcpy(dialogBlock.replyText, about_restore_string);
+    dialogue_switch_mode = 0;
+    talk_to_create_dialogue_win();
+    gdialog_unhide();
+    gDialogProcessReply();
+}
+
 // 0x44267C
 static int about_process_input(int input)
 {
@@ -4795,7 +4939,15 @@ static int about_process_input(int input)
         }
         break;
     case KEY_RETURN:
-        about_process_string();
+        if (gdClientAboutActive) {
+            // Coop: the friend's box: the word goes to the host, which looks it up.
+            about_input_string[about_input_index] = '\0';
+            coopnet_client_about_send(about_input_string, false);
+            about_reset_string();
+            about_update_display(1);
+        } else {
+            about_process_string();
+        }
         break;
     case KEY_ESCAPE:
         if (gdialog_speech_playing == 1) {

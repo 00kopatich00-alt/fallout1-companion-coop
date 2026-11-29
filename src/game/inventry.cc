@@ -4239,6 +4239,7 @@ int loot_container(Object* a1, Object* a2)
 }
 
 bool inven_last_steal_caught = false;
+int inven_barter_reaction_override = -1;
 
 // 0x467658
 int inven_steal_container(Object* a1, Object* a2)
@@ -4795,7 +4796,7 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
     inven_set_mouse(INVENTORY_WINDOW_CURSOR_HAND);
 
     int modifier;
-    int npcReactionValue = reaction_get(a2);
+    int npcReactionValue = inven_barter_reaction_override >= 0 ? inven_barter_reaction_override : reaction_get(a2);
     int npcReactionType = reaction_to_level(npcReactionValue);
     switch (npcReactionType) {
     case NPC_REACTION_BAD:

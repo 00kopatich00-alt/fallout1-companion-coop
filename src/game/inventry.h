@@ -84,6 +84,8 @@ int loot_container(Object* a1, Object* a2);
 int inven_steal_container(Object* a1, Object* a2);
 // Coop: the last steal was caught.
 extern bool inven_last_steal_caught;
+// Coop: a friend's trade screen: the merchant's reaction as the host knows it (-1: none, ask the merchant).
+extern int inven_barter_reaction_override;
 int move_inventory(Object* a1, int a2, Object* a3, bool a4);
 void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5);
 void container_enter(int a1, int a2);

@@ -15,6 +15,8 @@ bool gdialog_background_start(Object* target);
 void gdialog_background_tick();
 bool gdialog_background_active();
 bool gdialog_in_background();
+void gdialog_client_barter(Object* merchant, Object* me, int mod);
+void gdialog_client_about();
 extern bool dialog_target_is_party;
 extern int dialogue_head;
 extern int dialogue_scr_id;

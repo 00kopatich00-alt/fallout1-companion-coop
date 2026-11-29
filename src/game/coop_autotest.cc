@@ -696,6 +696,12 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "about" && coopnet_get_role() == CoopRole::Client) {
+        // A friend presses the conversation's "Tell me about" button.
+        coopnet_on_client_dialogue_command(3);
+        check_passed("about");
+        return true;
+    }
     if (cmd == "friend_steal_new" && w.size() >= 4) {
         // friend_steal_new <critter pid> <item pid> <quantity>: a living character 2 hexes from the player carrying
         // those items; the first friend uses Steal on it.
@@ -1388,10 +1394,20 @@ void execute_line(const std::string& rawLine, uint32_t now)
         queue_click(atoi(w[1].c_str()), atoi(w[2].c_str()), button != 0 ? button : MOUSE_STATE_LEFT_BUTTON_DOWN, twice);
         g_waitUntil = now + 300;
     } else if (cmd == "drag" && w.size() >= 5) {
-        g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
+        // drag x1 y1 x2 y2 [holdMs]: the button held that long before the move and again before the release
+        // (an inventory drag needs a few frames of a held button: a hidden, low-priority game draws few).
+        uint32_t hold = static_cast<uint32_t>(w.size() >= 6 ? atoi(w[5].c_str()) : 150);
+        int x1 = atoi(w[1].c_str());
+        int y1 = atoi(w[2].c_str());
+        int x2 = atoi(w[3].c_str());
+        int y2 = atoi(w[4].c_str());
+        g_steps.push_back({ 0, STEP_MOUSE_MOVE, x1, y1 });
         g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 }); // 1: held until released
-        g_steps.push_back({ 150, STEP_MOUSE_MOVE, atoi(w[3].c_str()), atoi(w[4].c_str()) });
-        g_steps.push_back({ 200, STEP_MOUSE_BUTTONS, 0, 0 });
+        if (w.size() >= 6) {
+            g_steps.push_back({ hold, STEP_MOUSE_MOVE, (x1 + x2) / 2, (y1 + y2) / 2 });
+        }
+        g_steps.push_back({ hold, STEP_MOUSE_MOVE, x2, y2 });
+        g_steps.push_back({ w.size() >= 6 ? hold : 200u, STEP_MOUSE_BUTTONS, 0, 0 });
     } else if (cmd == "shot" && w.size() >= 2) {
         if (save_screenshot(w[1])) {
             result_line("SHOT %s.bmp", w[1].c_str());
