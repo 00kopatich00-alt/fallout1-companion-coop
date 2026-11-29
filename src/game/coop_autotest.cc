@@ -695,6 +695,19 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "editor_floor" && w.size() >= 2) {
+        // editor_floor <picture> [mix]: the editor's GROUND tab with that floor picked (PLACE tool).
+        mapedit_test_pick_floor(atoi(w[1].c_str()), w.size() >= 3 && w[2] == "mix");
+        check_passed("editor_floor " + w[1]);
+        return true;
+    }
+    if (cmd == "hold" && w.size() >= 3) {
+        // hold <shift|ctrl|alt> <on|off>: the key counts as held (Shift+drag in the editor...).
+        int code = w[1] == "shift" ? SDL_SCANCODE_LSHIFT : (w[1] == "ctrl" ? SDL_SCANCODE_LCTRL : SDL_SCANCODE_LALT);
+        keys[code] = w[2] == "on" ? KEY_STATE_DOWN : KEY_STATE_UP;
+        check_passed("hold " + w[1] + " " + w[2]);
+        return true;
+    }
     if (cmd == "my_walk" && w.size() >= 2) {
         // my_walk <hexes>: a friend clicks that many hexes to the left of its own character (it walks there).
         Object* me = coopnet_get_view_companion();
