@@ -908,6 +908,31 @@ int map_load(char* file_name)
 
     // Coop: merchants restock, companions get their levels (improve.cc).
     if (rc == 0) {
+        // Coop: stray hex cursors (the red outline under the mouse) saved into a map -- the 1997 demo's own map
+        // has three, and saves made there carried them into every version -- go; only the game's own stays.
+        if (obj_mouse_flat != NULL) {
+            int strays = 0;
+            for (int elevation = 0; elevation < ELEVATION_COUNT; elevation++) {
+                Object* stray;
+                do {
+                    stray = NULL;
+                    for (Object* o = obj_find_first_at(elevation); o != NULL; o = obj_find_next_at()) {
+                        if (o != obj_mouse_flat && o != obj_mouse && (o->fid & 0xFFFFFF) == (obj_mouse_flat->fid & 0xFFFFFF)) {
+                            stray = o;
+                            break;
+                        }
+                    }
+                    if (stray != NULL) {
+                        stray->flags &= ~(OBJECT_NO_REMOVE | OBJECT_NO_SAVE);
+                        obj_erase_object(stray, NULL);
+                        strays++;
+                    }
+                } while (stray != NULL);
+            }
+            if (strays > 0) {
+                debug_printf("\nCoop-map: removed %d stray hex cursor(s) saved in %s\n", strays, map_data.name);
+            }
+        }
         improve_map_entered();
         // Coop: Improvements > SURVIVAL -- a town has water.
         survival_map_entered();
