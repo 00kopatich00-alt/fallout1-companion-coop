@@ -2256,6 +2256,17 @@ const char* coopnet_friend_name(Object* obj)
     return NULL;
 }
 
+const char* coopnet_friend_name_for_pid(int pid)
+{
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        Object* body = g_coopCompanion_[slot];
+        if (body != NULL && body->pid == pid) {
+            return g_coopCompanionName_[slot];
+        }
+    }
+    return NULL;
+}
+
 bool coopnet_is_friend_character(Object* obj)
 {
     return obj != NULL && (coopnet_is_companion(obj) || (g_coopRole == CoopRole::Client && coopnet_is_mirror_pid(obj->pid)));
