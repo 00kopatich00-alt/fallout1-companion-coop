@@ -9,6 +9,7 @@
 #include "game/automap.h"
 #include "game/combat.h"
 #include "game/coopnet.h"
+#include "game/display.h"
 #include "game/critter.h"
 #include "game/elevator.h"
 #include "game/endgame.h"
@@ -1016,9 +1017,17 @@ int scripts_check_state()
     if ((scriptState.requests & SCRIPT_REQUEST_DIALOG) != 0) {
         // Coop: a friend's conversation is going on in the background -- one at a time (the engine has one), so
         // this one waits for it.
+        static bool toldWaiting = false;
         if (gdialog_background_active()) {
+            // (said once: the conversation starts by itself when the friend's is over)
+            if (!toldWaiting && coopnet_dialogue_driver_companion() == NULL) {
+                static char text[] = "A friend is still talking to someone: your conversation starts when theirs is over.";
+                display_print(text);
+                toldWaiting = true;
+            }
             return 0;
         }
+        toldWaiting = false;
         scriptState.requests &= ~SCRIPT_REQUEST_DIALOG;
         // Coop: a friend's conversation: in the background, the host plays on.
         if (coopnet_dialogue_driver_companion() != NULL && gdialog_background_start(scriptState.dialogTarget)) {
