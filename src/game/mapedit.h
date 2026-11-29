@@ -24,6 +24,8 @@ void mapedit_draw_markers(unsigned char* buf, int pitch, Rect* rect);
 // Build scripts: a set from the walls/scenery in a hex box (returns how many); a set placed at a tile.
 int mapedit_set_from_box(const char* name, int x0, int y0, int x1, int y1);
 void mapedit_place_set_at(const char* name, int tile);
+// Tests: the GROUND tab with floor picture `index` picked (PLACE tool); mix: the MIX brush.
+void mapedit_test_pick_floor(int index, bool mix);
 
 } // namespace fallout
 
