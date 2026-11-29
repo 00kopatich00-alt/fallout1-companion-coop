@@ -566,6 +566,10 @@ void game_exit()
 // 0x43B748
 int game_handle_input(int eventCode, bool isInCombatMode)
 {
+    // Coop: Y / N answer a vote on leaving the map.
+    if (coopnet_vote_key(eventCode)) {
+        return 0;
+    }
     // Coop: while the host's screen is shown to this client (remote screen),
     // its input belongs to that screen -- forwarded by the frame hook -- and
     // must not also act on the client's own game.

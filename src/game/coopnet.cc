@@ -202,6 +202,8 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_HANDOVER = 87, // host -> client, "I'm leaving now": the first in the succession carries on hosting
     COOP_MSG_ACHIEVEMENT = 91, // host -> client, char[32]: an achievement every player gets (the story's end...)
     COOP_MSG_SKILL_DONE = 82, // host -> client, the friend's character just used a skill with success (int32 skill) -- for the skill achievements
+    COOP_MSG_VOTE_ASK = 92, // host -> client, a vote on leaving the map (CoopVoteAsk; seconds 0 = over)
+    COOP_MSG_VOTE_ANSWER = 93, // client -> host, int32: 1 go, 0 stay
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
 
@@ -313,7 +315,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 20; // 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 21; // 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3367,6 +3369,206 @@ static void coopnet_chat_relay(const CoopChat& chat, int exceptSlot)
         g_coopPeerIdx = slot;
         coopnet_send_message(g_coopPeerSocket, COOP_MSG_CHAT, &chat, sizeof(chat));
     }
+}
+
+// ---- Voting on leaving the map --------------------------------------------------------------------------------
+// In co-op, stepping on an exit grid asks everyone first: "Name wants to go to Place. Y = go, N = stay". Everyone
+// agreeing (or not answering in 20 s) takes the party; one "no" keeps it here and the one who stepped on the exit
+// steps back off it. Fights skip the vote (getting out of one must stay instant).
+struct CoopVoteAsk {
+    int32_t seconds; // 0: the vote is over
+    char text[120];
+};
+
+static bool coopnet_exit_grid_at(int tile, int elevation);
+
+static void coopnet_vote_print(const char* text)
+{
+    char line[160];
+    snprintf(line, sizeof(line), "%s", text);
+    display_print(line);
+}
+
+static const unsigned int kCoopVoteMs = 20000;
+static bool g_coopVoteActive = false;
+static MapTransition g_coopVoteTransition;
+static Object* g_coopVoteInitiator = NULL;
+static int g_coopVoteAnswer[1 + kCoopMaxPeers]; // -1 no answer yet, 0 no, 1 yes (0: the host, 1 + seat: a friend)
+static bool g_coopVoteSeat[1 + kCoopMaxPeers]; // who takes part
+static unsigned int g_coopVoteStart = 0;
+static bool g_coopVoteBypass = false;
+static bool g_coopClientVoteOpen = false; // a friend: the host asked and we have not answered
+
+static void coopnet_vote_tell_all(int seconds, const char* text)
+{
+    CoopVoteAsk ask;
+    memset(&ask, 0, sizeof(ask));
+    ask.seconds = seconds;
+    snprintf(ask.text, sizeof(ask.text), "%s", text);
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopPeerSocket_[slot] != COOP_INVALID_SOCKET && g_coopVoteSeat[1 + slot]) {
+            coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_VOTE_ASK, &ask, sizeof(ask));
+        }
+    }
+}
+
+static const char* coopnet_vote_place(const MapTransition* t)
+{
+    if (t->map < 0) {
+        return coopnet_tr("the world map");
+    }
+    char* name = map_get_short_name(t->map);
+    return name != NULL && name[0] != '\0' ? name : coopnet_tr("another place");
+}
+
+bool coopnet_vote_intercept_exit(Object* who, const MapTransition* transition)
+{
+    if (g_coopVoteBypass || g_coopRole != CoopRole::Host || isInCombat()) {
+        return false;
+    }
+    if (g_coopVoteActive) {
+        return true; // one vote at a time; this step waits for it
+    }
+    int voters = 0;
+    for (int i = 0; i < 1 + kCoopMaxPeers; i++) {
+        g_coopVoteSeat[i] = false;
+        g_coopVoteAnswer[i] = -1;
+    }
+    g_coopVoteSeat[0] = true;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        Object* body = coopnet_get_companion_slot(slot);
+        if (body != NULL && g_coopPeerSocket_[slot] != COOP_INVALID_SOCKET && coopnet_world_slot_ready(slot)) {
+            g_coopVoteSeat[1 + slot] = true;
+            voters++;
+            if (body == who) {
+                g_coopVoteAnswer[1 + slot] = 1;
+            }
+        }
+    }
+    if (voters == 0) {
+        return false; // nobody else to ask
+    }
+    if (who == obj_dude) {
+        g_coopVoteAnswer[0] = 1;
+    }
+    g_coopVoteActive = true;
+    g_coopVoteTransition = *transition;
+    g_coopVoteInitiator = who;
+    g_coopVoteStart = get_time();
+    char text[120];
+    snprintf(text, sizeof(text), coopnet_tr("%s wants to go to %s. Y = go, N = stay (20 s)."), critter_name(who), coopnet_vote_place(transition));
+    if (g_coopVoteAnswer[0] == -1) {
+        coopnet_vote_print(text);
+    } else {
+        char waiting[120];
+        snprintf(waiting, sizeof(waiting), coopnet_tr("Asking the others whether to go to %s..."), coopnet_vote_place(transition));
+        coopnet_vote_print(waiting);
+    }
+    coopnet_vote_tell_all(20, text);
+    debug_printf("\nCoop-vote: %s wants to go to map %d (%s); %d friend(s) asked\n", critter_name(who), transition->map,
+        coopnet_vote_place(transition), voters);
+    return true;
+}
+
+static void coopnet_vote_finish(bool go, const char* why)
+{
+    g_coopVoteActive = false;
+    coopnet_vote_tell_all(0, why);
+    coopnet_vote_print(why);
+    debug_printf("\nCoop-vote: %s\n", why);
+    if (go) {
+        g_coopVoteBypass = true;
+        map_leave_map(&g_coopVoteTransition);
+        g_coopVoteBypass = false;
+    } else if (g_coopVoteInitiator != NULL && g_coopVoteInitiator->tile != -1) {
+        // Back off the exit: two steps the way it came (opposite its facing), the nearer one if the far one is
+        // taken -- off the grid, so walking back onto it is a real walk (and asks again).
+        Object* who = g_coopVoteInitiator;
+        int back = tile_num_in_direction(who->tile, (who->rotation + 3) % 6, 2);
+        if (back == -1 || obj_blocking_at(who, back, who->elevation) != NULL || coopnet_exit_grid_at(back, who->elevation)) {
+            back = tile_num_in_direction(who->tile, (who->rotation + 3) % 6, 1);
+        }
+        if (back != -1 && obj_blocking_at(who, back, who->elevation) == NULL) {
+            Rect rect;
+            register_clear(who);
+            obj_move_to_tile(who, back, who->elevation, &rect);
+            tile_refresh_rect(&rect, who->elevation);
+        }
+        // A friend's next click on the same exit is a new walk (not "already heading there").
+        if (who != obj_dude) {
+            CoopSlotScope scope;
+            if (coopnet_select_slot_of(who)) {
+                g_coopLastCommandedTile[0] = -1;
+            }
+        }
+    }
+    g_coopVoteInitiator = NULL;
+}
+
+static void coopnet_vote_tick()
+{
+    if (!g_coopVoteActive) {
+        return;
+    }
+    if (g_coopRole != CoopRole::Host || isInCombat()) {
+        g_coopVoteActive = false;
+        return;
+    }
+    bool allYes = true;
+    for (int i = 0; i < 1 + kCoopMaxPeers; i++) {
+        if (!g_coopVoteSeat[i]) {
+            continue;
+        }
+        if (i > 0 && g_coopPeerSocket_[i - 1] == COOP_INVALID_SOCKET) {
+            continue; // left meanwhile
+        }
+        if (g_coopVoteAnswer[i] == 0) {
+            char why[120];
+            const char* name = i == 0 ? critter_name(obj_dude) : critter_name(coopnet_get_companion_slot(i - 1));
+            snprintf(why, sizeof(why), coopnet_tr("%s wants to stay: the party stays here."), name != NULL ? name : "?");
+            coopnet_vote_finish(false, why);
+            return;
+        }
+        if (g_coopVoteAnswer[i] != 1) {
+            allYes = false;
+        }
+    }
+    if (allYes || get_time() - g_coopVoteStart >= kCoopVoteMs) {
+        coopnet_vote_finish(true, allYes ? coopnet_tr("Everyone agreed: the party moves on.") : coopnet_tr("No answer from some: the party moves on."));
+    }
+}
+
+static void coopnet_vote_answer(int voterIndex, bool yes)
+{
+    if (!g_coopVoteActive || voterIndex < 0 || voterIndex >= 1 + kCoopMaxPeers || !g_coopVoteSeat[voterIndex]) {
+        return;
+    }
+    g_coopVoteAnswer[voterIndex] = yes ? 1 : 0;
+    debug_printf("\nCoop-vote: voter %d says %s\n", voterIndex, yes ? "yes" : "no");
+    coopnet_vote_tick();
+}
+
+// Y / N while a vote is open (the host's own, or a friend's -- sent to the host). True: the key was the vote.
+bool coopnet_vote_key(int keyCode)
+{
+    bool yes = keyCode == 'y' || keyCode == 'Y';
+    bool no = keyCode == 'n' || keyCode == 'N';
+    if (!yes && !no) {
+        return false;
+    }
+    if (g_coopRole == CoopRole::Host && g_coopVoteActive && g_coopVoteAnswer[0] == -1) {
+        coopnet_vote_print(yes ? coopnet_tr("You vote to go.") : coopnet_tr("You vote to stay."));
+        coopnet_vote_answer(0, yes);
+        return true;
+    }
+    if (g_coopRole == CoopRole::Client && g_coopClientVoteOpen) {
+        int32_t value = yes ? 1 : 0;
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_VOTE_ANSWER, &value, sizeof(value));
+        g_coopClientVoteOpen = false;
+        coopnet_vote_print(yes ? coopnet_tr("You vote to go.") : coopnet_tr("You vote to stay."));
+        return true;
+    }
+    return false;
 }
 
 void coopnet_chat_send(const char* text)
@@ -7374,6 +7576,12 @@ static void coopnet_poll_host_slot()
         uint16_t payloadLen;
         while (coopnet_try_recv_message(g_coopPeerSocket, &type, payload, &payloadLen)) {
             g_coopLastRecvTimeMs = coopnet_now_ms();
+            if (type == COOP_MSG_VOTE_ANSWER && payloadLen == sizeof(int32_t)) {
+                int32_t value;
+                memcpy(&value, payload, sizeof(value));
+                coopnet_vote_answer(1 + g_coopPeerIdx, value != 0);
+                continue;
+            }
             if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
                 // A friend's chat line: shown here and passed on to the other friends.
                 CoopChat chat;
@@ -9770,6 +9978,13 @@ static void coopnet_poll_client()
                 id[sizeof(id) - 1] = '\0';
                 debug_printf("\nCoop: the host shares achievement %s\n", id);
                 achieve_unlock(id);
+            } else if (type == COOP_MSG_VOTE_ASK && payloadLen == sizeof(CoopVoteAsk)) {
+                CoopVoteAsk ask;
+                memcpy(&ask, payload, sizeof(ask));
+                ask.text[sizeof(ask.text) - 1] = '\0';
+                g_coopClientVoteOpen = ask.seconds > 0;
+                coopnet_vote_print(ask.text);
+                debug_printf("\nCoop-vote: the host says: %s\n", ask.text);
             } else if (type == COOP_MSG_CHAT && payloadLen == sizeof(CoopChat)) {
                 CoopChat chat;
                 memcpy(&chat, payload, sizeof(chat));
@@ -13885,6 +14100,7 @@ static void coopnet_host_spread_party()
 void coopnet_main_tick()
 {
     coopnet_host_spread_party();
+    coopnet_vote_tick();
     if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {
         g_coopTakeoverPending = false;
         if (ls_world_load(true) != 1) {

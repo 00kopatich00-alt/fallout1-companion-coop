@@ -523,6 +523,10 @@ void coopnet_chat_send(const char* text);
 
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
+// Voting on leaving the map (co-op): true = a vote holds this exit for now.
+struct MapTransition;
+bool coopnet_vote_intercept_exit(Object* who, const struct MapTransition* transition);
+bool coopnet_vote_key(int keyCode);
 
 // The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
 const char* coopnet_tr(const char* english);
