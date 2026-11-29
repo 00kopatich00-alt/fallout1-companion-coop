@@ -567,7 +567,7 @@ static std::string mapedit_picked_name()
 #define MAPEDIT_CELL_COLUMNS 3
 #define MAPEDIT_MAX_CELLS 48
 #define MAPEDIT_BUTTON_HEIGHT 17
-#define MAPEDIT_BUTTON_ROWS 4
+#define MAPEDIT_BUTTON_ROWS 5
 #define MAPEDIT_BUTTON_COLUMNS 3
 
 #define MAPEDIT_CELL_EVENT 0x6000
@@ -608,6 +608,7 @@ enum {
     BUTTON_PLAY,
     BUTTON_WORLD,
     BUTTON_ROOF,
+    BUTTON_HELP,
     BUTTON_COUNT,
 };
 
@@ -616,6 +617,7 @@ static const char* const mapedit_button_labels[BUTTON_COUNT] = {
     "EXIT", "ROPE", "FIND", "NPC", "FAV+", "SET+",
     "BRUSH", "FILL", "UNDO", "DEL", "LIGHT", "MUSIC",
     "MAPS", "NEW", "SAVE", "PLAY", "WORLD", "ROOF",
+    "HELP",
 };
 
 // Two pages of buttons (3 wide columns, labels in full): the everyday tools, and MORE... for the rest.
@@ -626,13 +628,15 @@ static const int mapedit_button_pages[2][MAPEDIT_BUTTON_SLOTS] = {
     // The everyday ones.
     { BUTTON_PLACE, BUTTON_ERASE, BUTTON_MOVE,
         BUTTON_TURN, BUTTON_SELECT, BUTTON_NPC,
-        BUTTON_UNDO, BUTTON_SAVE, BUTTON_PLAY,
-        BUTTON_MAPS, BUTTON_NEW, BUTTON_PAGE },
+        BUTTON_BRUSH, BUTTON_FILL, BUTTON_UNDO,
+        BUTTON_SAVE, BUTTON_PLAY, BUTTON_MAPS,
+        BUTTON_NEW, BUTTON_HELP, BUTTON_PAGE },
     // MORE... (ROPE and FIND are gone from the panel: too rarely needed to cost a button)
     { BUTTON_START, BUTTON_EXIT, BUTTON_WORLD,
-        BUTTON_FILL, BUTTON_BRUSH, BUTTON_ROOF,
-        BUTTON_LIGHT, BUTTON_MUSIC, BUTTON_DELETE,
-        BUTTON_FAV, BUTTON_SET, BUTTON_PAGE },
+        BUTTON_ROOF, BUTTON_LIGHT, BUTTON_MUSIC,
+        BUTTON_DELETE, BUTTON_FAV, BUTTON_SET,
+        -1, -1, -1,
+        BUTTON_HELP, -1, BUTTON_PAGE },
 };
 static int mapedit_button_page = 0;
 
@@ -661,6 +665,7 @@ static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "PLAY: play-test the map (the world runs); the EDIT button brings the editor back.",
     "WORLD: put this map on the world map (again: it moves there). Ctrl+WORLD: take it off. On a game map: ORIGINAL - throw your copy away.",
     "ROOF: floors or roofs: the FLOOR tab's pictures paint the roof while this is on (yellow). Click again: floors.",
+    "HELP: how to use the editor, step by step (also F1).",
 };
 
 static int mapedit_panel = -1;
@@ -2635,6 +2640,10 @@ static void mapedit_button(int button)
         break;
     case BUTTON_SET:
         mapedit_save_set();
+        break;
+    case BUTTON_HELP:
+        main_menu_help_open(7);
+        tile_refresh_display();
         break;
     case BUTTON_BRUSH:
         if (keys[SDL_SCANCODE_LSHIFT] != KEY_STATE_UP || keys[SDL_SCANCODE_RSHIFT] != KEY_STATE_UP) {
