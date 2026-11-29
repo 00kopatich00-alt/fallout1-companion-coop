@@ -249,6 +249,9 @@ static bool gdDialogTurnMouseOff = false;
 
 // 0x505014
 Object* dialog_target = NULL;
+// Coop: the hit points of the one talked to when the conversation began (-1: not a critter) -- someone hurting
+// or killing them meanwhile (the other players keep moving now) cuts the conversation short.
+static int gdTargetStartHp = -1;
 
 // 0x505018
 int dialogue_scr_id = -1;
@@ -742,6 +745,7 @@ void gdialog_enter(Object* target, int a2)
 
     dialog_state_fix = 1;
     dialog_target = target;
+    gdTargetStartHp = target != NULL && FID_TYPE(target->fid) == OBJ_TYPE_CRITTER ? target->data.critter.hp : -1;
     dialogue_just_started = 1;
 
     // Coop: the whole visible conversation (every NPC line and options
@@ -1923,6 +1927,19 @@ static int gDialogProcess()
         keyCode = coopnet_dialogue_filter_input(keyCode);
         if (gdialog_autotest_leave) {
             gdialog_autotest_leave = false;
+            keyCode = COOP_DIALOGUE_LEAVE_KEY;
+        }
+
+        // Coop: the one talked to was hurt or killed meanwhile (another player attacked them): the conversation
+        // is over. The attack itself starts the fight, and the one hit turns on whoever hit them.
+        if (gdTargetStartHp >= 0 && dialog_target != NULL && coopnet_get_role() != CoopRole::None
+            && (critter_is_dead(dialog_target) || dialog_target->data.critter.hp < gdTargetStartHp)) {
+            char text[160];
+            snprintf(text, sizeof(text), "%s", critter_is_dead(dialog_target) ? coopnet_tr("The conversation ends: they are dead.") : coopnet_tr("The conversation is cut short: they were attacked!"));
+            display_print(text);
+            debug_printf("\nCoop: conversation cut short (target hp %d of %d at the start, dead %d)\n", dialog_target->data.critter.hp,
+                gdTargetStartHp, critter_is_dead(dialog_target) ? 1 : 0);
+            gdTargetStartHp = -1;
             keyCode = COOP_DIALOGUE_LEAVE_KEY;
         }
 

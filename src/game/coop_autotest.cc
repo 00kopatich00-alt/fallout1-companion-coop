@@ -695,6 +695,16 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "hurt_talker" && w.size() >= 2) {
+        // hurt_talker <hit points>: whoever the conversation is with loses that many (as if another player hit them).
+        if (dialog_target != NULL && FID_TYPE(dialog_target->fid) == OBJ_TYPE_CRITTER) {
+            critter_adjust_hits(dialog_target, -atoi(w[1].c_str()));
+            check_passed("hurt_talker " + w[1]);
+        } else {
+            check_failed("hurt_talker: no conversation");
+        }
+        return true;
+    }
     if (cmd == "editor_floor" && w.size() >= 2) {
         // editor_floor <picture> [mix]: the editor's GROUND tab with that floor picked (PLACE tool).
         mapedit_test_pick_floor(atoi(w[1].c_str()), w.size() >= 3 && w[2] == "mix");
