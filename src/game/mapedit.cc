@@ -100,7 +100,13 @@ static int mapedit_type = OBJ_TYPE_SCENERY;
 static int mapedit_index[MAPEDIT_TYPES] = { 1, 1, 1, 1, 1, 1 };
 static std::string mapedit_set_picked;
 static int mapedit_tool = TOOL_PLACE;
-static int mapedit_brush = 1; // floor brush: 1, 3 or 5 squares across
+static int mapedit_brush = 1; // floor brush: 1, 3, 5 or 9 squares across
+// MIX: the brush paints random pictures of the picked floor's family (brick01..brick11...) for a natural look.
+static bool mapedit_brush_mix = false;
+// Shift+drag with a floor: the square the box started on (-1: none) -- the whole box is painted on release.
+static int mapedit_floor_box_start = -1;
+static int mapedit_floor_box_x = 0; // where on the screen the box started
+static int mapedit_floor_box_y = 0;
 static Object* mapedit_last = NULL;
 static std::string mapedit_search;
 static std::string mapedit_help;
@@ -643,7 +649,7 @@ static const char* const mapedit_button_help[BUTTON_COUNT] = {
     "NPC: click a character: its CHARACTER window (name, looks, team, gear, DIALOGUE). Ctrl+click: a new one. Shift+click: lying, then dead.",
     "FAV+: the picked object goes into the FAVS tab (again: out of it).",
     "SET+: the selection (SELECT) is kept as a set, named by the FIND text (e.g. TENT) - in the SETS tab.",
-    "BRUSH: how many floor squares a click paints: 1, 3x3 or 5x5.",
+    "BRUSH: how many floor squares a click paints: 1, 3x3, 5x5 or 9x9. Shift+click: MIX (random pictures of the same floor). Shift+drag on the map: a whole box.",
     "FILL: the whole map gets the picked floor (or roof).",
     "UNDO: takes back the last action - a click, a drag, a paste, a delete, a move, a turn (Ctrl+Z). Ctrl+Y: redo.",
     "DEL: removes the selected objects (SELECT first).",
@@ -867,7 +873,7 @@ static void mapedit_panel_draw()
         std::string label = button == BUTTON_PAGE ? (mapedit_button_page == 0 ? "MORE..." : "BACK") : mapedit_button_labels[button];
         if (button == BUTTON_BRUSH) {
             char text[16];
-            snprintf(text, sizeof(text), "BRUSH %d", mapedit_brush);
+            snprintf(text, sizeof(text), mapedit_brush_mix ? "BRUSH %d MIX" : "BRUSH %d", mapedit_brush);
             label = text;
         }
         // On a game map WORLD has nothing to do (only maps of your own go on the world map): it turns into
@@ -1003,9 +1009,102 @@ static int mapedit_mouse_tile()
     return tile_num(x, y, map_elevation);
 }
 
+// The pictures of the picked floor's family: same name without its number (brick01..brick11 -> "brick").
+static const std::vector<int>& mapedit_floor_family(int picture)
+{
+    static int familyOf = -1;
+    static std::vector<int> family;
+    if (familyOf == picture) {
+        return family;
+    }
+    familyOf = picture;
+    family.clear();
+    auto stem = [](std::string name) {
+        while (!name.empty() && isdigit(static_cast<unsigned char>(name.back()))) {
+            name.pop_back();
+        }
+        for (char& c : name) {
+            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        }
+        return name;
+    };
+    std::string mine = stem(mapedit_name_of(OBJ_TYPE_TILE, picture));
+    int count = mapedit_count_of(OBJ_TYPE_TILE);
+    for (int index = 2; index <= count && !mine.empty(); index++) {
+        if (stem(mapedit_name_of(OBJ_TYPE_TILE, index)) == mine) {
+            family.push_back(index);
+        }
+    }
+    if (family.empty()) {
+        family.push_back(picture);
+    }
+    return family;
+}
+
+// The picture a square gets: the picked one, or with MIX one of its family at random.
+static int mapedit_floor_picture(bool clear)
+{
+    if (clear) {
+        return 1;
+    }
+    int picture = mapedit_index[OBJ_TYPE_TILE] & 0xFFF;
+    if (!mapedit_brush_mix) {
+        return picture;
+    }
+    const std::vector<int>& family = mapedit_floor_family(picture);
+    return family[rand() % family.size()];
+}
+
+static void mapedit_set_square(int column, int row, int picture)
+{
+    if (column < 0 || column >= 100 || row < 0 || row >= 100) {
+        return;
+    }
+    int* square = &(square_data[map_elevation].field_0[row * 100 + column]);
+    if (mapedit_roof) {
+        *square = (*square & ~(0xFFF << 16)) | (picture << 16);
+    } else {
+        *square = (*square & ~0xFFF) | picture;
+    }
+}
+
+// Shift+drag with a floor: every square whose middle is inside the box dragged on the screen (from where the
+// drag started to the mouse) -- the box the player sees, not one along the diagonal square grid.
+static void mapedit_paint_floor_box(int fromX, int fromY, bool clear)
+{
+    int x;
+    int y;
+    mouse_get_position(&x, &y);
+    int left = std::min(fromX, x);
+    int right = std::max(fromX, x);
+    int top = std::min(fromY, y);
+    int bottom = std::max(fromY, y);
+    int painted = 0;
+    for (int index = 0; index < SQUARE_GRID_SIZE; index++) {
+        int sx;
+        int sy;
+        if (mapedit_roof) {
+            square_coord_roof(index, &sx, &sy, map_elevation);
+        } else {
+            square_coord(index, &sx, &sy, map_elevation);
+        }
+        // A floor picture is 80 x 36: its middle.
+        int cx = sx + 40;
+        int cy = sy + 18;
+        if (cx >= left && cx <= right && cy >= top && cy <= bottom) {
+            mapedit_set_square(index % 100, index / 100, mapedit_floor_picture(clear));
+            painted++;
+        }
+    }
+    tile_refresh_display();
+    char text[120];
+    snprintf(text, sizeof(text), mapedit_brush_mix ? "Editor: %d floor squares painted in the box, mixed." : "Editor: %d floor squares painted in the box.", painted);
+    mapedit_say(text);
+}
+
 // Floors (or roofs): the picked picture -- or the blank one (1) to clear -- on the squares under the mouse
-// (a square is 2x2 hexes; the brush paints 1, 3x3 or 5x5 of them). A square's low 16 bits are its floor, the
-// high 16 its roof.
+// (a square is 2x2 hexes; the brush paints 1, 3x3, 5x5 or 9x9 of them). A square's low 16 bits are its floor,
+// the high 16 its roof.
 static void mapedit_paint_floor(bool clear)
 {
     int x;
@@ -1015,23 +1114,12 @@ static void mapedit_paint_floor(bool clear)
     if (squareTile < 0 || squareTile >= SQUARE_GRID_SIZE) {
         return;
     }
-    int picture = clear ? 1 : (mapedit_index[OBJ_TYPE_TILE] & 0xFFF);
     int half = mapedit_brush / 2;
     int column = squareTile % 100;
     int row = squareTile / 100;
     for (int dy = -half; dy <= half; dy++) {
         for (int dx = -half; dx <= half; dx++) {
-            int c = column + dx;
-            int r = row + dy;
-            if (c < 0 || c >= 100 || r < 0 || r >= 100) {
-                continue;
-            }
-            int* square = &(square_data[map_elevation].field_0[r * 100 + c]);
-            if (mapedit_roof) {
-                *square = (*square & ~(0xFFF << 16)) | (picture << 16);
-            } else {
-                *square = (*square & ~0xFFF) | picture;
-            }
+            mapedit_set_square(column + dx, row + dy, mapedit_floor_picture(clear));
         }
     }
     if (mapedit_roof) {
@@ -1051,14 +1139,8 @@ static void mapedit_fill_floor()
         mapedit_say("Editor: FILL paints the picked floor everywhere - pick a floor (FLOOR tab) first.");
         return;
     }
-    int picture = mapedit_index[OBJ_TYPE_TILE] & 0xFFF;
-    int* squares = square_data[map_elevation].field_0;
     for (int index = 0; index < SQUARE_GRID_SIZE; index++) {
-        if (mapedit_roof) {
-            squares[index] = (squares[index] & ~(0xFFF << 16)) | (picture << 16);
-        } else {
-            squares[index] = (squares[index] & ~0xFFF) | picture;
-        }
+        mapedit_set_square(index % 100, index / 100, mapedit_floor_picture(false));
     }
     tile_refresh_display();
 }
@@ -2439,6 +2521,14 @@ static bool mapedit_handle_mouse()
         } else if (first) {
             switch (mapedit_tool) {
             case TOOL_PLACE:
+                if (shift && mapedit_type == OBJ_TYPE_TILE) {
+                    // Shift+drag a floor: a box, painted whole when the button comes up.
+                    mapedit_floor_box_start = 1;
+                    mapedit_floor_box_x = x;
+                    mapedit_floor_box_y = y;
+                    mapedit_say("Editor: drag the box and let go - the whole box gets the floor.");
+                    break;
+                }
                 mapedit_undo_begin(); // the whole drag is one action (ended on release)
                 mapedit_drag_group = true;
                 mapedit_place();
@@ -2481,7 +2571,7 @@ static bool mapedit_handle_mouse()
             }
         } else if (tile != -1 && tile != mapedit_paint_tile && mapedit_paint_tile != -1) {
             // Dragging: a row of objects (not sets), floor painting, erasing along.
-            if (mapedit_tool == TOOL_PLACE && mapedit_type != -1) {
+            if (mapedit_tool == TOOL_PLACE && mapedit_type != -1 && mapedit_floor_box_start < 0) {
                 mapedit_place();
                 mapedit_paint_tile = tile;
             } else if (mapedit_tool == TOOL_ERASE) {
@@ -2495,6 +2585,10 @@ static bool mapedit_handle_mouse()
     }
     if (leftUp) {
         leftPressed = false;
+        if (mapedit_floor_box_start >= 0) {
+            mapedit_paint_floor_box(mapedit_floor_box_x, mapedit_floor_box_y, false);
+            mapedit_floor_box_start = -1;
+        }
         if (mapedit_drag_group) {
             mapedit_drag_group = false;
             mapedit_undo_end();
@@ -2543,7 +2637,13 @@ static void mapedit_button(int button)
         mapedit_save_set();
         break;
     case BUTTON_BRUSH:
-        mapedit_brush = mapedit_brush == 1 ? 3 : (mapedit_brush == 3 ? 5 : 1);
+        if (keys[SDL_SCANCODE_LSHIFT] != KEY_STATE_UP || keys[SDL_SCANCODE_RSHIFT] != KEY_STATE_UP) {
+            mapedit_brush_mix = !mapedit_brush_mix;
+            mapedit_say(mapedit_brush_mix ? "Editor: MIX on - the brush paints random pictures of the picked floor's family."
+                                          : "Editor: MIX off - the brush paints the picked picture.");
+        } else {
+            mapedit_brush = mapedit_brush == 1 ? 3 : (mapedit_brush == 3 ? 5 : (mapedit_brush == 5 ? 9 : 1));
+        }
         break;
     case BUTTON_FILL:
         mapedit_fill_floor();
@@ -2600,6 +2700,15 @@ static void mapedit_button(int button)
     mapedit_panel_draw();
 }
 
+void mapedit_test_pick_floor(int index, bool mix)
+{
+    mapedit_type = OBJ_TYPE_TILE;
+    mapedit_index[OBJ_TYPE_TILE] = index;
+    mapedit_tool = TOOL_PLACE;
+    mapedit_brush_mix = mix;
+    mapedit_show_brush();
+}
+
 bool mapedit_handle_key(int eventCode)
 {
     if (eventCode == KEY_CTRL_E || eventCode == MAPEDIT_BACK_EVENT) {
@@ -2620,6 +2729,26 @@ bool mapedit_handle_key(int eventCode)
         main_menu_help_open(7);
         tile_refresh_display();
         return true;
+    }
+
+    // The mouse wheel over the panel turns its pages (1620 floor pictures were 135 clicks on NEXT).
+    if ((mouse_get_buttons() & MOUSE_EVENT_WHEEL) != 0) {
+        int wheelX;
+        int wheelY;
+        mouseGetWheel(&wheelX, &wheelY);
+        int mx;
+        int my;
+        mouse_get_position(&mx, &my);
+        if (wheelY != 0 && win_get_top_win(mx, my) != display_win) {
+            int page = std::max(mapedit_panel_cells, 1);
+            if (wheelY > 0) {
+                mapedit_first = std::max(0, mapedit_first - page);
+            } else if (mapedit_first + page < (int)mapedit_entries.size()) {
+                mapedit_first += page;
+            }
+            mapedit_panel_draw();
+            return true;
+        }
     }
 
     // -1 (nothing happened) too: a drag whose release was missed still has to end.
