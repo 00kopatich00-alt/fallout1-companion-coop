@@ -1014,7 +1014,16 @@ int scripts_check_state()
     }
 
     if ((scriptState.requests & SCRIPT_REQUEST_DIALOG) != 0) {
+        // Coop: a friend's conversation is going on in the background -- one at a time (the engine has one), so
+        // this one waits for it.
+        if (gdialog_background_active()) {
+            return 0;
+        }
         scriptState.requests &= ~SCRIPT_REQUEST_DIALOG;
+        // Coop: a friend's conversation: in the background, the host plays on.
+        if (coopnet_dialogue_driver_companion() != NULL && gdialog_background_start(scriptState.dialogTarget)) {
+            return 0;
+        }
         gdialog_enter(scriptState.dialogTarget, 0);
     }
 

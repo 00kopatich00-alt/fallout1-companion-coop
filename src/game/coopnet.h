@@ -142,6 +142,7 @@ bool coopnet_is_companion(Object* obj);
 // on a friend's PC its own and the other friends' (from the host). NULL for
 // everyone else.
 const char* coopnet_friend_name(Object* obj);
+const char* coopnet_friend_name_for_pid(int pid);
 
 // The other players' character names in this session (everyone in the player list but this PC's own
 // character), joined for a sentence: "Anna", "Anna and Max", "Anna, Max and Bob" ("and" given). Empty

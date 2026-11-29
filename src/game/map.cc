@@ -1,3 +1,5 @@
+#include "game/display.h"
+#include "game/gdialog.h"
 #include "game/map.h"
 #include "game/coopcontent.h"
 #include "game/gamemode.h"
@@ -1345,6 +1347,14 @@ void map_reset_transition_state()
 int map_leave_map(MapTransition* transition)
 {
     if (transition == NULL) {
+        return -1;
+    }
+
+    // Coop: not while a friend's conversation is going on in the background (it is in the middle of an NPC's
+    // script on this map).
+    if (gdialog_background_active() && !gdialog_in_background()) {
+        static char text[] = "Wait - a friend is still talking to someone here.";
+        display_print(text);
         return -1;
     }
 

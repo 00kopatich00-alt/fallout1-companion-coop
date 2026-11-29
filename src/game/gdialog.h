@@ -10,6 +10,11 @@ namespace fallout {
 extern unsigned char* light_BlendTable;
 extern unsigned char* dark_BlendTable;
 extern Object* dialog_target;
+// Coop: a friend's conversation in the background (the host plays on meanwhile).
+bool gdialog_background_start(Object* target);
+void gdialog_background_tick();
+bool gdialog_background_active();
+bool gdialog_in_background();
 extern bool dialog_target_is_party;
 extern int dialogue_head;
 extern int dialogue_scr_id;

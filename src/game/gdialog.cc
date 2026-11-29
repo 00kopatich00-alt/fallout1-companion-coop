@@ -50,8 +50,40 @@
 #include "plib/gnw/rect.h"
 #include "plib/gnw/svga.h"
 #include "plib/gnw/text.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace fallout {
+
+// ---- A friend's conversation in the background (Windows) ------------------------------------------------------
+// A friend's conversation runs on the host (the NPC's script is here), but in a fiber of its own: each pass of its
+// answer loop it gives the host's game a turn (the host walks, fights, loots meanwhile) and goes on the next frame.
+// Its windows are made hidden (the friend sees the conversation in its own game) and the screen-wide things a
+// conversation does -- pausing the world, taking the mouse, scrolling to the NPC, the music -- are skipped. Barter,
+// "tell me about" and the review screen come to the front for their time (the friend watches the host's screen
+// for those).
+bool gdialog_in_background();
+static bool gdialog_bg_ui()
+{
+    return gdialog_in_background();
+}
+#define map_disable_bk_processes_for_screen() (gdialog_bg_ui() ? false : map_disable_bk_processes_for_screen())
+#define map_enable_bk_processes() (gdialog_bg_ui() ? (void)0 : map_enable_bk_processes())
+#define gmouse_disable(flags) (gdialog_bg_ui() ? (void)0 : gmouse_disable(flags))
+#define gmouse_enable() (gdialog_bg_ui() ? (void)0 : gmouse_enable())
+#define gmouse_disable_scrolling() (gdialog_bg_ui() ? (void)0 : gmouse_disable_scrolling())
+#define gmouse_enable_scrolling() (gdialog_bg_ui() ? (void)0 : gmouse_enable_scrolling())
+#define tile_scroll_to(tile, flags) (gdialog_bg_ui() ? 0 : tile_scroll_to(tile, flags))
+#define tile_set_center(tile, flags) (gdialog_bg_ui() ? 0 : tile_set_center(tile, flags))
+#define gsound_background_pause() (gdialog_bg_ui() ? (void)0 : gsound_background_pause())
+#define gsound_background_unpause() (gdialog_bg_ui() ? (void)0 : gsound_background_unpause())
+#define gsound_background_stop() (gdialog_bg_ui() ? (void)0 : gsound_background_stop())
+#define gsound_background_volume_get_set(volume) (gdialog_bg_ui() ? (volume) : gsound_background_volume_get_set(volume))
+#define gsound_background_volume_set(volume) (gdialog_bg_ui() ? (void)0 : gsound_background_volume_set(volume))
+#define win_add(x, y, width, height, color, flags) win_add(x, y, width, height, color, (flags) | (gdialog_bg_ui() ? WINDOW_HIDDEN : 0))
+#define win_show(win) (gdialog_bg_ui() ? (void)0 : win_show(win))
+
 
 #define GAME_DIALOG_WINDOW_WIDTH 640
 #define GAME_DIALOG_WINDOW_HEIGHT 480
@@ -604,6 +636,125 @@ int gdialog_exit()
 }
 
 // 0x43DE18
+// ---- The fiber (see the top of the file) ----
+static bool gdFiberActive = false;
+static bool gdFiberDone = false;
+static bool gdFiberForeground = false;
+static Object* gdFiberTarget = NULL;
+static Object* gdFiberHostDude = NULL;
+static Object* gdFiberDialogDude = NULL;
+#ifdef _WIN32
+static LPVOID gdFiberMain = NULL;
+static LPVOID gdFiberDialog = NULL;
+
+static void CALLBACK gdialog_fiber_proc(LPVOID)
+{
+    gdialog_enter(gdFiberTarget, 0);
+    gdFiberDone = true;
+    for (;;) {
+        SwitchToFiber(gdFiberMain);
+    }
+}
+#endif
+
+bool gdialog_in_background()
+{
+#ifdef _WIN32
+    return gdFiberActive && !gdFiberForeground && gdFiberDialog != NULL && GetCurrentFiber() == gdFiberDialog;
+#else
+    return false;
+#endif
+}
+
+bool gdialog_background_active()
+{
+    return gdFiberActive;
+}
+
+// The main loop: a friend's conversation, in the background. False: it could not (it runs the old way).
+bool gdialog_background_start(Object* target)
+{
+#ifdef _WIN32
+    if (gdFiberActive || target == NULL) {
+        return false;
+    }
+    if (gdFiberMain == NULL) {
+        gdFiberMain = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(NULL);
+        if (gdFiberMain == NULL) {
+            return false;
+        }
+    }
+    gdFiberDialog = CreateFiber(8 * 1024 * 1024, gdialog_fiber_proc, NULL);
+    if (gdFiberDialog == NULL) {
+        return false;
+    }
+    gdFiberTarget = target;
+    gdFiberHostDude = obj_dude;
+    gdFiberDialogDude = NULL;
+    gdFiberActive = true;
+    gdFiberDone = false;
+    gdFiberForeground = false;
+    debug_printf("\nCoop-talk: a friend's conversation runs in the background (the host plays on)\n");
+    gdialog_background_tick();
+    return true;
+#else
+    (void)target;
+    return false;
+#endif
+}
+
+// The main loop, every pass: the friend's conversation goes on until it waits for the friend again.
+void gdialog_background_tick()
+{
+#ifdef _WIN32
+    if (!gdFiberActive) {
+        return;
+    }
+    if (!gdFiberDone) {
+        if (gdFiberDialogDude != NULL) {
+            obj_dude = gdFiberDialogDude;
+            inven_set_dude(obj_dude, obj_dude->pid);
+        }
+        SwitchToFiber(gdFiberDialog);
+    }
+    if (gdFiberDone) {
+        DeleteFiber(gdFiberDialog);
+        gdFiberDialog = NULL;
+        gdFiberActive = false;
+        gdFiberDone = false;
+        obj_dude = gdFiberHostDude;
+        inven_set_dude(obj_dude, obj_dude->pid);
+        debug_printf("\nCoop-talk: the friend's background conversation is over\n");
+    }
+#endif
+}
+
+// The friend's conversation (in its fiber) waits for the next frame; the host's game has its turn meanwhile.
+static void gdialog_background_yield()
+{
+#ifdef _WIN32
+    gdFiberDialogDude = obj_dude;
+    obj_dude = gdFiberHostDude;
+    inven_set_dude(obj_dude, obj_dude->pid);
+    SwitchToFiber(gdFiberMain);
+    // (gdialog_background_tick() made the friend's character the player again before switching back)
+#endif
+}
+
+// Barter, "tell me about", the review screen: in front, the old way, for their time.
+struct GdialogForeground {
+    bool saved;
+    GdialogForeground()
+        : saved(gdFiberForeground)
+    {
+        gdFiberForeground = true;
+    }
+    ~GdialogForeground()
+    {
+        gdFiberForeground = saved;
+    }
+};
+
 bool dialog_active()
 {
     return dialog_state_fix != 0;
@@ -1919,7 +2070,13 @@ static int gDialogProcess()
 
         coopnet_dialogue_sync_tick();
 
-        int keyCode = get_input();
+        int keyCode;
+        if (gdialog_in_background()) {
+            gdialog_background_yield();
+            keyCode = -1;
+        } else {
+            keyCode = get_input();
+        }
 
         // Coop: while the client drives this conversation the host only
         // watches -- its own input is dropped and the client's pick is fed in
@@ -1982,9 +2139,12 @@ static int gDialogProcess()
                     // barter opened the host's inventory).
                     inven_set_dude(obj_dude, obj_dude->pid);
                 }
-                coopnet_remote_begin();
-                barter_inventory(dialogueWindow, dialog_target, peon_table_obj, barterer_table_obj, gdBarterMod);
-                coopnet_remote_end();
+                {
+                    GdialogForeground foreground;
+                    coopnet_remote_begin();
+                    barter_inventory(dialogueWindow, dialog_target, peon_table_obj, barterer_table_obj, gdBarterMod);
+                    coopnet_remote_end();
+                }
                 if (coopSavedDude != NULL) {
                     obj_dude = coopSavedDude;
                     inven_set_dude(obj_dude, obj_dude->pid);
@@ -2967,6 +3127,7 @@ static void talk_to_scroll_subwin(int win, int a2, unsigned char* a3, unsigned c
 // 0x440100
 static int gdialog_review()
 {
+    GdialogForeground foreground;
     int win;
 
     if (gdialog_review_init(&win) == -1) {
@@ -4583,6 +4744,7 @@ static void about_exit()
 // 0x4425F8
 static void about_loop()
 {
+    GdialogForeground foreground;
     if (about_init() != 0) {
         return;
     }
