@@ -697,6 +697,22 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "hexes") {
+        // hexes: how many hex-cursor objects (the red outline under the mouse) are on the map -- there must be one.
+        int count = 0;
+        int fid = obj_mouse_flat != NULL ? obj_mouse_flat->fid : -1;
+        for (int elevation = 0; elevation < ELEVATION_COUNT; elevation++) {
+            for (Object* o = obj_find_first_at(elevation); o != NULL; o = obj_find_next_at()) {
+                if ((o->fid & 0xFFFFFF) == (fid & 0xFFFFFF)) {
+                    result_line("NOTE hex cursor object %p tile %d elevation %d hidden %d %s", (void*)o, o->tile, elevation,
+                        (o->flags & OBJECT_HIDDEN) != 0 ? 1 : 0, o == obj_mouse_flat ? "(the current one)" : "(LEFT OVER)");
+                    count++;
+                }
+            }
+        }
+        result_line("NOTE hexes: %d", count);
+        return true;
+    }
     if (cmd == "language" && w.size() >= 2) {
         // language <english|russian>: switched as the settings screen switches it (all text again at once).
         config_set_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, w[1].c_str());
