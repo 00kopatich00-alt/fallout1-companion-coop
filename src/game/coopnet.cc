@@ -3946,6 +3946,45 @@ void coopnet_elevator_screen_end()
 // coopnet_host_check_map_transition()'s elevation-only branch, which never
 // touches the companion -- it only exists to tell the client to re-center its
 // camera, not to relocate anyone).
+// An exit grid on that tile (stepping there would take the character to another map).
+static bool coopnet_exit_grid_at(int tile, int elevation)
+{
+    for (Object* o = obj_find_first_at(elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->tile == tile && o->pid >= 0x5000010 && o->pid <= 0x5000017) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The nearest free tile around `center` for `who` (already standing on the map): not blocked, not an exit
+// grid, and a short walk from the centre (its side of any wall). The centre itself when nothing is free.
+static int coopnet_free_tile_near(Object* who, int center, int elevation)
+{
+    for (int distance = 1; distance <= 4; distance++) {
+        for (int step = 0; step < 6 * distance; step++) {
+            // The ring at this distance: start in one direction, walk its six sides.
+            int side = step / distance;
+            int along = step % distance;
+            int candidate = tile_num_in_direction(center, side, distance);
+            if (candidate != -1 && along > 0) {
+                candidate = tile_num_in_direction(candidate, (side + 2) % 6, along);
+            }
+            if (candidate == -1 || !hexGridTileIsValid(candidate)) {
+                continue;
+            }
+            if (obj_blocking_at(who, candidate, elevation) != NULL || coopnet_exit_grid_at(candidate, elevation)) {
+                continue;
+            }
+            int steps = make_path(who, center, candidate, NULL, 0);
+            if (steps > 0 && steps <= distance + 2) {
+                return candidate;
+            }
+        }
+    }
+    return center;
+}
+
 void coopnet_host_move_companion_with_dude()
 {
     COOP_EACH_PEER(coopnet_host_move_companion_with_dude());
@@ -3954,7 +3993,13 @@ void coopnet_host_move_companion_with_dude()
     }
     register_clear(g_coopCompanion);
     Rect rect;
+    // Beside the player, never on top of him or of another friend (in random encounters everyone stood in one
+    // hex and had to spend action points to step apart).
     obj_move_to_tile(g_coopCompanion, obj_dude->tile, obj_dude->elevation, &rect);
+    int freeTile = coopnet_free_tile_near(g_coopCompanion, obj_dude->tile, obj_dude->elevation);
+    if (freeTile != obj_dude->tile) {
+        obj_move_to_tile(g_coopCompanion, freeTile, obj_dude->elevation, &rect);
+    }
     obj_set_rotation(g_coopCompanion, obj_dude->rotation, &rect);
     tile_refresh_rect(&rect, obj_dude->elevation);
 }
@@ -13797,8 +13842,49 @@ void coopnet_server_adopt_player()
 
 // The main loop: the friend taking over loads the world here (a load is safe only between frames), and a
 // friend following the new host starts connecting once it had a moment.
+// Host, about once a second: two players standing in one hex (random encounters, map changes, elevators
+// put everybody on the player's tile) -- the friend steps aside to the nearest free hex, so nobody has to
+// spend action points walking out of the others.
+static void coopnet_host_spread_party()
+{
+    static unsigned int lastCheck = 0;
+    unsigned int now = get_time();
+    if (g_coopRole != CoopRole::Host || obj_dude == NULL || obj_dude->tile == -1 || now - lastCheck < 1000) {
+        return;
+    }
+    lastCheck = now;
+    Object* players[1 + COOP_MAX_FRIENDS];
+    int count = 0;
+    players[count++] = obj_dude;
+    for (int slot = 0; slot < COOP_MAX_FRIENDS; slot++) {
+        Object* body = coopnet_get_companion_slot(slot);
+        if (body != NULL && body->tile != -1 && body->elevation == obj_dude->elevation && !critter_is_dead(body)) {
+            players[count++] = body;
+        }
+    }
+    for (int a = 1; a < count; a++) {
+        Object* friendBody = players[a];
+        bool stacked = false;
+        for (int b = 0; b < count && !stacked; b++) {
+            stacked = b != a && players[b]->tile == friendBody->tile;
+        }
+        if (!stacked || anim_busy(friendBody)) {
+            continue;
+        }
+        int freeTile = coopnet_free_tile_near(friendBody, friendBody->tile, friendBody->elevation);
+        if (freeTile != friendBody->tile) {
+            Rect rect;
+            register_clear(friendBody);
+            obj_move_to_tile(friendBody, freeTile, friendBody->elevation, &rect);
+            tile_refresh_rect(&rect, friendBody->elevation);
+            debug_printf("\nCoop-spread: a friend's character stood on another player's hex; moved to %d\n", freeTile);
+        }
+    }
+}
+
 void coopnet_main_tick()
 {
+    coopnet_host_spread_party();
     if (g_coopTakeoverPending && g_coopRole == CoopRole::None) {
         g_coopTakeoverPending = false;
         if (ls_world_load(true) != 1) {

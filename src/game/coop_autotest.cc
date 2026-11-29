@@ -695,6 +695,27 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "stack_friend") {
+        // stack_friend: the first friend's character is put on the player's own hex (as random encounters did).
+        Object* body = coopnet_get_companion_slot(0);
+        if (body == NULL) {
+            check_failed("stack_friend: no friend");
+        } else {
+            Rect rect;
+            obj_move_to_tile(body, obj_dude->tile, obj_dude->elevation, &rect);
+            result_line("NOTE stack_friend: friend on tile %d (the player's)", obj_dude->tile);
+            check_passed("stack_friend");
+        }
+        return true;
+    }
+    if (cmd == "friend_tile") {
+        // friend_tile: where the first friend's character stands, and whether that is the player's hex.
+        Object* body = coopnet_get_companion_slot(0);
+        if (body != NULL) {
+            result_line("NOTE friend_tile %d, player %d, %s", body->tile, obj_dude->tile, body->tile == obj_dude->tile ? "STACKED" : "apart");
+        }
+        return true;
+    }
     if (cmd == "hexes") {
         // hexes: how many hex-cursor objects (the red outline under the mouse) are on the map -- there must be one.
         int count = 0;
