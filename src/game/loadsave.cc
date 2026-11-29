@@ -999,6 +999,40 @@ int SaveGame(int mode)
     return rc;
 }
 
+// Coop: the save's picture shrunk by averaging the colours each of its pixels covers (the game kept one
+// pixel in three, so fine repeating lines -- corrugated roofs, fences -- came out as stripes and noise).
+static void ls_thumbnail_scale(unsigned char* src, int srcWidth, int srcHeight, int srcPitch, unsigned char* dest, int destWidth, int destHeight, int destPitch)
+{
+    unsigned char* palette = getSystemPalette();
+    for (int y = 0; y < destHeight; y++) {
+        int sy0 = y * srcHeight / destHeight;
+        int sy1 = std::max(sy0 + 1, (y + 1) * srcHeight / destHeight);
+        for (int x = 0; x < destWidth; x++) {
+            int sx0 = x * srcWidth / destWidth;
+            int sx1 = std::max(sx0 + 1, (x + 1) * srcWidth / destWidth);
+            int r = 0;
+            int g = 0;
+            int b = 0;
+            int n = 0;
+            for (int sy = sy0; sy < sy1; sy++) {
+                const unsigned char* row = src + sy * srcPitch;
+                for (int sx = sx0; sx < sx1; sx++) {
+                    const unsigned char* rgb = palette + row[sx] * 3;
+                    r += rgb[0];
+                    g += rgb[1];
+                    b += rgb[2];
+                    n++;
+                }
+            }
+            // 6-bit palette values -> the 5-bit colour lookup.
+            r = (r / n) >> 1;
+            g = (g / n) >> 1;
+            b = (b / n) >> 1;
+            dest[y * destPitch + x] = colorTable[(r << 10) | (g << 5) | b];
+        }
+    }
+}
+
 // 0x46E6C8
 static int QuickSnapShot()
 {
@@ -1025,7 +1059,7 @@ static int QuickSnapShot()
     unsigned char* windowBuf = win_get_buf(display_win)
         + isoWindowWidth * (isoWindowHeight - ORIGINAL_ISO_WINDOW_HEIGHT) / 2
         + (isoWindowWidth - ORIGINAL_ISO_WINDOW_WIDTH) / 2;
-    cscale(windowBuf,
+    ls_thumbnail_scale(windowBuf,
         ORIGINAL_ISO_WINDOW_WIDTH,
         ORIGINAL_ISO_WINDOW_HEIGHT,
         isoWindowWidth,
@@ -1518,7 +1552,7 @@ static int LSGameStart(int windowType)
         unsigned char* windowBuf = win_get_buf(display_win)
             + isoWindowWidth * (isoWindowHeight - ORIGINAL_ISO_WINDOW_HEIGHT) / 2
             + (isoWindowWidth - ORIGINAL_ISO_WINDOW_WIDTH) / 2;
-        cscale(windowBuf,
+        ls_thumbnail_scale(windowBuf,
             ORIGINAL_ISO_WINDOW_WIDTH,
             ORIGINAL_ISO_WINDOW_HEIGHT,
             isoWindowWidth,
