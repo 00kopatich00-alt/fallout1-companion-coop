@@ -278,7 +278,7 @@ int main_menu_create()
     // Coop: under the panel, which Fallout is running now (PLAY GAME or CO-OP switch it).
     text_font(103);
     {
-        const char* version = game_fixt_version ? "FALLOUT FIXT" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL");
+        const char* version = game_fixt_version ? "FALLOUT FIXT +" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL");
         int versionLen = text_width(version);
         text_to_buf(main_window_buf + MAIN_MENU_WINDOW_WIDTH * 304 + 520 - (versionLen / 2),
             version,
@@ -803,7 +803,7 @@ int main_menu_play(int* version)
     for (;;) {
         const char* const versionLabels[] = {
             *version == 0 ? (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB (\xD1\xC5\xC9\xD7\xC0\xD1)" : "ORIGINAL (NOW)") : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL"),
-            *version == 1 ? (russian ? "FALLOUT FIXT (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT (NOW)") : "FALLOUT FIXT",
+            *version == 1 ? (russian ? "FALLOUT FIXT + (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT + (NOW)") : "FALLOUT FIXT +",
             russian ? "\xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0" : "THE 1997 DEMO",
             russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
         };
@@ -831,7 +831,7 @@ int main_menu_play(int* version)
             russian ? "\xCE\xE4\xED\xEE \xE8\xE7 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE9 \xFD\xF2\xEE\xE9 \xE2\xE5\xF0\xF1\xE8\xE8." : "One of this version's saves.",
             NULL,
         };
-        int start = main_menu_list(choice == 1 ? "FALLOUT FIXT" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL"), startLabels, startAbouts, 3, 0);
+        int start = main_menu_list(choice == 1 ? "FALLOUT FIXT +" : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL"), startLabels, startAbouts, 3, 0);
         if (start == 0 || start == 1) {
             *version = choice;
             return start;
@@ -969,7 +969,7 @@ int main_menu_pick_version(bool fixtNow)
     const bool russian = main_menu_russian();
     const char* const labels[] = {
         fixtNow ? (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB" : "ORIGINAL") : (russian ? "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB (\xD1\xC5\xC9\xD7\xC0\xD1)" : "ORIGINAL (NOW)"),
-        fixtNow ? (russian ? "FALLOUT FIXT (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT (NOW)") : "FALLOUT FIXT",
+        fixtNow ? (russian ? "FALLOUT FIXT + (\xD1\xC5\xC9\xD7\xC0\xD1)" : "FALLOUT FIXT + (NOW)") : "FALLOUT FIXT +",
         russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
     };
     const char* const abouts[] = {
