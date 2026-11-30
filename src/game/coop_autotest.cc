@@ -696,6 +696,12 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "review") {
+        // The conversation's Review button (pressed on the next main loop pass).
+        gdialog_test_press_review();
+        check_passed("review");
+        return true;
+    }
     if (cmd == "about" && coopnet_get_role() == CoopRole::Client) {
         // A friend presses the conversation's "Tell me about" button.
         coopnet_on_client_dialogue_command(3);

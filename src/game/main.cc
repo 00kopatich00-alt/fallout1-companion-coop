@@ -842,6 +842,7 @@ static void main_game_loop()
         coopnet_main_tick();
         // Coop: a friend's conversation, in the background.
         gdialog_background_tick();
+        gdialog_main_tick();
         coopserver_tick();
 
         // Coop (Improvements: highlight): Shift held outlines the items lying about.

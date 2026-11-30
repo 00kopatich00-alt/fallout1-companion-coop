@@ -17,6 +17,10 @@ bool gdialog_background_active();
 bool gdialog_in_background();
 void gdialog_client_barter(Object* merchant, Object* me, int mod);
 void gdialog_client_about();
+void gdialog_client_note_pick(int index);
+// Tests: the Review button, pressed on the next main loop pass.
+void gdialog_test_press_review();
+void gdialog_main_tick();
 extern bool dialog_target_is_party;
 extern int dialogue_head;
 extern int dialogue_scr_id;

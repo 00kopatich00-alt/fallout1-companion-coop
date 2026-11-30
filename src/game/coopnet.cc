@@ -12545,6 +12545,9 @@ bool coopnet_on_client_dialogue_key(int keyCode)
 
     int32_t pick = keyCode - 49;
     bool sent = coopnet_send_message(g_coopPeerSocket, COOP_MSG_DIALOGUE_PICK, &pick, sizeof(pick));
+    if (sent) {
+        gdialog_client_note_pick(pick); // (its own review screen)
+    }
     debug_printf("\nCoop: sent DIALOGUE_PICK option=%d success=%d\n", pick, sent);
     return true;
 }

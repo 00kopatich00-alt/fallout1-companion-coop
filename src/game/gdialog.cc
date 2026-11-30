@@ -1888,6 +1888,40 @@ static void coopnet_dialogue_sync_tick()
 // coopnet_notify_dialogue_visual_begin()'s comment in coopnet.h).
 static bool g_coopClientDialogueVisualActive = false;
 
+// Coop, friend: its own review screen -- the conversation as it saw it (the replies the host sent, the answers it
+// picked), named after the one it talks to and its own character. The network keeps going meanwhile.
+static int gdClientTalkTile = -1;
+static Object* gdReviewNpc = NULL;
+static Object* gdReviewMe = NULL;
+static char gdClientLastReviewReply[1024];
+
+static void gdialog_client_review()
+{
+    gdReviewNpc = NULL;
+    if (gdClientTalkTile != -1) {
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (o->tile == gdClientTalkTile && FID_TYPE(o->fid) == OBJ_TYPE_CRITTER) {
+                gdReviewNpc = o;
+                break;
+            }
+        }
+    }
+    gdReviewMe = coopnet_get_view_companion();
+    debug_printf("\nCoop-review: the friend opens its review (%d entries)\n", curReviewSlot);
+    gdialog_review();
+    gdReviewNpc = NULL;
+    gdReviewMe = NULL;
+}
+
+// Coop, friend: it picked answer `index` -- its review gets it.
+void gdialog_client_note_pick(int index)
+{
+    if (!g_coopClientDialogueVisualActive || index < 0 || index >= gdNumOptions || curReviewSlot <= 0) {
+        return;
+    }
+    gdAddReviewOptionChosenStr(dialogBlock.options[index].text);
+}
+
 bool coopnet_client_dialogue_visual_active()
 {
     return g_coopClientDialogueVisualActive;
@@ -1936,6 +1970,12 @@ void coopnet_client_begin_dialogue_visual(int headFid, int reaction, int targetT
 
     dialog_state_fix = 1;
 
+    // Coop: the friend's review starts empty; whom it talks to stands there.
+    gdReviewFree();
+    curReviewSlot = 0;
+    gdClientLastReviewReply[0] = '\0';
+    gdClientTalkTile = hexGridTileIsValid(targetTile) ? targetTile : -1;
+
     // scr_dialogue_init() only calls gmouse_disable(0) itself when
     // gdDialogTurnMouseOff is set, which only ever happens via
     // dialogue_system_enter()'s own GAME_STATE_5 continuation path -- not
@@ -1970,6 +2010,12 @@ void coopnet_client_apply_dialogue_visual_state(int replyListId, int replyMsgId,
 {
     if (!g_coopClientDialogueVisualActive) {
         return;
+    }
+
+    // Coop: the friend's review gets each new reply.
+    if (replyText != NULL && replyText[0] != '\0' && strcmp(replyText, gdClientLastReviewReply) != 0) {
+        snprintf(gdClientLastReviewReply, sizeof(gdClientLastReviewReply), "%s", replyText);
+        gdAddReviewReplyStr(replyText);
     }
 
     dialogBlock.replyMessageListId = replyListId;
@@ -3217,6 +3263,13 @@ static int gdialog_review()
     while (true) {
         sharedFpsLimiter.mark();
 
+        if (coopnet_get_role() == CoopRole::Client) {
+            coopnet_poll();
+            if (!g_coopClientDialogueVisualActive) {
+                break;
+            }
+        }
+
         int keyCode = get_input();
 
         if (keyCode == KEY_ESCAPE) {
@@ -3448,7 +3501,7 @@ static void gdialog_review_display(int win, int origin)
         GameDialogReviewEntry* dialogReviewEntry = &(reviewList[index]);
 
         char name[60];
-        snprintf(name, sizeof(name), "%s:", object_name(dialog_target));
+        snprintf(name, sizeof(name), "%s:", object_name(gdReviewNpc != NULL ? gdReviewNpc : dialog_target));
         win_print(win, name, 180, 88, y, colorTable[992] | 0x2000000);
         entriesRect.uly += v20;
 
@@ -3474,7 +3527,7 @@ static void gdialog_review_display(int win, int origin)
             colorTable[768] | 0x2000000);
 
         if (dialogReviewEntry->optionMessageListId != -3) {
-            snprintf(name, sizeof(name), "%s:", object_name(obj_dude));
+            snprintf(name, sizeof(name), "%s:", object_name(gdReviewMe != NULL ? gdReviewMe : obj_dude));
             win_print(win, name, 180, 88, y, colorTable[21140] | 0x2000000);
             entriesRect.uly += v20;
 
@@ -3950,12 +4003,31 @@ static void talk_to_pressed_about(int btn, int keyCode)
 // NOTE: Uncollapsed 0x445CA0 with different signature.
 static void talk_to_pressed_review(int btn, int keyCode)
 {
-    // Coop: see talk_to_pressed_barter()'s comment.
+    // Coop: the friend's own review, in its own game (the host's would hold the host's game).
     if (coopnet_get_role() == CoopRole::Client) {
+        if (g_coopClientDialogueVisualActive) {
+            gdialog_client_review();
+        }
         return;
     }
 
     gdialog_review();
+}
+
+// Tests: press the conversation's Review button on the next main loop pass (not from inside a test step).
+static bool gdReviewPressPending = false;
+
+void gdialog_test_press_review()
+{
+    gdReviewPressPending = true;
+}
+
+void gdialog_main_tick()
+{
+    if (gdReviewPressPending) {
+        gdReviewPressPending = false;
+        talk_to_pressed_review(-1, -1);
+    }
 }
 
 // 0x4410D8
