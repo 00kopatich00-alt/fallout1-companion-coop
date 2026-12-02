@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "game/gdialog.h"
 #include "game/achieve.h"
 #include "game/amutex.h"
 #include "game/coop_autotest.h"
@@ -839,6 +840,9 @@ static void main_game_loop()
         // Coop: the shared world's copy for the friends, made at a quiet moment of the main loop.
         coopworld_main_tick();
         coopnet_main_tick();
+        // Coop: a friend's conversation, in the background.
+        gdialog_background_tick();
+        gdialog_main_tick();
         coopserver_tick();
 
         // Coop (Improvements: highlight): Shift held outlines the items lying about.

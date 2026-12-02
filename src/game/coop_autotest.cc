@@ -32,6 +32,7 @@
 #include "game/places.h"
 #include "game/worldmap.h"
 #include "game/combat.h"
+#include "game/combatai.h"
 #include "game/combat_defs.h"
 #include "game/coopnet.h"
 #include "game/critter.h"
@@ -695,6 +696,103 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "friend_talk") {
+        // A click on the other player's character (a friend clicks the host's, the host clicks the first friend's).
+        Object* target = coopnet_get_role() == CoopRole::Client ? obj_dude : coopnet_get_companion_slot(0);
+        if (coopnet_ptalk_click(target)) {
+            check_passed("friend_talk");
+        } else {
+            check_failed("friend_talk: not another player");
+        }
+        return true;
+    }
+    if (cmd == "review") {
+        // The conversation's Review button (pressed on the next main loop pass).
+        gdialog_test_press_review();
+        check_passed("review");
+        return true;
+    }
+    if (cmd == "about" && coopnet_get_role() == CoopRole::Client) {
+        // A friend presses the conversation's "Tell me about" button.
+        coopnet_on_client_dialogue_command(3);
+        check_passed("about");
+        return true;
+    }
+    if (cmd == "friend_steal_new" && w.size() >= 4) {
+        // friend_steal_new <critter pid> <item pid> <quantity>: a living character 2 hexes from the player carrying
+        // those items; the first friend uses Steal on it.
+        Object* critter = NULL;
+        Object* item = NULL;
+        if (obj_pid_new(&critter, atoi(w[1].c_str())) == -1 || critter == NULL) {
+            check_failed("friend_steal_new: no critter");
+            return true;
+        }
+        obj_move_to_tile(critter, tile_num_in_direction(obj_dude->tile, 2, 2), obj_dude->elevation, NULL);
+        if (obj_pid_new(&item, atoi(w[2].c_str())) != -1 && item != NULL) {
+            item_add_force(critter, item, atoi(w[3].c_str()));
+            obj_disconnect(item, NULL);
+        }
+        result_line("NOTE friend_steal_new: character id %d at %d", critter->id, critter->tile);
+        coopnet_autotest_friend_skill(critter, SKILL_STEAL);
+        check_passed("friend_steal_new");
+        return true;
+    }
+    if (cmd == "seen_by") {
+        // seen_by: does the nearest NPC notice the first friend's character (its sneaking counted), and from how far.
+        Object* body = coopnet_get_companion_slot(0);
+        Object* best = NULL;
+        int bestDistance = 1 << 30;
+        for (Object* o = obj_find_first_at(map_elevation); body != NULL && o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER || o == obj_dude || o == body || critter_is_dead(o) || coopnet_is_companion(o)) {
+                continue;
+            }
+            int d = obj_dist(o, body);
+            if (d < bestDistance) {
+                bestDistance = d;
+                best = o;
+            }
+        }
+        if (best != NULL) {
+            result_line("NOTE seen_by: NPC pid %d at %d hexes sees the friend: %d (friend sneaking %d, unseen %d)", best->pid, bestDistance,
+                is_within_perception(best, body) ? 1 : 0, coopnet_critter_sneaking(body) ? 1 : 0, coopnet_critter_sneak_working(body) ? 1 : 0);
+        }
+        return true;
+    }
+    if (cmd == "loot_take_all") {
+        coopnet_autotest_loot_take_all();
+        check_passed("loot_take_all");
+        return true;
+    }
+    if (cmd == "friend_loot_new" && w.size() >= 4) {
+        // friend_loot_new <critter pid> <item pid> <quantity>: a body 3 hexes from the player holding those items;
+        // the first friend loots it (as its click would).
+        Object* critter = NULL;
+        Object* item = NULL;
+        if (obj_pid_new(&critter, atoi(w[1].c_str())) == -1 || critter == NULL) {
+            check_failed("friend_loot_new: no critter");
+            return true;
+        }
+        obj_move_to_tile(critter, tile_num_in_direction(obj_dude->tile, 2, 3), obj_dude->elevation, NULL);
+        critter_kill(critter, -1, true);
+        if (obj_pid_new(&item, atoi(w[2].c_str())) != -1 && item != NULL) {
+            item_add_force(critter, item, atoi(w[3].c_str()));
+            obj_disconnect(item, NULL);
+        }
+        result_line("NOTE friend_loot_new: body id %d at %d", critter->id, critter->tile);
+        coopnet_autotest_friend_loot(critter);
+        check_passed("friend_loot_new");
+        return true;
+    }
+    if (cmd == "hurt_talker" && w.size() >= 2) {
+        // hurt_talker <hit points>: whoever the conversation is with loses that many (as if another player hit them).
+        if (dialog_target != NULL && FID_TYPE(dialog_target->fid) == OBJ_TYPE_CRITTER) {
+            critter_adjust_hits(dialog_target, -atoi(w[1].c_str()));
+            check_passed("hurt_talker " + w[1]);
+        } else {
+            check_failed("hurt_talker: no conversation");
+        }
+        return true;
+    }
     if (cmd == "editor_floor" && w.size() >= 2) {
         // editor_floor <picture> [mix]: the editor's GROUND tab with that floor picked (PLACE tool).
         mapedit_test_pick_floor(atoi(w[1].c_str()), w.size() >= 3 && w[2] == "mix");
@@ -1312,10 +1410,20 @@ void execute_line(const std::string& rawLine, uint32_t now)
         queue_click(atoi(w[1].c_str()), atoi(w[2].c_str()), button != 0 ? button : MOUSE_STATE_LEFT_BUTTON_DOWN, twice);
         g_waitUntil = now + 300;
     } else if (cmd == "drag" && w.size() >= 5) {
-        g_steps.push_back({ 0, STEP_MOUSE_MOVE, atoi(w[1].c_str()), atoi(w[2].c_str()) });
+        // drag x1 y1 x2 y2 [holdMs]: the button held that long before the move and again before the release
+        // (an inventory drag needs a few frames of a held button: a hidden, low-priority game draws few).
+        uint32_t hold = static_cast<uint32_t>(w.size() >= 6 ? atoi(w[5].c_str()) : 150);
+        int x1 = atoi(w[1].c_str());
+        int y1 = atoi(w[2].c_str());
+        int x2 = atoi(w[3].c_str());
+        int y2 = atoi(w[4].c_str());
+        g_steps.push_back({ 0, STEP_MOUSE_MOVE, x1, y1 });
         g_steps.push_back({ 100, STEP_MOUSE_BUTTONS, MOUSE_STATE_LEFT_BUTTON_DOWN, 1 }); // 1: held until released
-        g_steps.push_back({ 150, STEP_MOUSE_MOVE, atoi(w[3].c_str()), atoi(w[4].c_str()) });
-        g_steps.push_back({ 200, STEP_MOUSE_BUTTONS, 0, 0 });
+        if (w.size() >= 6) {
+            g_steps.push_back({ hold, STEP_MOUSE_MOVE, (x1 + x2) / 2, (y1 + y2) / 2 });
+        }
+        g_steps.push_back({ hold, STEP_MOUSE_MOVE, x2, y2 });
+        g_steps.push_back({ w.size() >= 6 ? hold : 200u, STEP_MOUSE_BUTTONS, 0, 0 });
     } else if (cmd == "shot" && w.size() >= 2) {
         if (save_screenshot(w[1])) {
             result_line("SHOT %s.bmp", w[1].c_str());

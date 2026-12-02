@@ -1,3 +1,4 @@
+#include "game/gdialog.h"
 #include "game/coopworld.h"
 #include "platform_compat.h"
 
@@ -217,7 +218,7 @@ static bool coopworld_any_friend()
 
 void coopworld_main_tick()
 {
-    if (coopnet_get_role() != CoopRole::Host || !coopworld_any_friend()) {
+    if (coopnet_get_role() != CoopRole::Host || !coopworld_any_friend() || gdialog_background_active()) {
         return;
     }
     char map[16] = "";

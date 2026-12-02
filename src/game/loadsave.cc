@@ -1,3 +1,4 @@
+#include "game/gdialog.h"
 #include "game/loadsave.h"
 #include "game/coopserver.h"
 #include "game/coop_autotest.h"
@@ -506,6 +507,12 @@ void ls_autosave()
 // 0x46D9C4
 int SaveGame(int mode)
 {
+    // Coop: not in the middle of a friend's background conversation (an NPC's script is half-run).
+    if (gdialog_background_active()) {
+        static char text[] = "Wait - a friend is still talking to someone: saving after that.";
+        display_print(text);
+        return -1;
+    }
     MessageListItem messageListItem;
 
     // Coop: the map editor's world is not a game; it is never saved into a slot.

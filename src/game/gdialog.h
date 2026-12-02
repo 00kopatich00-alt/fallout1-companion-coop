@@ -10,6 +10,17 @@ namespace fallout {
 extern unsigned char* light_BlendTable;
 extern unsigned char* dark_BlendTable;
 extern Object* dialog_target;
+// Coop: a friend's conversation in the background (the host plays on meanwhile).
+bool gdialog_background_start(Object* target);
+void gdialog_background_tick();
+bool gdialog_background_active();
+bool gdialog_in_background();
+void gdialog_client_barter(Object* merchant, Object* me, int mod);
+void gdialog_client_about();
+void gdialog_client_note_pick(int index);
+// Tests: the Review button, pressed on the next main loop pass.
+void gdialog_test_press_review();
+void gdialog_main_tick();
 extern bool dialog_target_is_party;
 extern int dialogue_head;
 extern int dialogue_scr_id;
@@ -71,6 +82,8 @@ void coopnet_client_apply_dialogue_visual_state(int replyListId, int replyMsgId,
     int optionCount, const int* optionListIds, const int* optionMsgIds, const int* optionReactions,
     const char* const* optionTexts);
 void coopnet_client_end_dialogue_visual();
+// Coop: players talking to each other (the conversation screen with given text).
+void gdialog_ptalk_show(const char* reply, const char* const* options, int count, bool review);
 
 // Coop: what a Talk led to, for the log (counted by the script opcodes start_gdialog and float_msg while the
 // conversation's script runs): a conversation opened, a floating line was said.

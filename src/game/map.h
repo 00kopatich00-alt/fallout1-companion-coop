@@ -89,6 +89,7 @@ void map_reset();
 void map_exit();
 void map_enable_bk_processes();
 bool map_disable_bk_processes();
+bool map_disable_bk_processes_for_screen();
 int map_set_elevation(int elevation);
 bool map_is_elevation_empty(int elevation);
 int map_set_global_var(int var, ProgramValue& value);

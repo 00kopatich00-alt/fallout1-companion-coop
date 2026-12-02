@@ -3032,6 +3032,10 @@ static int compute_attack(Attack* attack)
                     && is_pc_flag(PC_FLAG_SNEAKING)
                     && obj_dude != attack->defender->data.critter.combat.whoHitMe) {
                     damage_multiplier = 4;
+                } else if (coopnet_critter_sneaking(attack->attacker) && perk_level_of(attack->attacker, PERK_SILENT_DEATH)
+                    && !is_hit_from_front(attack->attacker, attack->defender)
+                    && attack->attacker != attack->defender->data.critter.combat.whoHitMe) {
+                    damage_multiplier = 4;
                 }
             }
         }
@@ -3046,6 +3050,11 @@ static int compute_attack(Attack* attack)
                 && !is_hit_from_front(obj_dude, attack->defender)
                 && is_pc_flag(PC_FLAG_SNEAKING)
                 && obj_dude != attack->defender->data.critter.combat.whoHitMe) {
+                damage_multiplier = 4;
+            } else if (coopnet_critter_sneaking(attack->attacker) && perk_level_of(attack->attacker, PERK_SILENT_DEATH)
+                && !is_hit_from_front(attack->attacker, attack->defender)
+                && attack->attacker != attack->defender->data.critter.combat.whoHitMe) {
+                // Coop: Silent Death for a friend sneaking up from behind.
                 damage_multiplier = 4;
             }
         }
