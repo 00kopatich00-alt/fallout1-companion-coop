@@ -4844,10 +4844,19 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
         } else if (keyCode == KEY_LOWERCASE_M && inven_barter_offer_hook != NULL) {
             // Coop: trading with another player -- they say yes or no.
             if (a3->data.inventory.length != 0 || btable->data.inventory.length != 0) {
-                if (inven_barter_offer_hook(a3, a4) == 1) {
+                int offer = inven_barter_offer_hook(a3, a4);
+                if (offer == 1) {
                     item_move_all(a4, a2);
                     item_move_all(a3, obj_dude);
                     break;
+                }
+                if (offer == 2) {
+                    // Free: the tables change hands, as in a trade the merchant agreed to.
+                    item_move_all(a4, inven_dude);
+                    item_move_all(a3, a2);
+                    display_target_inventory(target_stack_offset[target_curr_stack], -1, target_pud, INVENTORY_WINDOW_TYPE_TRADE);
+                    display_inventory(stack_offset[curr_stack], -1, INVENTORY_WINDOW_TYPE_TRADE);
+                    display_table_inventories(win, a3, a4, -1);
                 }
             }
         } else if (keyCode == KEY_LOWERCASE_M) {

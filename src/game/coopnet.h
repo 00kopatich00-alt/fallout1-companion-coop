@@ -536,6 +536,8 @@ bool coopnet_host_barter_waiting(Object* companion);
 bool coopnet_host_background_about(Object* companion);
 // Coop: players talking to each other -- a click on another player's character (true: it was one), the keys
 // while a talk (or an invitation) is on, and whether one is on.
+// Coop: the world map's "who leads the group" (host only; false when there is nobody to say it to).
+bool coopnet_travel_leader_name(char* out, size_t size);
 bool coopnet_ptalk_click(Object* target);
 bool coopnet_ptalk_key(int keyCode);
 bool coopnet_ptalk_active();

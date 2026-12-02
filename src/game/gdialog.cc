@@ -3988,8 +3988,9 @@ static void talk_to_pressed_barter(int btn, int keyCode)
 // 0x440FB4
 static void talk_to_pressed_about(int btn, int keyCode)
 {
-    // Coop: nothing to ask about in a talk between players.
+    // Coop: in a talk between players, Tell me about is Say something.
     if (coopnet_ptalk_active()) {
+        coopnet_ptalk_key('1');
         return;
     }
     // Coop: see talk_to_pressed_barter()'s comment.
