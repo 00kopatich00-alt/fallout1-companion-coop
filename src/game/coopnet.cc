@@ -1737,7 +1737,7 @@ static uint32_t coopnet_data_signature(char* text, size_t textSize)
         critterPath = const_cast<char*>("CRITTER.DAT");
     }
     snprintf(text, textSize, "master=%ld critter=%ld version=%s", coopnet_file_size(masterPath), coopnet_file_size(critterPath),
-        game_fixt_version ? "fixt" : "original");
+        game_demo_version ? "demo" : (game_fixt_version ? "fixt" : "original"));
 
     uint32_t hash = 2166136261u;
     for (const char* p = text; *p != '\0'; p++) {
@@ -8131,6 +8131,22 @@ static void coopnet_poll_host_slot()
                 hello.characterName[sizeof(hello.characterName) - 1] = '\0';
                 coopnet_host_seat_by_name(hello.characterName);
 
+                // The demo and the full game have different maps: a friend in the other one is refused.
+                if (hello.dataText[0] != '\0' && (strstr(hello.dataText, "version=demo") != NULL) != game_demo_version) {
+                    CoopHelloAck refusal;
+                    memset(&refusal, 0, sizeof(refusal));
+                    refusal.accepted = 0;
+                    refusal.companionPid = -1;
+                    coopnet_send_message(g_coopPeerSocket, COOP_MSG_HELLO_ACK, &refusal, sizeof(refusal));
+                    coopnet_status(COOP_STATUS_BAD, game_demo_version
+                            ? "Refused a friend: you host the 1997 demo, they are in the full game (THE 1997 DEMO > JOIN A FRIEND)."
+                            : "Refused a friend: they are in the 1997 demo, you host the full game.");
+                    coopnet_close_socket(g_coopPeerSocket);
+                    g_coopRecvBufferLen = 0;
+                    g_coopConnState = coopnet_host_free_seat_state();
+                    return;
+                }
+
                 {
                     char hostData[120];
                     uint32_t hostHash = coopnet_data_signature(hostData, sizeof(hostData));
@@ -14233,7 +14249,14 @@ bool coopnet_main_menu_join()
                 }
                 needRedraw = true;
             } else if (key == KEY_RETURN) {
-                if (chars.empty()) {
+                if (game_demo_version && ip[0] != '\0' && chars.empty()) {
+                    // Coop: the 1997 demo plays its own character (Max Stone): no co-op character needed.
+                    coopnet_menu_save_last_ip(ip);
+                    snprintf(g_coopPendingJoinIp, sizeof(g_coopPendingJoinIp), "%s", ip);
+                    g_coopActiveCharPath[0] = '\0';
+                    result = true;
+                    done = true;
+                } else if (chars.empty()) {
                     snprintf(message, sizeof(message), coopnet_tr("Create a character first (press N)."));
                     messageColor = 2;
                 } else if (ip[0] == '\0') {
