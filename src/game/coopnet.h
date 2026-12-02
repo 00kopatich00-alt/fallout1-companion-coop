@@ -534,6 +534,11 @@ bool coopnet_client_loot_open();
 bool coopnet_host_background_barter(Object* companion, Object* merchant, int mod, int reaction);
 bool coopnet_host_barter_waiting(Object* companion);
 bool coopnet_host_background_about(Object* companion);
+// Coop: players talking to each other -- a click on another player's character (true: it was one), the keys
+// while a talk (or an invitation) is on, and whether one is on.
+bool coopnet_ptalk_click(Object* target);
+bool coopnet_ptalk_key(int keyCode);
+bool coopnet_ptalk_active();
 int coopnet_host_about_take(Object* companion, char* out, int size);
 void coopnet_client_about_send(const char* word, bool close);
 // A friend's own Sneak (host: is that friend's character sneaking / unseen now; friend: tell the host).

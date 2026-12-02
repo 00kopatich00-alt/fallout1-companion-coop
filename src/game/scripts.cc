@@ -1018,7 +1018,7 @@ int scripts_check_state()
         // Coop: a friend's conversation is going on in the background -- one at a time (the engine has one), so
         // this one waits for it.
         static bool toldWaiting = false;
-        if (gdialog_background_active()) {
+        if (gdialog_background_active() || coopnet_ptalk_active()) {
             // (said once: the conversation starts by itself when the friend's is over)
             if (!toldWaiting && coopnet_dialogue_driver_companion() == NULL) {
                 static char text[] = "A friend is still talking to someone: your conversation starts when theirs is over.";

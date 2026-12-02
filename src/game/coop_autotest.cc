@@ -696,6 +696,16 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "friend_talk") {
+        // A click on the other player's character (a friend clicks the host's, the host clicks the first friend's).
+        Object* target = coopnet_get_role() == CoopRole::Client ? obj_dude : coopnet_get_companion_slot(0);
+        if (coopnet_ptalk_click(target)) {
+            check_passed("friend_talk");
+        } else {
+            check_failed("friend_talk: not another player");
+        }
+        return true;
+    }
     if (cmd == "review") {
         // The conversation's Review button (pressed on the next main loop pass).
         gdialog_test_press_review();

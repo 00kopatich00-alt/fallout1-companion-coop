@@ -82,6 +82,8 @@ void coopnet_client_apply_dialogue_visual_state(int replyListId, int replyMsgId,
     int optionCount, const int* optionListIds, const int* optionMsgIds, const int* optionReactions,
     const char* const* optionTexts);
 void coopnet_client_end_dialogue_visual();
+// Coop: players talking to each other (the conversation screen with given text).
+void gdialog_ptalk_show(const char* reply, const char* const* options, int count, bool review);
 
 // Coop: what a Talk led to, for the log (counted by the script opcodes start_gdialog and float_msg while the
 // conversation's script runs): a conversation opened, a floating line was said.

@@ -210,6 +210,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_BARTER_OPEN = 97, // host -> client, a merchant the friend trades with in a screen of its own (CoopBarterOpen)
     COOP_MSG_ABOUT_OPEN = 99, // host -> client, the friend's "tell me about" box opens in its own game
     COOP_MSG_ABOUT_WORD = 100, // client -> host, a word typed in it, or that it was closed (CoopAboutWord)
+    COOP_MSG_PTALK = 101, // either way, players talking to each other (CoopPtalk; the host passes it on)
     COOP_MSG_BARTER_DONE = 98, // client -> host, how the merchant's goods changed in that trade (CoopBarterDone)
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
 };
@@ -322,7 +323,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 25; // 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 26; // 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3388,6 +3389,400 @@ static void coopnet_chat_relay(const CoopChat& chat, int exceptSlot)
         coopnet_send_message(g_coopPeerSocket, COOP_MSG_CHAT, &chat, sizeof(chat));
     }
 }
+
+static void coopnet_ptalk_trade();
+
+// ---- Players talking to each other ----------------------------------------------------------------------------
+// Clicking another player's character asks them "Name wants to talk -- Y / N". Agreed, both get the conversation
+// screen (the other player's character in the picture, as an NPC without a head): Say something (type a line),
+// Let's trade, Goodbye. Everything goes through the host, which passes it on (a friend to a friend) or answers it
+// itself (a friend to the host). Who: -1 = the host, 0.. = a friend's seat (as the host numbers them).
+enum CoopPtalkKind {
+    COOP_PTALK_ASK = 1,
+    COOP_PTALK_YES = 2,
+    COOP_PTALK_NO = 3, // said no, or busy
+    COOP_PTALK_SAY = 4,
+    COOP_PTALK_END = 5,
+};
+
+struct CoopPtalk {
+    int32_t kind;
+    int32_t other; // to the host: whom it is for; from the host: who it is from
+    char name[32]; // from the host: that player's character name
+    char text[160];
+};
+
+static struct {
+    bool invited; // someone asks this player to talk
+    int inviteFrom;
+    char inviteName[32];
+    uint32_t inviteMs;
+    bool asking; // this player asked someone
+    int askTo;
+    char askName[32];
+    uint32_t askMs;
+    bool active; // talking now
+    int other;
+    char otherName[32];
+    bool typing;
+    char typed[150];
+} g_ptalk;
+
+static const int kCoopPtalkAnswerMs = 20000;
+
+bool coopnet_ptalk_active()
+{
+    return g_ptalk.active;
+}
+
+static void coopnet_ptalk_print(const char* text)
+{
+    char line[200];
+    snprintf(line, sizeof(line), "%s", text);
+    display_print(line);
+    debug_printf("\nCoop-ptalk: %s\n", text);
+}
+
+// The name of a player as this PC knows them.
+static void coopnet_ptalk_name_of(int who, char* out, size_t size)
+{
+    if (g_coopRole == CoopRole::Host && who >= 0 && who < kCoopMaxPeers) {
+        snprintf(out, size, "%s", g_coopCompanionName_[who][0] != '\0' ? g_coopCompanionName_[who] : "Friend");
+    } else if (g_coopRole == CoopRole::Host && who == -1) {
+        snprintf(out, size, "%s", critter_name(obj_dude));
+    } else {
+        snprintf(out, size, "%s", "Friend");
+    }
+}
+
+// That player's character on this PC (for the picture of the conversation).
+static Object* coopnet_ptalk_character(int who)
+{
+    if (g_coopRole == CoopRole::Host) {
+        return who >= 0 && who < kCoopMaxPeers ? g_coopCompanion_[who] : obj_dude;
+    }
+    if (who == -1) {
+        return obj_dude; // a friend's PC shows the host's character as its obj_dude
+    }
+    for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+        if (o->pid == kCoopMirrorCompanionPid + who) {
+            return o;
+        }
+    }
+    return NULL;
+}
+
+// Sends one to `other`: a friend sends everything to the host (other = whom it is for); the host sends to that seat.
+static void coopnet_ptalk_send(int kind, int other, const char* text)
+{
+    CoopPtalk msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.kind = kind;
+    if (text != NULL) {
+        snprintf(msg.text, sizeof(msg.text), "%s", text);
+    }
+    if (g_coopRole == CoopRole::Client) {
+        msg.other = other;
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTALK, &msg, sizeof(msg));
+    } else if (g_coopRole == CoopRole::Host && other >= 0 && other < kCoopMaxPeers && g_coopConnState_[other] == CoopConnState::Connected) {
+        CoopSlotScope scope;
+        g_coopPeerIdx = other;
+        msg.other = -1;
+        snprintf(msg.name, sizeof(msg.name), "%s", critter_name(obj_dude));
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTALK, &msg, sizeof(msg));
+    }
+}
+
+// The conversation screen's reply and answers (the reply goes into the review when `review`).
+static void coopnet_ptalk_show(const char* reply, bool review)
+{
+    const char* say = mod_text("Say something.");
+    const char* trade = mod_text("Let's trade.");
+    const char* bye = mod_text("Goodbye.");
+    char a[80], b[80], c[80];
+    snprintf(a, sizeof(a), "%c %s", '\x95', say);
+    snprintf(b, sizeof(b), "%c %s", '\x95', trade);
+    snprintf(c, sizeof(c), "%c %s", '\x95', bye);
+    const char* options[3] = { a, b, c };
+    gdialog_ptalk_show(reply, options, g_ptalk.typing ? 0 : 3, review);
+}
+
+static void coopnet_ptalk_open(int other, const char* name)
+{
+    g_ptalk.active = true;
+    g_ptalk.other = other;
+    snprintf(g_ptalk.otherName, sizeof(g_ptalk.otherName), "%s", name);
+    g_ptalk.typing = false;
+    g_ptalk.typed[0] = '\0';
+    g_ptalk.asking = false;
+    g_ptalk.invited = false;
+    Object* who = coopnet_ptalk_character(other);
+    int tile = who != NULL ? who->tile : -1;
+    int elevation = who != NULL ? who->elevation : map_elevation;
+    coopnet_client_begin_dialogue_visual(-1, 50, tile, elevation);
+    char reply[200];
+    snprintf(reply, sizeof(reply), mod_text("You are talking to %s."), name);
+    coopnet_ptalk_show(reply, false);
+    debug_printf("\nCoop-ptalk: talking with %s (%d)\n", name, other);
+}
+
+static void coopnet_ptalk_close()
+{
+    if (!g_ptalk.active) {
+        return;
+    }
+    if (g_ptalk.typing) {
+        endTextInput();
+    }
+    g_ptalk.active = false;
+    g_ptalk.typing = false;
+    coopnet_client_end_dialogue_visual();
+    debug_printf("\nCoop-ptalk: the conversation is over\n");
+}
+
+// Is this PC free to talk (no conversation with an NPC, no fight, no other talk)?
+static bool coopnet_ptalk_free()
+{
+    return !g_ptalk.active && !g_ptalk.asking && !g_ptalk.invited && !dialog_active() && !isInCombat()
+        && !gdialog_background_active() && !coopnet_client_dialogue_visual_active();
+}
+
+// One arrived for this PC (from `other`, whose name is `name`).
+static void coopnet_ptalk_receive(int kind, int other, const char* name, const char* text)
+{
+    char line[220];
+    switch (kind) {
+    case COOP_PTALK_ASK:
+        if (!coopnet_ptalk_free()) {
+            coopnet_ptalk_send(COOP_PTALK_NO, other, NULL);
+            return;
+        }
+        g_ptalk.invited = true;
+        g_ptalk.inviteFrom = other;
+        snprintf(g_ptalk.inviteName, sizeof(g_ptalk.inviteName), "%s", name);
+        g_ptalk.inviteMs = coopnet_now_ms();
+        snprintf(line, sizeof(line), mod_text("%s wants to talk to you. Y = talk, N = no."), name);
+        coopnet_ptalk_print(line);
+        break;
+    case COOP_PTALK_YES:
+        if (g_ptalk.asking && g_ptalk.askTo == other) {
+            coopnet_ptalk_open(other, name);
+        }
+        break;
+    case COOP_PTALK_NO:
+        if (g_ptalk.asking && g_ptalk.askTo == other) {
+            g_ptalk.asking = false;
+            snprintf(line, sizeof(line), mod_text("%s can't talk now."), name);
+            coopnet_ptalk_print(line);
+        }
+        break;
+    case COOP_PTALK_SAY:
+        if (g_ptalk.active && g_ptalk.other == other && !g_ptalk.typing) {
+            snprintf(line, sizeof(line), "%s: %s", name, text);
+            coopnet_ptalk_show(line, true);
+            debug_printf("\nCoop-ptalk: heard %s\n", line);
+        } else if (g_ptalk.active && g_ptalk.other == other) {
+            snprintf(line, sizeof(line), "%s: %s", name, text);
+            coopnet_ptalk_print(line);
+        }
+        break;
+    case COOP_PTALK_END:
+        if (g_ptalk.active && g_ptalk.other == other) {
+            coopnet_ptalk_close();
+            snprintf(line, sizeof(line), mod_text("%s ended the conversation."), name);
+            coopnet_ptalk_print(line);
+        } else if (g_ptalk.invited && g_ptalk.inviteFrom == other) {
+            g_ptalk.invited = false;
+        }
+        break;
+    }
+}
+
+// Host: one from friend `from` -- for the host itself, or passed on to the friend it is for.
+static void coopnet_host_ptalk_route(int from, const CoopPtalk& in)
+{
+    char name[32];
+    coopnet_ptalk_name_of(from, name, sizeof(name));
+    if (in.other == -1) {
+        coopnet_ptalk_receive(in.kind, from, name, in.text);
+        return;
+    }
+    if (in.other < 0 || in.other >= kCoopMaxPeers || in.other == from || g_coopConnState_[in.other] != CoopConnState::Connected) {
+        if (in.kind == COOP_PTALK_ASK) {
+            CoopSlotScope scope;
+            g_coopPeerIdx = from;
+            CoopPtalk no;
+            memset(&no, 0, sizeof(no));
+            no.kind = COOP_PTALK_NO;
+            no.other = in.other;
+            snprintf(no.name, sizeof(no.name), "%s", "Friend");
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTALK, &no, sizeof(no));
+        }
+        return;
+    }
+    CoopSlotScope scope;
+    g_coopPeerIdx = in.other;
+    CoopPtalk out = in;
+    out.other = from;
+    snprintf(out.name, sizeof(out.name), "%s", name);
+    coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTALK, &out, sizeof(out));
+}
+
+// A click on a character: another player's -> ask them to talk (true: it was one).
+bool coopnet_ptalk_click(Object* target)
+{
+    if (target == NULL || g_coopRole == CoopRole::None || isInCombat()) {
+        return false;
+    }
+    int who = -2;
+    if (g_coopRole == CoopRole::Host) {
+        who = coopnet_slot_of_companion(target);
+        if (who == -1) {
+            return false;
+        }
+    } else {
+        if (target == obj_dude) {
+            who = -1;
+        } else if (coopnet_is_mirror_pid(target->pid)) {
+            who = target->pid - kCoopMirrorCompanionPid;
+        } else {
+            return false;
+        }
+    }
+    if (!coopnet_ptalk_free()) {
+        return true;
+    }
+    char name[32];
+    if (g_coopRole == CoopRole::Host) {
+        coopnet_ptalk_name_of(who, name, sizeof(name));
+    } else {
+        const char* known = who == -1 ? critter_name(obj_dude) : coopnet_friend_name(target);
+        snprintf(name, sizeof(name), "%s", known != NULL ? known : "Friend");
+    }
+    g_ptalk.asking = true;
+    g_ptalk.askTo = who;
+    snprintf(g_ptalk.askName, sizeof(g_ptalk.askName), "%s", name);
+    g_ptalk.askMs = coopnet_now_ms();
+    coopnet_ptalk_send(COOP_PTALK_ASK, who, NULL);
+    char line[200];
+    snprintf(line, sizeof(line), mod_text("You ask %s to talk..."), name);
+    coopnet_ptalk_print(line);
+    return true;
+}
+
+// Keys: Y / N to an invitation; the conversation's answers (1-3, or a click on one), typing a line, Escape.
+bool coopnet_ptalk_key(int keyCode)
+{
+    if (g_ptalk.invited && !g_ptalk.active) {
+        bool yes = keyCode == 'y' || keyCode == 'Y';
+        bool no = keyCode == 'n' || keyCode == 'N';
+        if (!yes && !no) {
+            return false;
+        }
+        g_ptalk.invited = false;
+        coopnet_ptalk_send(yes ? COOP_PTALK_YES : COOP_PTALK_NO, g_ptalk.inviteFrom, NULL);
+        if (yes) {
+            coopnet_ptalk_open(g_ptalk.inviteFrom, g_ptalk.inviteName);
+        }
+        return true;
+    }
+    if (!g_ptalk.active || keyCode < 0) {
+        return false;
+    }
+    char line[220];
+    if (g_ptalk.typing) {
+        if (keyCode == KEY_RETURN) {
+            g_ptalk.typing = false;
+            endTextInput();
+            if (g_ptalk.typed[0] != '\0') {
+                coopnet_ptalk_send(COOP_PTALK_SAY, g_ptalk.other, g_ptalk.typed);
+                snprintf(line, sizeof(line), "%s: %s", mod_text("You"), g_ptalk.typed);
+                debug_printf("\nCoop-ptalk: said %s\n", g_ptalk.typed);
+            } else {
+                snprintf(line, sizeof(line), mod_text("You are talking to %s."), g_ptalk.otherName);
+            }
+            coopnet_ptalk_show(line, g_ptalk.typed[0] != '\0');
+        } else if (keyCode == KEY_ESCAPE) {
+            g_ptalk.typing = false;
+            endTextInput();
+            snprintf(line, sizeof(line), mod_text("You are talking to %s."), g_ptalk.otherName);
+            coopnet_ptalk_show(line, false);
+        } else if (keyCode == KEY_BACKSPACE) {
+            size_t n = strlen(g_ptalk.typed);
+            if (n > 0) {
+                g_ptalk.typed[n - 1] = '\0';
+            }
+        }
+        return true; // (the letters come as typed text, in the main loop)
+    }
+    if (keyCode == '1') {
+        g_ptalk.typing = true;
+        g_ptalk.typed[0] = '\0';
+        beginTextInput();
+        snprintf(line, sizeof(line), "%s _", mod_text("Say:"));
+        coopnet_ptalk_show(line, false);
+        return true;
+    }
+    if (keyCode == '2') {
+        coopnet_ptalk_trade();
+        return true;
+    }
+    if (keyCode == '3' || keyCode == KEY_ESCAPE) {
+        coopnet_ptalk_send(COOP_PTALK_END, g_ptalk.other, NULL);
+        coopnet_ptalk_close();
+        return true;
+    }
+    return keyCode >= '4' && keyCode <= '9';
+}
+
+// Every main loop pass: the letters being typed, invitations and requests running out of time.
+static void coopnet_ptalk_tick()
+{
+    uint32_t now = coopnet_now_ms();
+    char line[220];
+    if (g_ptalk.invited && now - g_ptalk.inviteMs > static_cast<uint32_t>(kCoopPtalkAnswerMs)) {
+        g_ptalk.invited = false;
+        coopnet_ptalk_send(COOP_PTALK_NO, g_ptalk.inviteFrom, NULL);
+    }
+    if (g_ptalk.asking && now - g_ptalk.askMs > static_cast<uint32_t>(kCoopPtalkAnswerMs + 5000)) {
+        g_ptalk.asking = false;
+        snprintf(line, sizeof(line), mod_text("%s did not answer."), g_ptalk.askName);
+        coopnet_ptalk_print(line);
+    }
+    if (g_ptalk.active && g_ptalk.typing) {
+        bool changed = false;
+        int typed;
+        while ((typed = text_input_take()) != -1) {
+            size_t n = strlen(g_ptalk.typed);
+            if (typed >= 32 && n + 1 < sizeof(g_ptalk.typed)) {
+                g_ptalk.typed[n] = static_cast<char>(typed);
+                g_ptalk.typed[n + 1] = '\0';
+                changed = true;
+            }
+        }
+        static size_t shownLength = 0;
+        if (changed || shownLength != strlen(g_ptalk.typed)) {
+            shownLength = strlen(g_ptalk.typed);
+            snprintf(line, sizeof(line), "%s %s_", mod_text("Say:"), g_ptalk.typed);
+            coopnet_ptalk_show(line, false);
+        }
+    }
+    // The other player left the game: the conversation is over.
+    if (g_ptalk.active) {
+        bool gone = g_coopRole == CoopRole::Client ? g_coopConnState != CoopConnState::Connected
+                                                   : (g_ptalk.other >= 0 && g_coopConnState_[g_ptalk.other] != CoopConnState::Connected);
+        if (gone) {
+            coopnet_ptalk_close();
+        }
+    }
+}
+
+// Trading between players.
+static void coopnet_ptalk_trade()
+{
+    coopnet_ptalk_show(mod_text("Trading with friends is not ready yet."), false);
+}
+static void coopnet_ptalk_trade();
 
 // ---- Voting on leaving the map --------------------------------------------------------------------------------
 // In co-op, stepping on an exit grid asks everyone first: "Name wants to go to Place. Y = go, N = stay". Everyone
@@ -7786,6 +8181,14 @@ static void coopnet_poll_host_slot()
                 debug_printf("\nCoop-sneak: friend %d's Sneak is %s\n", g_coopPeerIdx, value != 0 ? "on" : "off");
                 continue;
             }
+            if (type == COOP_MSG_PTALK && payloadLen == sizeof(CoopPtalk)) {
+                CoopPtalk talk;
+                memcpy(&talk, payload, sizeof(talk));
+                talk.name[sizeof(talk.name) - 1] = '\0';
+                talk.text[sizeof(talk.text) - 1] = '\0';
+                coopnet_host_ptalk_route(g_coopPeerIdx, talk);
+                continue;
+            }
             if (type == COOP_MSG_ABOUT_WORD && payloadLen == sizeof(CoopAboutWord)) {
                 CoopAboutWord word;
                 memcpy(&word, payload, sizeof(word));
@@ -10214,6 +10617,12 @@ static void coopnet_poll_client()
                 id[sizeof(id) - 1] = '\0';
                 debug_printf("\nCoop: the host shares achievement %s\n", id);
                 achieve_unlock(id);
+            } else if (type == COOP_MSG_PTALK && payloadLen == sizeof(CoopPtalk)) {
+                CoopPtalk talk;
+                memcpy(&talk, payload, sizeof(talk));
+                talk.name[sizeof(talk.name) - 1] = '\0';
+                talk.text[sizeof(talk.text) - 1] = '\0';
+                coopnet_ptalk_receive(talk.kind, talk.other, talk.name, talk.text);
             } else if (type == COOP_MSG_ABOUT_OPEN) {
                 g_coopClientAboutPending = true;
             } else if (type == COOP_MSG_BARTER_OPEN && payloadLen == sizeof(CoopBarterOpen)) {
@@ -14722,6 +15131,7 @@ void coopnet_main_tick()
         g_coopClientLootPending = false;
         coopnet_client_run_loot();
     }
+    coopnet_ptalk_tick();
     if (g_coopClientAboutPending && g_coopRole == CoopRole::Client) {
         g_coopClientAboutPending = false;
         gdialog_client_about();

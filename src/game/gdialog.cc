@@ -1922,6 +1922,35 @@ void gdialog_client_note_pick(int index)
     gdAddReviewOptionChosenStr(dialogBlock.options[index].text);
 }
 
+// Coop: players talking to each other -- the conversation screen's reply and answers, as given (no script behind
+// them). `review`: the reply goes into the review too.
+void gdialog_ptalk_show(const char* reply, const char* const* options, int count, bool review)
+{
+    if (!g_coopClientDialogueVisualActive) {
+        return;
+    }
+    if (review && reply != NULL && reply[0] != '\0') {
+        gdAddReviewReplyStr(reply);
+    }
+    dialogBlock.replyMessageListId = -4;
+    dialogBlock.replyMessageId = -4;
+    snprintf(dialogBlock.replyText, sizeof(dialogBlock.replyText), "%s", reply != NULL ? reply : "");
+    dialogBlock.offset = 0;
+    if (count > DIALOG_OPTION_ENTRIES_CAPACITY) {
+        count = DIALOG_OPTION_ENTRIES_CAPACITY;
+    }
+    gdNumOptions = count;
+    for (int i = 0; i < count; i++) {
+        GameDialogOptionEntry* entry = &(dialogBlock.options[i]);
+        entry->messageListId = -4;
+        entry->messageId = -4;
+        entry->reaction = GAME_DIALOG_REACTION_NEUTRAL;
+        entry->btn = -1;
+        snprintf(entry->text, sizeof(entry->text), "%s", options[i]);
+    }
+    gDialogProcessUpdate();
+}
+
 bool coopnet_client_dialogue_visual_active()
 {
     return g_coopClientDialogueVisualActive;

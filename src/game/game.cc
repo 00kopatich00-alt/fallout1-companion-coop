@@ -593,6 +593,10 @@ int game_handle_input(int eventCode, bool isInCombatMode)
     if (coopnet_client_dialogue_hover(eventCode)) {
         return 0;
     }
+    // Coop: players talking to each other (Y / N to an invitation, the conversation's answers, typing).
+    if (coopnet_ptalk_key(eventCode)) {
+        return 0;
+    }
     if (coopnet_on_client_dialogue_key(eventCode)) {
         return 0;
     }
