@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -405,6 +406,96 @@ static void hd_mkdirs(const std::string& path)
     }
 }
 
+// A blue-ish colour of the palette.
+static bool hd_bluish(int index)
+{
+    if (index <= 0 || index > 255) {
+        return false;
+    }
+    int r = cmap[index * 3] * 4, g = cmap[index * 3 + 1] * 4, b = cmap[index * 3 + 2] * 4;
+    return b > r + 40 && b > g + 25;
+}
+
+// Fallout's own art (the walls above all) has a fringe of blue pixels along some outer edges, left from how it was
+// rendered; at 2x it shows as a dotted blue line. A blue colour chosen for a 2x pixel on the outer edge of a thing
+// that is not blue itself: the most common colour just inside instead (-1: keep the colour).
+static int hd_fringe_fix(const unsigned char* data, int w, int h, int x, int y, int chosen)
+{
+    if (!hd_bluish(chosen)) {
+        return -1;
+    }
+    int ox = x / 2, oy = y / 2;
+    auto at = [&](int xx, int yy) {
+        return xx >= 0 && xx < w && yy >= 0 && yy < h ? static_cast<int>(data[yy * w + xx]) : 0;
+    };
+    bool edge = at(ox, oy) == 0;
+    int opaqueNear = 0, blueNear = 0;
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            int v = at(ox + dx, oy + dy);
+            if (v == 0) {
+                edge = true;
+            } else {
+                opaqueNear++;
+                if (hd_bluish(v)) {
+                    blueNear++;
+                }
+            }
+        }
+    }
+    if (!edge || blueNear * 2 > opaqueNear) {
+        return -1;
+    }
+    int counts[256] = { 0 };
+    int best = -1;
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            int v = at(ox + dx, oy + dy);
+            if (v == 0 || hd_bluish(v) || hd_cycling(v)) {
+                continue;
+            }
+            counts[v]++;
+            if (best == -1 || counts[v] > counts[best]) {
+                best = v;
+            }
+        }
+    }
+    return best;
+}
+
+// The 2x outline of a frame: the original shape smoothed (a Gaussian over the 1x see-through mask, cut at half), so
+// curves and slopes get finer steps instead of doubled staircases; 1-pixel-thin parts (antennas, barrels) are kept.
+static bool hd_smooth_solid(const unsigned char* data, int w, int h, int x, int y)
+{
+    auto op = [&](int xx, int yy) {
+        return xx >= 0 && xx < w && yy >= 0 && yy < h && data[yy * w + xx] != 0 ? 1.0f : 0.0f;
+    };
+    const float sigma = 0.6f;
+    float u = (x + 0.5f) / 2.0f - 0.5f;
+    float v = (y + 0.5f) / 2.0f - 0.5f;
+    int fu = static_cast<int>(std::floor(u));
+    int fv = static_cast<int>(std::floor(v));
+    float sum = 0.0f, total = 0.0f;
+    for (int yy = fv - 1; yy <= fv + 2; yy++) {
+        for (int xx = fu - 1; xx <= fu + 2; xx++) {
+            float weight = std::exp(-((xx - u) * (xx - u) + (yy - v) * (yy - v)) / (2.0f * sigma * sigma));
+            sum += weight * op(xx, yy);
+            total += weight;
+        }
+    }
+    if (sum >= total * 0.5f) {
+        return true;
+    }
+    int ox = x / 2, oy = y / 2;
+    if (op(ox, oy) == 0.0f) {
+        return false;
+    }
+    return op(ox - 1, oy) + op(ox + 1, oy) < 2.0f && op(ox, oy - 1) + op(ox, oy + 1) < 2.0f;
+}
+
 static int hd_run_import()
 {
     std::string out4 = hd_dir + "\\out4";
@@ -477,16 +568,8 @@ static int hd_run_import()
                                 yy = std::clamp(yy, 0, h - 1);
                                 return data[yy * w + xx] != 0;
                             };
-                            bool e = original != 0;
-                            bool b = opaque(ox, oy - 1), d = opaque(ox - 1, oy), f = opaque(ox + 1, oy), hh = opaque(ox, oy + 1);
-                            bool solid = e;
-                            if (b != hh && d != f) {
-                                int sx = x & 1, sy = y & 1;
-                                if (sx == 0 && sy == 0) solid = d == b ? d : e;
-                                if (sx == 1 && sy == 0) solid = b == f ? f : e;
-                                if (sx == 0 && sy == 1) solid = d == hh ? d : e;
-                                if (sx == 1 && sy == 1) solid = hh == f ? f : e;
-                            }
+                            (void)opaque;
+                            bool solid = hd_smooth_solid(data, w, h, x, y);
                             if (!solid) {
                                 continue;
                             }
@@ -505,6 +588,10 @@ static int hd_run_import()
                                 }
                             }
                             px[y * W + x] = nearest[((sr / 4) >> 3 << 10) | ((sg / 4) >> 3 << 5) | ((sb / 4) >> 3)];
+                            int fringe = hd_fringe_fix(data, w, h, x, y, px[y * W + x]);
+                            if (fringe > 0) {
+                                px[y * W + x] = static_cast<uint8_t>(fringe);
+                            }
                         }
                     }
                     put16(body, W);
@@ -765,16 +852,8 @@ static void hd_frame_from_4x(const unsigned char* data, int w, int h, const std:
         for (int x = 0; x < W; x++) {
             int ox = x / 2, oy = y / 2;
             int original = data[oy * w + ox];
-            bool e = original != 0;
-            bool b = opaque(ox, oy - 1), d = opaque(ox - 1, oy), f = opaque(ox + 1, oy), hh = opaque(ox, oy + 1);
-            bool solid = e;
-            if (b != hh && d != f) {
-                int sx = x & 1, sy = y & 1;
-                if (sx == 0 && sy == 0) solid = d == b ? d : e;
-                if (sx == 1 && sy == 0) solid = b == f ? f : e;
-                if (sx == 0 && sy == 1) solid = d == hh ? d : e;
-                if (sx == 1 && sy == 1) solid = hh == f ? f : e;
-            }
+            (void)opaque;
+            bool solid = hd_smooth_solid(data, w, h, x, y);
             if (!solid) {
                 continue;
             }
@@ -793,6 +872,10 @@ static void hd_frame_from_4x(const unsigned char* data, int w, int h, const std:
             }
             uint8_t c = nearest[((sr / 4) >> 3 << 10) | ((sg / 4) >> 3 << 5) | ((sb / 4) >> 3)];
             px[y * W + x] = c != 0 ? c : 1;
+            int fringe = hd_fringe_fix(data, w, h, x, y, px[y * W + x]);
+            if (fringe > 0) {
+                px[y * W + x] = static_cast<uint8_t>(fringe);
+            }
         }
     }
 }
