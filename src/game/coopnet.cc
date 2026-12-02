@@ -210,6 +210,7 @@ enum CoopMsgType : uint8_t {
     COOP_MSG_BARTER_OPEN = 97, // host -> client, a merchant the friend trades with in a screen of its own (CoopBarterOpen)
     COOP_MSG_ABOUT_OPEN = 99, // host -> client, the friend's "tell me about" box opens in its own game
     COOP_MSG_ABOUT_WORD = 100, // client -> host, a word typed in it, or that it was closed (CoopAboutWord)
+    COOP_MSG_PTRADE = 102, // either way, players trading with each other (CoopPtrade; the host passes it on)
     COOP_MSG_PTALK = 101, // either way, players talking to each other (CoopPtalk; the host passes it on)
     COOP_MSG_BARTER_DONE = 98, // client -> host, how the merchant's goods changed in that trade (CoopBarterDone)
     COOP_MSG_FRIEND_NAMES = 79, // host -> client, every seat's character name (the other friends' characters are shown by name) -- see CoopFriendNames
@@ -323,7 +324,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 26; // 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 27; // 27: players trading with each other; 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3392,6 +3393,32 @@ static void coopnet_chat_relay(const CoopChat& chat, int exceptSlot)
 
 static void coopnet_ptalk_trade();
 
+enum CoopPtradeKind {
+    COOP_PTRADE_GOODS_ASK = 1, // a friend asks the host for the other player's goods
+    COOP_PTRADE_GOODS = 2, // host -> the one trading: those goods
+    COOP_PTRADE_OFFER = 3, // the offer, to the other player
+    COOP_PTRADE_ANSWER = 4, // the other player's answer (with the offer again), to the host
+    COOP_PTRADE_RESULT = 5, // host -> the one who offered: done or not
+};
+
+const int kCoopPtradeMaxItems = 40;
+
+struct CoopPtrade {
+    int32_t kind;
+    int32_t other; // as CoopPtalk
+    int32_t accept;
+    char name[32];
+    int32_t count;
+    int32_t pid[kCoopPtradeMaxItems];
+    int32_t qty[kCoopPtradeMaxItems]; // > 0: the one who offered gives it; < 0: they get it
+    CoopInventorySync goods;
+};
+
+static bool coopnet_ptrade_key(int keyCode);
+static void coopnet_ptrade_tick();
+static void coopnet_host_ptrade_route(int from, const CoopPtrade& in);
+static void coopnet_ptrade_receive(const CoopPtrade& in, int other, const char* name);
+
 // ---- Players talking to each other ----------------------------------------------------------------------------
 // Clicking another player's character asks them "Name wants to talk -- Y / N". Agreed, both get the conversation
 // screen (the other player's character in the picture, as an NPC without a head): Say something (type a line),
@@ -3689,6 +3716,9 @@ bool coopnet_ptalk_key(int keyCode)
     if (!g_ptalk.active || keyCode < 0) {
         return false;
     }
+    if (coopnet_ptrade_key(keyCode)) {
+        return true;
+    }
     char line[220];
     if (g_ptalk.typing) {
         if (keyCode == KEY_RETURN) {
@@ -3777,11 +3807,7 @@ static void coopnet_ptalk_tick()
     }
 }
 
-// Trading between players.
-static void coopnet_ptalk_trade()
-{
-    coopnet_ptalk_show(mod_text("Trading with friends is not ready yet."), false);
-}
+// Trading between players: further down (next to the loot code it uses).
 static void coopnet_ptalk_trade();
 
 // ---- Voting on leaving the map --------------------------------------------------------------------------------
@@ -8181,6 +8207,13 @@ static void coopnet_poll_host_slot()
                 debug_printf("\nCoop-sneak: friend %d's Sneak is %s\n", g_coopPeerIdx, value != 0 ? "on" : "off");
                 continue;
             }
+            if (type == COOP_MSG_PTRADE && payloadLen == sizeof(CoopPtrade)) {
+                CoopPtrade trade;
+                memcpy(&trade, payload, sizeof(trade));
+                trade.name[sizeof(trade.name) - 1] = '\0';
+                coopnet_host_ptrade_route(g_coopPeerIdx, trade);
+                continue;
+            }
             if (type == COOP_MSG_PTALK && payloadLen == sizeof(CoopPtalk)) {
                 CoopPtalk talk;
                 memcpy(&talk, payload, sizeof(talk));
@@ -10617,6 +10650,11 @@ static void coopnet_poll_client()
                 id[sizeof(id) - 1] = '\0';
                 debug_printf("\nCoop: the host shares achievement %s\n", id);
                 achieve_unlock(id);
+            } else if (type == COOP_MSG_PTRADE && payloadLen == sizeof(CoopPtrade)) {
+                CoopPtrade trade;
+                memcpy(&trade, payload, sizeof(trade));
+                trade.name[sizeof(trade.name) - 1] = '\0';
+                coopnet_ptrade_receive(trade, trade.other, trade.name);
             } else if (type == COOP_MSG_PTALK && payloadLen == sizeof(CoopPtalk)) {
                 CoopPtalk talk;
                 memcpy(&talk, payload, sizeof(talk));
@@ -14855,6 +14893,373 @@ void coopnet_client_about_send(const char* word, bool close)
     debug_printf("\nCoop-about: sent %s\n", close ? "close" : "a word");
 }
 
+// ---- Players trading with each other (from their talk) --------------------------------------------------------
+// "Let's trade": the host sends a copy of what the other player carries, and the trade screen opens with it on the
+// other side. Offer: no price check -- the other player gets "Name offers you ... and wants ... Y / N" in their talk.
+// Yes: the host moves the real items between the two characters (only what is still there), after any trade screen
+// on the host is closed; the one who offered gets "Deal!" and the screen closes.
+static bool g_ptradeOpenPending = false; // this PC: the goods came, open the trade screen on the next pass
+static CoopInventorySync g_ptradeGoods;
+static bool g_ptradeWaiting = false; // this PC offered and waits for the answer
+static int g_ptradeResult = -1; // 1 deal, 0 no deal
+static bool g_ptradeOfferPending = false; // this PC was offered something (Y / N)
+static CoopPtrade g_ptradeOffer;
+static bool g_ptradeScreenOpen = false; // a trade screen with another player is open on this PC
+// Host: deals to carry out on the next quiet main loop pass (from, to and the offer).
+static std::vector<CoopPtrade> g_ptradeDeals;
+static uint32_t g_ptradeResyncAt = 0;
+
+// Host: that player's character.
+static Object* coopnet_ptrade_body(int who)
+{
+    if (who == -1) {
+        return obj_dude;
+    }
+    return who >= 0 && who < kCoopMaxPeers ? g_coopCompanion_[who] : NULL;
+}
+
+static void coopnet_ptrade_send(CoopPtrade& msg, int other)
+{
+    if (g_coopRole == CoopRole::Client) {
+        msg.other = other;
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTRADE, &msg, sizeof(msg));
+    } else if (g_coopRole == CoopRole::Host && other >= 0 && other < kCoopMaxPeers && g_coopConnState_[other] == CoopConnState::Connected) {
+        CoopSlotScope scope;
+        g_coopPeerIdx = other;
+        msg.other = -1;
+        snprintf(msg.name, sizeof(msg.name), "%s", critter_name(obj_dude));
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTRADE, &msg, sizeof(msg));
+    }
+}
+
+// "Name offers you: ... Name wants: ..." for the offer.
+static void coopnet_ptrade_describe(const CoopPtrade& offer, const char* name, char* out, size_t size)
+{
+    std::string give, want;
+    for (int i = 0; i < offer.count && i < kCoopPtradeMaxItems; i++) {
+        const char* itemName = proto_name(offer.pid[i]);
+        char part[80];
+        int n = offer.qty[i] > 0 ? offer.qty[i] : -offer.qty[i];
+        if (n > 1) {
+            snprintf(part, sizeof(part), "%s x%d", itemName != NULL ? itemName : "?", n);
+        } else {
+            snprintf(part, sizeof(part), "%s", itemName != NULL ? itemName : "?");
+        }
+        std::string& list = offer.qty[i] > 0 ? give : want;
+        if (!list.empty()) {
+            list += ", ";
+        }
+        list += part;
+    }
+    if (give.empty()) {
+        give = mod_text("nothing");
+    }
+    if (want.empty()) {
+        want = mod_text("nothing");
+    }
+    snprintf(out, size, mod_text("%s offers you: %s. And wants: %s. Y = deal, N = no."), name, give.c_str(), want.c_str());
+}
+
+// Host: carries out a deal between `from` (who offered) and `to`.
+static void coopnet_host_ptrade_execute(const CoopPtrade& deal)
+{
+    int from = deal.accept; // (the deal keeps who offered in `accept` and who answered in `other`)
+    int to = deal.other;
+    Object* a = coopnet_ptrade_body(from);
+    Object* b = coopnet_ptrade_body(to);
+    if (a == NULL || b == NULL) {
+        return;
+    }
+    int moved = 0;
+    for (int i = 0; i < deal.count && i < kCoopPtradeMaxItems; i++) {
+        if (deal.qty[i] > 0) {
+            moved += coopnet_move_items(a, b, deal.pid[i], deal.qty[i], true);
+        } else if (deal.qty[i] < 0) {
+            moved += coopnet_move_items(b, a, deal.pid[i], -deal.qty[i], true);
+        }
+    }
+    coopnet_refresh_critter_fid(a);
+    coopnet_refresh_critter_fid(b);
+    debug_printf("\nCoop-ptrade: deal between %d and %d done, %d items moved\n", from, to, moved);
+    g_ptradeResyncAt = coopnet_now_ms() + 800;
+}
+
+// Host: the friends' inventories again (after a deal, once their trade screens are closed).
+static void coopnet_host_ptrade_resync()
+{
+    CoopSlotScope scope;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopConnState_[slot] == CoopConnState::Connected && g_coopCompanion_[slot] != NULL) {
+            g_coopPeerIdx = slot;
+            coopnet_host_broadcast_companion_inventory();
+        }
+    }
+}
+
+// One arrived for this PC from `other` (name `name`).
+static void coopnet_ptrade_receive(const CoopPtrade& in, int other, const char* name)
+{
+    char line[300];
+    switch (in.kind) {
+    case COOP_PTRADE_GOODS:
+        if (g_ptalk.active && g_ptalk.other == other) {
+            g_ptradeGoods = in.goods;
+            g_ptradeOpenPending = true;
+        }
+        break;
+    case COOP_PTRADE_OFFER:
+        if (!g_ptalk.active || g_ptalk.other != other) {
+            CoopPtrade no = in;
+            no.kind = COOP_PTRADE_ANSWER;
+            no.accept = 0;
+            coopnet_ptrade_send(no, other);
+            return;
+        }
+        g_ptradeOffer = in;
+        g_ptradeOffer.other = other;
+        g_ptradeOfferPending = true;
+        coopnet_ptrade_describe(in, name, line, sizeof(line));
+        coopnet_ptalk_show(line, true);
+        debug_printf("\nCoop-ptrade: offered: %s\n", line);
+        break;
+    case COOP_PTRADE_RESULT:
+        if (g_ptradeWaiting) {
+            g_ptradeResult = in.accept != 0 ? 1 : 0;
+            if (g_ptradeResult == 1 && g_coopRole == CoopRole::Client) {
+                g_coopClientLootOpen = false; // (the inventory the host sends next must not be skipped)
+            }
+        }
+        break;
+    }
+}
+
+// Host: one from friend `from`.
+static void coopnet_host_ptrade_route(int from, const CoopPtrade& in)
+{
+    char name[32];
+    coopnet_ptalk_name_of(from, name, sizeof(name));
+    if (in.kind == COOP_PTRADE_GOODS_ASK) {
+        Object* body = coopnet_ptrade_body(in.other);
+        CoopPtrade goods;
+        memset(&goods, 0, sizeof(goods));
+        goods.kind = COOP_PTRADE_GOODS;
+        if (body != NULL) {
+            coopnet_build_inventory_snapshot(body, goods.goods);
+        }
+        CoopSlotScope scope;
+        g_coopPeerIdx = from;
+        goods.other = in.other;
+        coopnet_ptalk_name_of(in.other, goods.name, sizeof(goods.name));
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTRADE, &goods, sizeof(goods));
+        return;
+    }
+    if (in.kind == COOP_PTRADE_ANSWER) {
+        // `from` answered the offer of in.other.
+        int offerer = in.other;
+        if (in.accept != 0) {
+            CoopPtrade deal = in;
+            deal.accept = offerer;
+            deal.other = from;
+            g_ptradeDeals.push_back(deal);
+        }
+        if (offerer == -1) {
+            CoopPtrade result = in;
+            result.kind = COOP_PTRADE_RESULT;
+            coopnet_ptrade_receive(result, from, name);
+        } else {
+            CoopPtrade result = in;
+            result.kind = COOP_PTRADE_RESULT;
+            CoopSlotScope scope;
+            g_coopPeerIdx = offerer;
+            result.other = from;
+            snprintf(result.name, sizeof(result.name), "%s", name);
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTRADE, &result, sizeof(result));
+        }
+        return;
+    }
+    if (in.other == -1) {
+        coopnet_ptrade_receive(in, from, name);
+        return;
+    }
+    if (in.other >= 0 && in.other < kCoopMaxPeers && in.other != from && g_coopConnState_[in.other] == CoopConnState::Connected) {
+        CoopSlotScope scope;
+        g_coopPeerIdx = in.other;
+        CoopPtrade out = in;
+        out.other = from;
+        snprintf(out.name, sizeof(out.name), "%s", name);
+        coopnet_send_message(g_coopPeerSocket, COOP_MSG_PTRADE, &out, sizeof(out));
+    }
+}
+
+// "Let's trade" in a talk.
+static void coopnet_ptalk_trade()
+{
+    if (!g_ptalk.active || g_ptradeScreenOpen || g_ptradeOfferPending) {
+        return;
+    }
+    if (g_coopRole == CoopRole::Host) {
+        Object* body = coopnet_ptrade_body(g_ptalk.other);
+        if (body == NULL) {
+            return;
+        }
+        coopnet_build_inventory_snapshot(body, g_ptradeGoods);
+        g_ptradeOpenPending = true;
+    } else {
+        CoopPtrade ask;
+        memset(&ask, 0, sizeof(ask));
+        ask.kind = COOP_PTRADE_GOODS_ASK;
+        coopnet_ptrade_send(ask, g_ptalk.other);
+    }
+    coopnet_ptalk_show(mod_text("Let's see what you have."), false);
+}
+
+// The trade screen's Offer (inventry.cc): 1 = deal (the screen closes), 0 = no deal, -1 = could not ask.
+static int coopnet_ptrade_offer_hook(Object* playerTable, Object* bartererTable)
+{
+    std::map<int, int> items;
+    Inventory* mine = &(playerTable->data.inventory);
+    for (int i = 0; i < mine->length; i++) {
+        items[mine->items[i].item->pid] += mine->items[i].quantity;
+    }
+    Inventory* theirs = &(bartererTable->data.inventory);
+    for (int i = 0; i < theirs->length; i++) {
+        items[theirs->items[i].item->pid] -= theirs->items[i].quantity;
+    }
+    CoopPtrade offer;
+    memset(&offer, 0, sizeof(offer));
+    offer.kind = COOP_PTRADE_OFFER;
+    for (const auto& entry : items) {
+        if (entry.second != 0 && offer.count < kCoopPtradeMaxItems) {
+            offer.pid[offer.count] = entry.first;
+            offer.qty[offer.count] = entry.second;
+            offer.count++;
+        }
+    }
+    if (offer.count == 0) {
+        return 0;
+    }
+    g_ptradeWaiting = true;
+    g_ptradeResult = -1;
+    if (g_coopRole == CoopRole::Host) {
+        // The host offers to a friend: straight to that friend.
+        coopnet_ptrade_send(offer, g_ptalk.other);
+    } else {
+        coopnet_ptrade_send(offer, g_ptalk.other);
+    }
+    char line[120];
+    snprintf(line, sizeof(line), mod_text("Waiting for %s to answer..."), g_ptalk.otherName);
+    gdialog_display_msg(line);
+    debug_printf("\nCoop-ptrade: offer sent (%d kinds of items)\n", offer.count);
+    uint32_t start = coopnet_now_ms();
+    while (g_ptradeResult == -1 && g_ptalk.active && coopnet_now_ms() - start < 60000) {
+        sharedFpsLimiter.mark();
+        coopnet_poll();
+        int key = get_input();
+        if (key == KEY_ESCAPE) {
+            break;
+        }
+        renderPresent();
+        sharedFpsLimiter.throttle();
+    }
+    g_ptradeWaiting = false;
+    int result = g_ptradeResult == 1 ? 1 : 0;
+    gdialog_display_msg(const_cast<char*>(result == 1 ? mod_text("Deal!") : mod_text("No deal.")));
+    debug_printf("\nCoop-ptrade: offer %s\n", result == 1 ? "accepted" : "refused");
+    return result;
+}
+
+// The trade screen with the other player (from the main loop, once the goods came).
+static void coopnet_ptrade_open_screen()
+{
+    if (!g_ptalk.active) {
+        return;
+    }
+    Object* me = g_coopRole == CoopRole::Client ? coopnet_get_view_companion() : obj_dude;
+    Object* them = coopnet_ptalk_character(g_ptalk.other);
+    if (me == NULL || them == NULL) {
+        return;
+    }
+    Object* temp = NULL;
+    if (obj_new(&temp, them->fid, -1) == -1 || temp == NULL) {
+        return;
+    }
+    temp->flags |= OBJECT_HIDDEN | OBJECT_NO_SAVE;
+    temp->sid = -1;
+    coopnet_give_inventory(temp, g_ptradeGoods);
+    g_ptradeScreenOpen = true;
+    if (g_coopRole == CoopRole::Client) {
+        g_coopClientLootOpen = true; // (as a loot screen: the network goes on, inventory updates wait)
+    }
+    inven_barter_offer_hook = coopnet_ptrade_offer_hook;
+    inven_barter_reaction_override = 50;
+    gdialog_client_barter(temp, me, 0);
+    inven_barter_reaction_override = -1;
+    inven_barter_offer_hook = NULL;
+    if (g_coopRole == CoopRole::Client) {
+        g_coopClientLootOpen = false;
+    }
+    g_ptradeScreenOpen = false;
+    obj_erase_object(temp, NULL);
+    char line[120];
+    snprintf(line, sizeof(line), mod_text("You are talking to %s."), g_ptalk.otherName);
+    coopnet_ptalk_show(line, false);
+}
+
+// Y / N to an offer.
+static bool coopnet_ptrade_key(int keyCode)
+{
+    if (!g_ptradeOfferPending) {
+        return false;
+    }
+    bool yes = keyCode == 'y' || keyCode == 'Y';
+    bool no = keyCode == 'n' || keyCode == 'N';
+    if (!yes && !no) {
+        return keyCode >= 0;
+    }
+    g_ptradeOfferPending = false;
+    CoopPtrade answer = g_ptradeOffer;
+    answer.kind = COOP_PTRADE_ANSWER;
+    answer.accept = yes ? 1 : 0;
+    int offerer = g_ptradeOffer.other;
+    if (g_coopRole == CoopRole::Host) {
+        // The host answers a friend's offer itself.
+        if (yes) {
+            CoopPtrade deal = answer;
+            deal.accept = offerer;
+            deal.other = -1;
+            g_ptradeDeals.push_back(deal);
+        }
+        CoopPtrade result = answer;
+        result.kind = COOP_PTRADE_RESULT;
+        coopnet_ptrade_send(result, offerer);
+    } else {
+        coopnet_ptrade_send(answer, offerer);
+    }
+    coopnet_ptalk_show(yes ? mod_text("Deal.") : mod_text("No deal."), true);
+    debug_printf("\nCoop-ptrade: answered %s\n", yes ? "yes" : "no");
+    return true;
+}
+
+// Every main loop pass.
+static void coopnet_ptrade_tick()
+{
+    if (g_ptradeOpenPending && !g_ptradeScreenOpen) {
+        g_ptradeOpenPending = false;
+        coopnet_ptrade_open_screen();
+    }
+    if (g_coopRole == CoopRole::Host && !g_ptradeScreenOpen && !g_ptradeDeals.empty()) {
+        std::vector<CoopPtrade> deals;
+        deals.swap(g_ptradeDeals);
+        for (const CoopPtrade& deal : deals) {
+            coopnet_host_ptrade_execute(deal);
+        }
+    }
+    if (g_coopRole == CoopRole::Host && g_ptradeResyncAt != 0 && coopnet_now_ms() > g_ptradeResyncAt && !g_ptradeScreenOpen) {
+        g_ptradeResyncAt = 0;
+        coopnet_host_ptrade_resync();
+    }
+}
+
 // Friend: the host sent a container to loot -- its loot screen, in this game, on the friend's own character.
 static void coopnet_client_run_loot()
 {
@@ -15132,6 +15537,7 @@ void coopnet_main_tick()
         coopnet_client_run_loot();
     }
     coopnet_ptalk_tick();
+    coopnet_ptrade_tick();
     if (g_coopClientAboutPending && g_coopRole == CoopRole::Client) {
         g_coopClientAboutPending = false;
         gdialog_client_about();

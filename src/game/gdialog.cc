@@ -3927,6 +3927,11 @@ static void dialogue_barter_cleanup_tables()
 // 0x440EC4
 static void talk_to_pressed_barter(int btn, int keyCode)
 {
+    // Coop: in a talk between players, Barter is their trade.
+    if (coopnet_ptalk_active()) {
+        coopnet_ptalk_key('2');
+        return;
+    }
     // Coop: the client's puppet dialogue window has these same buttons but no
     // real dialog_target of its own (it is NULL there) -- pressing one crashed
     // the client (confirmed via testing). Barter / "tell me about" / review are
@@ -3983,6 +3988,10 @@ static void talk_to_pressed_barter(int btn, int keyCode)
 // 0x440FB4
 static void talk_to_pressed_about(int btn, int keyCode)
 {
+    // Coop: nothing to ask about in a talk between players.
+    if (coopnet_ptalk_active()) {
+        return;
+    }
     // Coop: see talk_to_pressed_barter()'s comment.
     if (coopnet_get_role() == CoopRole::Client) {
         coopnet_on_client_dialogue_command(3);

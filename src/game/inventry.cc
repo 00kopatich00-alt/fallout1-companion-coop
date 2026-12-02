@@ -4240,6 +4240,7 @@ int loot_container(Object* a1, Object* a2)
 
 bool inven_last_steal_caught = false;
 int inven_barter_reaction_override = -1;
+int (*inven_barter_offer_hook)(Object* playerTable, Object* bartererTable) = NULL;
 
 // 0x467658
 int inven_steal_container(Object* a1, Object* a2)
@@ -4840,6 +4841,15 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
             item_move_all(a3, obj_dude);
             barter_end_to_talk_to();
             break;
+        } else if (keyCode == KEY_LOWERCASE_M && inven_barter_offer_hook != NULL) {
+            // Coop: trading with another player -- they say yes or no.
+            if (a3->data.inventory.length != 0 || btable->data.inventory.length != 0) {
+                if (inven_barter_offer_hook(a3, a4) == 1) {
+                    item_move_all(a4, a2);
+                    item_move_all(a3, obj_dude);
+                    break;
+                }
+            }
         } else if (keyCode == KEY_LOWERCASE_M) {
             if (a3->data.inventory.length != 0 || btable->data.inventory.length != 0) {
                 MessageListItem messageListItem;
