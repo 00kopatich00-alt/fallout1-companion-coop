@@ -495,6 +495,10 @@ void handle_inventory()
 
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
+            coopnet_poll();
+        }
 
         int keyCode = get_input();
 
@@ -1366,7 +1370,7 @@ bool setup_inventory(int inventoryWindowType)
 
     adjust_fid();
 
-    bool isoWasEnabled = map_disable_bk_processes();
+    bool isoWasEnabled = map_disable_bk_processes_for_screen();
 
     gmouse_disable(0);
 
@@ -2437,6 +2441,10 @@ void use_inventory_on(Object* a1)
     inven_set_mouse(INVENTORY_WINDOW_CURSOR_HAND);
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
+            coopnet_poll();
+        }
 
         if (game_user_wants_to_quit != 0) {
             break;
@@ -3956,6 +3964,10 @@ int loot_container(Object* a1, Object* a2)
 
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
+            coopnet_poll();
+        }
 
         if (game_user_wants_to_quit != 0) {
             break;
@@ -4205,6 +4217,9 @@ int loot_container(Object* a1, Object* a2)
     // NOTE: Uninline.
     inven_exit();
 
+    // Coop: whether this steal was caught (a friend stealing in its own game tells the host).
+    inven_last_steal_caught = gIsSteal && isCaughtStealing;
+
     if (gIsSteal) {
         if (isCaughtStealing) {
             if (gStealCount > 0) {
@@ -4222,6 +4237,10 @@ int loot_container(Object* a1, Object* a2)
 
     return 0;
 }
+
+bool inven_last_steal_caught = false;
+int inven_barter_reaction_override = -1;
+int (*inven_barter_offer_hook)(Object* playerTable, Object* bartererTable) = NULL;
 
 // 0x467658
 int inven_steal_container(Object* a1, Object* a2)
@@ -4778,7 +4797,7 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
     inven_set_mouse(INVENTORY_WINDOW_CURSOR_HAND);
 
     int modifier;
-    int npcReactionValue = reaction_get(a2);
+    int npcReactionValue = inven_barter_reaction_override >= 0 ? inven_barter_reaction_override : reaction_get(a2);
     int npcReactionType = reaction_to_level(npcReactionValue);
     switch (npcReactionType) {
     case NPC_REACTION_BAD:
@@ -4797,6 +4816,10 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
     int keyCode = -1;
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
+            coopnet_poll();
+        }
 
         if (keyCode == KEY_ESCAPE || game_user_wants_to_quit != 0) {
             break;
@@ -4818,6 +4841,24 @@ void barter_inventory(int win, Object* a2, Object* a3, Object* a4, int a5)
             item_move_all(a3, obj_dude);
             barter_end_to_talk_to();
             break;
+        } else if (keyCode == KEY_LOWERCASE_M && inven_barter_offer_hook != NULL) {
+            // Coop: trading with another player -- they say yes or no.
+            if (a3->data.inventory.length != 0 || btable->data.inventory.length != 0) {
+                int offer = inven_barter_offer_hook(a3, a4);
+                if (offer == 1) {
+                    item_move_all(a4, a2);
+                    item_move_all(a3, obj_dude);
+                    break;
+                }
+                if (offer == 2) {
+                    // Free: the tables change hands, as in a trade the merchant agreed to.
+                    item_move_all(a4, inven_dude);
+                    item_move_all(a3, a2);
+                    display_target_inventory(target_stack_offset[target_curr_stack], -1, target_pud, INVENTORY_WINDOW_TYPE_TRADE);
+                    display_inventory(stack_offset[curr_stack], -1, INVENTORY_WINDOW_TYPE_TRADE);
+                    display_table_inventories(win, a3, a4, -1);
+                }
+            }
         } else if (keyCode == KEY_LOWERCASE_M) {
             if (a3->data.inventory.length != 0 || btable->data.inventory.length != 0) {
                 MessageListItem messageListItem;
@@ -5289,6 +5330,10 @@ static int do_move_timer(int inventoryWindowType, Object* item, int max)
     bool v5 = false;
     for (;;) {
         sharedFpsLimiter.mark();
+        // Coop: the host keeps the others going while it is in this screen (their moves, their requests).
+        if (coopnet_get_role() == CoopRole::Host || coopnet_client_loot_open()) {
+            coopnet_poll();
+        }
 
         int keyCode = get_input();
         if (keyCode == KEY_ESCAPE) {

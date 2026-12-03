@@ -1625,6 +1625,9 @@ bool is_within_perception(Object* critter1, Object* critter2)
             if (is_pc_sneak_working()) {
                 max_distance /= 4;
             }
+        } else if (coopnet_critter_sneak_working(critter2)) {
+            // Coop: a friend's own Sneak.
+            max_distance /= 4;
         }
 
         if (distance <= max_distance) {
@@ -1641,6 +1644,9 @@ bool is_within_perception(Object* critter1, Object* critter2)
             if (is_pc_sneak_working()) {
                 max_distance /= 4;
             }
+        } else if (coopnet_critter_sneak_working(critter2)) {
+            // Coop: a friend's own Sneak.
+            max_distance /= 4;
         }
 
         if (distance <= max_distance) {

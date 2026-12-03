@@ -1,3 +1,5 @@
+#include "game/display.h"
+#include "game/gdialog.h"
 #include "game/map.h"
 #include "game/coopcontent.h"
 #include "game/gamemode.h"
@@ -432,13 +434,19 @@ void map_exit()
     }
 }
 
+// Coop: the world kept moving under a screen (map_disable_bk_processes_for_screen): animation never stopped.
+static bool map_animate_kept = false;
+
 // 0x473CDC
 void map_enable_bk_processes()
 {
     if (!map_bk_enabled) {
         text_object_enable();
         gmouse_enable();
-        add_bk_process(object_animate);
+        if (!map_animate_kept) {
+            add_bk_process(object_animate);
+        }
+        map_animate_kept = false;
         add_bk_process(npcs_tick);
         add_bk_process(dude_fidget);
         scr_enable_critters();
@@ -462,6 +470,28 @@ bool map_disable_bk_processes()
 
     map_bk_enabled = false;
 
+    return true;
+}
+
+// Coop: a screen that pauses the world (inventory, looting, a conversation). Played alone it pauses all, as
+// always; in co-op the other players keep walking -- characters go on animating (and the host goes on
+// moving the friends' characters) -- while NPC scripts, their AI and the player's fidgets stay paused, as
+// the game's conversation scripts expect.
+bool map_disable_bk_processes_for_screen()
+{
+    if (coopnet_get_role() == CoopRole::None) {
+        return map_disable_bk_processes();
+    }
+    if (!map_bk_enabled) {
+        return false;
+    }
+    scr_disable_critters();
+    remove_bk_process(dude_fidget);
+    remove_bk_process(npcs_tick);
+    gmouse_disable(0);
+    text_object_disable();
+    map_animate_kept = true;
+    map_bk_enabled = false;
     return true;
 }
 
@@ -1347,6 +1377,14 @@ void map_reset_transition_state()
 int map_leave_map(MapTransition* transition)
 {
     if (transition == NULL) {
+        return -1;
+    }
+
+    // Coop: not while a friend's conversation is going on in the background (it is in the middle of an NPC's
+    // script on this map).
+    if (gdialog_background_active() && !gdialog_in_background()) {
+        static char text[] = "Wait - a friend is still talking to someone here.";
+        display_print(text);
         return -1;
     }
 

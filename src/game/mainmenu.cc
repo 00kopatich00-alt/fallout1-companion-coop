@@ -839,6 +839,26 @@ int main_menu_play(int* version)
     }
 }
 
+// Coop: the 1997 demo -- alone, hosting it for friends, or joining a friend's. 0 alone, 1 host, 2 join, -1 Back.
+int main_menu_demo_mode()
+{
+    const bool russian = main_menu_russian();
+    const char* const labels[] = {
+        russian ? "\xC8\xC3\xD0\xC0\xD2\xDC \xCE\xC4\xCD\xCE\xCC\xD3" : "PLAY ALONE",
+        russian ? "\xD1\xCE\xC7\xC4\xC0\xD2\xDC \xD1\xCE\xC2\xCC\xC5\xD1\xD2\xCD\xD3\xDE \xC8\xC3\xD0\xD3" : "HOST A CO-OP GAME",
+        russian ? "\xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF \xCA \xC4\xD0\xD3\xC3\xD3" : "JOIN A FRIEND",
+        russian ? "\xCD\xC0\xC7\xC0\xC4" : "BACK",
+    };
+    const char* const abouts[] = {
+        russian ? "\xC4\xE5\xEC\xEE \xEE\xE4\xED\xEE\xEC\xF3, \xEA\xE0\xEA \xE2 1997 \xE3\xEE\xE4\xF3." : "The demo on your own, as in 1997.",
+        russian ? "\xC4\xE5\xEC\xEE \xE4\xEB\xFF \xE4\xF0\xF3\xE7\xE5\xE9: \xEE\xED\xE8 \xE2\xFB\xE1\xE8\xF0\xE0\xFE\xF2 \xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0 > \xCF\xD0\xC8\xD1\xCE\xC5\xC4\xC8\xCD\xC8\xD2\xDC\xD1\xDF \xCA \xC4\xD0\xD3\xC3\xD3." : "The demo, open to friends: they pick THE 1997 DEMO > JOIN A FRIEND.",
+        russian ? "\xC2 \xE4\xE5\xEC\xEE \xE4\xF0\xF3\xE3\xE0 (\xEE\xED \xE4\xEE\xEB\xE6\xE5\xED \xE2\xFB\xE1\xF0\xE0\xF2\xFC \xD1\xCE\xC7\xC4\xC0\xD2\xDC \xD1\xCE\xC2\xCC\xC5\xD1\xD2\xCD\xD3\xDE \xC8\xC3\xD0\xD3)." : "Into a friend's demo (they pick HOST A CO-OP GAME).",
+        NULL,
+    };
+    int choice = main_menu_list(russian ? "\xC4\xC5\xCC\xCE 1997 \xC3\xCE\xC4\xC0" : "THE 1997 DEMO", labels, abouts, 4, 0);
+    return choice >= 0 && choice <= 2 ? choice : -1;
+}
+
 // Coop: GAME MODES, after New Game and before the character is made: the two difficulties (every version), and
 // in Fallout Fixt the mod's modes. Returns false for Back.
 bool main_menu_game_modes()

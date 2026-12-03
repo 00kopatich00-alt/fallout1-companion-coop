@@ -1002,6 +1002,10 @@ void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                     }
                     break;
                 case OBJ_TYPE_CRITTER:
+                    // Coop: another player's character -- ask them to talk.
+                    if (coopnet_ptalk_click(target)) {
+                        break;
+                    }
                     if (target == obj_dude) {
                         if (FID_ANIM_TYPE(obj_dude->fid) == ANIM_STAND) {
                             Rect a1;
@@ -1325,6 +1329,10 @@ void gmouse_handle_event(int mouseX, int mouseY, int mouseState)
                         gmouse_push_critter(target);
                         break;
                     case GAME_MOUSE_ACTION_MENU_ITEM_TALK:
+                        // Coop: another player's character -- ask them to talk.
+                        if (coopnet_ptalk_click(target)) {
+                            break;
+                        }
                         // Coop: dialogue is host-only by design -- same
                         // reasoning as the arrow-cursor talk click above.
                         if (coopnet_get_role() == CoopRole::Client) {

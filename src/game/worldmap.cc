@@ -1,4 +1,6 @@
 #include "game/worldmap.h"
+
+#include <algorithm>
 #include "game/places.h"
 
 #include <assert.h>
@@ -12,6 +14,7 @@
 #include "game/combatai.h"
 #include "game/config.h"
 #include "game/coopnet.h"
+#include "game/modtext.h"
 #include "game/critter.h"
 #include "game/cycle.h"
 #include "game/display.h"
@@ -3305,6 +3308,19 @@ static void DrawMapTime(int is_town_map)
 
     // Time.
     map_num(game_time_hour(), 4, TIME_X, TIME_Y, is_town_map);
+
+    // Coop: who leads the group's travel, in the corner of the map (the friends see this screen too).
+    char leader[40];
+    if (!is_town_map && coopnet_travel_leader_name(leader, sizeof(leader))) {
+        char text[120];
+        snprintf(text, sizeof(text), mod_text("%s leads the group on the world map."), leader);
+        int oldFont = text_curr();
+        text_font(101);
+        int width = std::min(440, text_width(text) + 8);
+        buf_fill(world_buf + WM_WINDOW_WIDTH * 26 + 28, width, text_height() + 4, WM_WINDOW_WIDTH, colorTable[0]);
+        text_to_buf(world_buf + WM_WINDOW_WIDTH * 28 + 32, text, width - 6, WM_WINDOW_WIDTH, colorTable[992]);
+        text_font(oldFont);
+    }
 }
 
 // 0x4AD8EC

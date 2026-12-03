@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include "game/gdialog.h"
 #include "game/achieve.h"
 #include "game/amutex.h"
 #include "game/coop_autotest.h"
@@ -584,6 +585,13 @@ int gnw_main(int argc, char** argv)
             case MAIN_MENU_DEMO: {
                 // The 1997 demo: the game rebuilds onto the demo's data (DEMO\), starts its own character on its
                 // own map (Junktown, "Scrapheap"), and rebuilds back to the version the player came from.
+                // Coop: alone, hosting it for friends, or joining a friend's demo.
+                mouse_show();
+                int demoMode = main_menu_demo_mode();
+                mouse_hide();
+                if (demoMode == -1) {
+                    break;
+                }
                 bool cameFromFixt = game_fixt_version;
                 main_menu_hide(true);
                 main_menu_destroy();
@@ -592,11 +600,27 @@ int gnw_main(int argc, char** argv)
                     break;
                 }
                 char demoMap[] = "JUNKDEMO.MAP";
-                roll_set_seed(-1);
-                proto_dude_init("premade\\demo.gcd");
-                main_load_new(demoMap);
-                main_game_loop();
-                palette_fade_to(white_palette);
+                bool playDemo = true;
+                if (demoMode == 2) {
+                    // A friend's demo: the join window (address, character); the demo's map is the stand-in until
+                    // the host's arrives.
+                    playDemo = coopnet_main_menu_join();
+                }
+                if (playDemo) {
+                    roll_set_seed(-1);
+                    proto_dude_init("premade\\demo.gcd");
+                    main_load_new(demoMap);
+                    if (demoMode == 1) {
+                        coopnet_start_host(29999);
+                    } else if (demoMode == 2) {
+                        coopnet_main_menu_join_begin();
+                    }
+                    main_game_loop();
+                    palette_fade_to(white_palette);
+                    if (demoMode != 0) {
+                        coopnet_end_session();
+                    }
+                }
 
                 // NOTE: Uninline.
                 main_unload_new();
@@ -852,6 +876,9 @@ static void main_game_loop()
         // Coop: the shared world's copy for the friends, made at a quiet moment of the main loop.
         coopworld_main_tick();
         coopnet_main_tick();
+        // Coop: a friend's conversation, in the background.
+        gdialog_background_tick();
+        gdialog_main_tick();
         coopserver_tick();
 
         // Coop (Improvements: highlight): Shift held outlines the items lying about.

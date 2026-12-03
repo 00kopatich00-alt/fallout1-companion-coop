@@ -1619,6 +1619,9 @@ int obj_move_to_tile(Object* obj, int tile, int elevation, Rect* rect)
                 transition.tile = o->data.misc.tile;
                 transition.elevation = o->data.misc.elevation;
                 transition.rotation = o->data.misc.rotation;
+                if (coopnet_vote_intercept_exit(obj, &transition)) {
+                    break;
+                }
                 coopnet_note_client_led_exit(obj);
                 map_leave_map(&transition);
                 break;
@@ -1648,7 +1651,9 @@ int obj_move_to_tile(Object* obj, int tile, int elevation, Rect* rect)
                         transition.tile = data->misc.tile;
                         transition.elevation = data->misc.elevation;
                         transition.rotation = data->misc.rotation;
-                        map_leave_map(&transition);
+                        if (!coopnet_vote_intercept_exit(obj_dude, &transition)) {
+                            map_leave_map(&transition);
+                        }
                     }
                 }
             }

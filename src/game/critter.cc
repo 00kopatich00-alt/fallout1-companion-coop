@@ -198,18 +198,19 @@ char* critter_name(Object* critter)
     // 0x504D40
     static char* _name_critter = _aCorpse;
 
-    // Coop: while the player plays a companion's combat turn (Improvements: party control) the companion stands
-    // in as obj_dude -- it keeps its own name ("Ian attacks", not the player's).
-    if (critter == obj_dude && !combat_party_controlling()) {
-        return pc_name;
-    }
-
-    // Coop: a friend's character has no script (see coopnet.h), so it would
+    // Coop: a friend's character has no script -- checked first: in a conversation a friend drives, its
+    // character stands in as obj_dude and got the host's name. It has no script (see coopnet.h), so it would
     // otherwise fall through below to proto_name(critter->pid), which knows
     // nothing about it. Show that friend's own character name.
     const char* coopFriendName = coopnet_friend_name(critter);
     if (coopFriendName != NULL) {
         return const_cast<char*>(coopFriendName);
+    }
+
+    // Coop: while the player plays a companion's combat turn (Improvements: party control) the companion stands
+    // in as obj_dude -- it keeps its own name ("Ian attacks", not the player's).
+    if (critter == obj_dude && !combat_party_controlling()) {
+        return pc_name;
     }
 
     // Coop: a character of your own (map editor) is called what its file says.
@@ -1351,6 +1352,10 @@ void pc_flag_off(int pc_flag)
 
     if (pc_flag == PC_FLAG_SNEAKING) {
         queue_remove_this(obj_dude, EVENT_TYPE_SNEAK);
+        // Coop: a friend's Sneak goes off -- the host keeps each friend's own.
+        if (coopnet_get_role() == CoopRole::Client) {
+            coopnet_note_sneak(false);
+        }
     }
 
     refresh_box_bar_win();
@@ -1366,6 +1371,9 @@ void pc_flag_on(int pc_flag)
 
     if (pc_flag == PC_FLAG_SNEAKING) {
         critter_sneak_check(NULL, NULL);
+        if (coopnet_get_role() == CoopRole::Client) {
+            coopnet_note_sneak(true);
+        }
     }
 
     refresh_box_bar_win();

@@ -53,6 +53,7 @@ int main_menu_coop();
 // Coop: PLAY GAME: *version in (running now) and out (0 original, 1 Fixt); returns 0 new game, 1 load, 2 the
 // demo, -1 Back.
 int main_menu_play(int* version);
+int main_menu_demo_mode();
 // Coop: EXTRAS: MAIN_MENU_INTRO / MAIN_MENU_CREDITS / MAIN_MENU_EXIT (after the update) or -1 for Back.
 int main_menu_extras();
 // Coop: MORE in the game's options (Esc): settings, improvements, achievements, help; warns when a change needs

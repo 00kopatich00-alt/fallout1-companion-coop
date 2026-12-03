@@ -524,6 +524,32 @@ void coopnet_chat_send(const char* text);
 
 // Host: shows a line in the client's message box.
 void coopnet_host_tell_client(Object* companion, const char* text);
+// Voting on leaving the map (co-op): true = a vote holds this exit for now.
+struct MapTransition;
+bool coopnet_vote_intercept_exit(Object* who, const struct MapTransition* transition);
+bool coopnet_vote_key(int keyCode);
+// A friend: its own loot screen (looting in the background) is open.
+bool coopnet_client_loot_open();
+// Coop: a friend trading in the background (the host plays on meanwhile).
+bool coopnet_host_background_barter(Object* companion, Object* merchant, int mod, int reaction);
+bool coopnet_host_barter_waiting(Object* companion);
+bool coopnet_host_background_about(Object* companion);
+// Coop: players talking to each other -- a click on another player's character (true: it was one), the keys
+// while a talk (or an invitation) is on, and whether one is on.
+// Coop: the world map's "who leads the group" (host only; false when there is nobody to say it to).
+bool coopnet_travel_leader_name(char* out, size_t size);
+bool coopnet_ptalk_click(Object* target);
+bool coopnet_ptalk_key(int keyCode);
+bool coopnet_ptalk_active();
+int coopnet_host_about_take(Object* companion, char* out, int size);
+void coopnet_client_about_send(const char* word, bool close);
+// A friend's own Sneak (host: is that friend's character sneaking / unseen now; friend: tell the host).
+void coopnet_note_sneak(bool on);
+bool coopnet_critter_sneaking(Object* critter);
+bool coopnet_critter_sneak_working(Object* critter);
+void coopnet_autotest_friend_loot(Object* container);
+void coopnet_autotest_loot_take_all();
+void coopnet_autotest_friend_skill(Object* target, int skill);
 
 // The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
 const char* coopnet_tr(const char* english);
