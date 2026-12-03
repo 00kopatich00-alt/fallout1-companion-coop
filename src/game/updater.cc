@@ -210,7 +210,9 @@ bool updater_fetch_latest(UpdaterRelease* release, std::string* error)
     std::string url;
     size_t at = 0;
     while (updater_json_string(json, "browser_download_url", &url, from, &at)) {
-        if (url.find(UPDATER_ZIP_NAME) != std::string::npos && url.size() > 4 && url.compare(url.size() - 4, 4, ".zip") == 0) {
+        // (the mod was renamed Fallout: Extreme in 1.0: its zip may carry either name)
+        bool ours = url.find(UPDATER_ZIP_NAME) != std::string::npos || url.find("FalloutExtreme") != std::string::npos;
+        if (ours && url.size() > 4 && url.compare(url.size() - 4, 4, ".zip") == 0) {
             release->zipUrl = url;
             break;
         }
