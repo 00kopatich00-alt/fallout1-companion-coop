@@ -245,9 +245,17 @@ void GNW95_ShowRect(unsigned char* src, unsigned int srcPitch, unsigned int a3, 
     SDL_BlitSurface(gSdlSurface, &srcRect, gSdlTextureSurface, &destRect);
 }
 
+// Coop: after a failed start the game tries again with whatever renderer the system has (Direct3D on most PCs).
+static bool gAnyRenderer = false;
+
+void svga_allow_any_renderer()
+{
+    gAnyRenderer = true;
+}
+
 bool svga_init(VideoOptions* video_options)
 {
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, gAnyRenderer ? "" : "opengl");
 
     // Native fullscreen needs the monitor's REAL pixels. Without this Windows
     // pretends the screen is smaller on a scaled display (a 2560x1600 laptop at

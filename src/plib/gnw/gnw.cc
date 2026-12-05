@@ -1,5 +1,7 @@
 #include "plib/gnw/gnw.h"
 
+#include <stdio.h>
+
 #include <algorithm>
 
 #include "game/coopnet.h"
@@ -7,6 +9,7 @@
 #include "plib/color/color.h"
 #include "plib/db/db.h"
 #include "plib/gnw/button.h"
+#include "plib/gnw/crash_handler.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/grbuf.h"
 #include "plib/gnw/input.h"
@@ -115,7 +118,30 @@ int win_init(VideoOptions* video_options, int flags)
     if (!svga_init(video_options)) {
         svga_exit();
 
-        return WINDOW_MANAGER_ERR_INITIALIZING_VIDEO_MODE;
+        // Coop: a screen size or fullscreen this computer cannot open (picked in SETTINGS, kept in f1_res.ini)
+        // made every later start fail. Try the plain 640x480 window -- first with OpenGL, then with any
+        // renderer -- and put the settings aside (f1_res_failed.ini), so SETTINGS starts from the window again.
+        bool started = false;
+        for (int attempt = 0; attempt < 2 && !started; attempt++) {
+            startup_log("video: the screen mode failed, trying a 640x480 window%s", attempt == 1 ? " with any renderer" : "");
+            if (attempt == 1) {
+                svga_allow_any_renderer();
+            }
+            video_options->width = 640;
+            video_options->height = 480;
+            video_options->scale = 1;
+            video_options->fullscreen = false;
+            video_options->nativeScale = 0;
+            started = svga_init(video_options);
+            if (!started) {
+                svga_exit();
+            }
+        }
+        if (!started) {
+            return WINDOW_MANAGER_ERR_INITIALIZING_VIDEO_MODE;
+        }
+        remove("f1_res_failed.ini");
+        rename("f1_res.ini", "f1_res_failed.ini");
     }
 
     if ((flags & 1) != 0) {
