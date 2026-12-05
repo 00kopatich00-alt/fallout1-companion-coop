@@ -14149,6 +14149,14 @@ bool coopnet_main_menu_join()
         for (int row = 0; row < maxRows; row++) {
             win_register_button(win, pad, listTop + row * lineHeight, W - 2 * pad, lineHeight, -1, -1, -1, 6100 + row, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
         }
+        // The home network's games can be tapped too (a phone has no F1-F4): the lines drawn at lanY below.
+        {
+            int lanY = listTop + maxRows * lineHeight + 16 + 5 * lineHeight;
+            const int lanKeys[4] = { KEY_F1, KEY_F2, KEY_F3, KEY_F4 };
+            for (int i = 0; i < 4; i++) {
+                win_register_button(win, pad, lanY + (i + 1) * lineHeight, W - 2 * pad, lineHeight, -1, -1, -1, lanKeys[i], NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
+            }
+        }
         return true;
     };
 
