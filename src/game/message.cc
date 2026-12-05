@@ -205,8 +205,13 @@ const char* message_text_language()
     if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) || language == NULL) {
         return "english";
     }
-    if (chosenFor != language) {
-        chosenFor = language;
+    // Asked again for another language or other game data: the original Fallout (DATA) may have no TEXT\RUSSIAN
+    // while Fallout Fixt (DATA_FIXT) has one -- after switching to Fixt its Russian texts stayed English.
+    char* patches = NULL;
+    config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patches);
+    std::string key = std::string(language) + "|" + (patches != NULL ? patches : "");
+    if (chosenFor != key) {
+        chosenFor = key;
         char probe[COMPAT_MAX_PATH];
         snprintf(probe, sizeof(probe), "text\\%s\\game\\misc.msg", language);
         DB_FILE* stream = db_fopen(probe, "rt");

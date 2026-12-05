@@ -1531,7 +1531,8 @@ void game_apply_overlays(bool flush)
         overlays[overlayCount++] = "DATA_KIDS\\";
     }
     // (the hero's looks are characters of their own now: art.cc, art_hero_look_index -- no folder over the game's)
-    if (game_fixt_version && game_improvement("fixt_ui")) {
+    // Fixt's own interface pictures (its lettering and digits) are off unless switched on: players found them ugly.
+    if (game_fixt_version && game_improvement("fixt_ui", false)) {
         overlays[overlayCount++] = "DATA_FIXT\\_FIXT_UI\\";
     }
     if (game_fixt_version && game_improvement("fixt_sfx")) {
