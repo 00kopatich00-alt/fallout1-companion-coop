@@ -26,6 +26,7 @@
 #include "game/gsound.h"
 #include "game/intface.h"
 #include "game/item.h"
+#include "game/loadsave.h"
 #include "game/map.h"
 #include "game/map_defs.h"
 #include "game/mapcfg.h"
@@ -2714,6 +2715,9 @@ static int LoadTownMap(const char* filename, int map_idx)
     }
 
     debug_printf("WORLD MAP: Map load complete.\n\n");
+
+    // Coop: arriving from the world map is a change of map too -- an autosave once things settle.
+    ls_autosave_later();
 
     return 0;
 }

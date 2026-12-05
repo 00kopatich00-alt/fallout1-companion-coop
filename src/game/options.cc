@@ -902,6 +902,25 @@ static void ShadeScreen(bool is_world_map)
     mouse_show();
 }
 
+int options_preferences()
+{
+    // From the main menu the options' texts are not loaded (the game's menu loads them in OptnStart).
+    int oldFont = text_curr();
+    if (!message_init(&optn_msgfl)) {
+        return -1;
+    }
+    char path[COMPAT_MAX_PATH];
+    snprintf(path, sizeof(path), "%s%s", msg_path, "options.msg");
+    if (!optn_load_messages(path)) {
+        message_exit(&optn_msgfl);
+        return -1;
+    }
+    int rc = do_prefscreen();
+    message_exit(&optn_msgfl);
+    text_font(oldFont);
+    return rc;
+}
+
 // 0x481E84
 static int do_prefscreen()
 {

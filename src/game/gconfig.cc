@@ -120,7 +120,9 @@ bool gconfig_init(bool isMapper, int argc, char** argv)
     }
 
     // Make `fallout.cfg` file path.
-    sep = strrchr(argv[0], '\\');
+    // Coop: a folder name in another alphabet ("D:\Игры\...") reaches argv[0] as "D:\????\..." -- a path that
+    // cannot be written, so the settings were never saved. The game runs in its own folder: use the plain name.
+    sep = strchr(argv[0], '?') == NULL ? strrchr(argv[0], '\\') : NULL;
     if (sep != NULL) {
         *sep = '\0';
         snprintf(gconfig_file_name, sizeof(gconfig_file_name), "%s\\%s", argv[0], GAME_CONFIG_FILE_NAME);

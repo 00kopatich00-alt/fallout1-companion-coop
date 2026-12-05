@@ -1440,11 +1440,11 @@ int main_menu_settings()
 #if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
     // Phones and tablets: the game always fills the screen at 640x480, so no window size, interface size
     // or fullscreen rows (a big size there only made everything tiny).
-    static const int shown[] = { 6, 7, 0, 5, 8 };
-    const int count = 5;
+    static const int shown[] = { 6, 7, 9, 0, 5, 8 };
+    const int count = 6;
 #else
-    static const int shown[] = { 6, 7, 0, 1, 2, 3, 5, 8 };
-    const int count = 8;
+    static const int shown[] = { 6, 7, 9, 0, 1, 2, 3, 5, 8 };
+    const int count = 9;
 #endif
     int last = 0;
     int rc = -1;
@@ -1455,7 +1455,9 @@ int main_menu_settings()
         bool sizeChanged = width != startWidth || height != startHeight || scale2x != startScale;
         static const char* const gfxNames[4] = { "ORIGINAL", "ORIGINAL + LIGHTING", "UPSCALED", "UPSCALED + LIGHTING" };
         static const char* const gfxNamesRu[4] = { "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB", "\xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB + \xD1\xC2\xC5\xD2", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF", "\xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF + \xD1\xC2\xC5\xD2" };
-        char rows[9][96];
+        char rows[10][96];
+        // The game's own preferences screen (volume, brightness, difficulty...): from the main menu too.
+        snprintf(rows[9], sizeof(rows[9]), "%s", russian ? "\xC7\xC2\xD3\xCA, \xDF\xD0\xCA\xCE\xD1\xD2\xDC, \xC8\xC3\xD0\xC0" : "SOUND, BRIGHTNESS, GAME");
         if (russian) {
             snprintf(rows[0], sizeof(rows[0]), "\xDF\xC7\xDB\xCA: \xD0\xD3\xD1\xD1\xCA\xC8\xC9");
             if (windowed) {
@@ -1485,11 +1487,11 @@ int main_menu_settings()
             snprintf(rows[7], sizeof(rows[7]), "GRAPHICS: %s", gfxNames[gfx_mode()]);
             snprintf(rows[8], sizeof(rows[8]), "BACK");
         }
-        const char* labels[9];
+        const char* labels[10];
         for (int index = 0; index < count; index++) {
             labels[index] = rows[shown[index]];
         }
-        const char* const abouts[9] = {
+        const char* const abouts[10] = {
             russian ? "\xDF\xE7\xFB\xEA \xF2\xE5\xEA\xF1\xF2\xE0 \xE8\xE3\xF0\xFB \xE8 \xEC\xEE\xE4\xE0. \xCC\xE5\xED\xFF\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3 \xEF\xEE\xF1\xEB\xE5 \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC." : "The language of the game's and the mod's text. Changes right after SAVE.",
             russian ? "\xD0\xE0\xE7\xEC\xE5\xF0 \xEE\xEA\xED\xE0 \xE8\xE3\xF0\xFB. \xD9\xE5\xEB\xF7\xEE\xEA - \xF1\xEB\xE5\xE4\xF3\xFE\xF9\xE8\xE9 \xF0\xE0\xE7\xEC\xE5\xF0. \xC8\xE3\xF0\xE0 \xEF\xE5\xF0\xE5\xE7\xE0\xEF\xF3\xF1\xF2\xE8\xF2\xF1\xFF \xE2 \xED\xE5\xEC \xEF\xEE\xF1\xEB\xE5 \xD1\xCE\xD5\xD0\xC0\xCD\xC8\xD2\xDC." : "The game window's size. Click for the next one. The game restarts in it after SAVE.",
             russian ? "\xCA\xF0\xF3\xEF\xED\xFB\xE9 \xE8\xED\xF2\xE5\xF0\xF4\xE5\xE9\xF1 (\xE2\xF1\xE5 \xE2\xE4\xE2\xEE\xE5 \xE1\xEE\xEB\xFC\xF8\xE5) - \xE4\xEB\xFF \xEE\xEA\xED\xE0 \xEE\xF2 1280x960." : "A large interface (everything twice the size) - for a window of 1280x960 or more.",
@@ -1499,9 +1501,10 @@ int main_menu_settings()
             russian ? "\xCD\xE5\xEE\xE1\xFF\xE7\xE0\xF2\xE5\xEB\xFC\xED\xFB\xE5 \xE8\xE7\xEC\xE5\xED\xE5\xED\xE8\xFF \xEC\xEE\xE4\xE0: \xE4\xE2\xE5\xF0\xE8, \xF2\xEE\xF0\xE3\xEE\xE2\xF6\xFB, \xF0\xE5\xE6\xE8\xEC\xFB (\xE2\xFB\xE6\xE8\xE2\xE0\xED\xE8\xE5, \xEA\xF0\xE5\xEF\xEA\xE8\xE5 \xE2\xF0\xE0\xE3\xE8), \xEA\xEE\xEE\xEF\xE5\xF0\xE0\xF2\xE8\xE2." : "The mod's optional changes: doors, merchants, modes (survival, tough enemies), co-op.",
             russian ? "\xD2\xE8\xEF \xE3\xF0\xE0\xF4\xE8\xEA\xE8 (\xE2 \xE8\xE3\xF0\xE5 Shift+F8). \xCE\xD0\xC8\xC3\xC8\xCD\xC0\xCB: \xEA\xE0\xEA \xE1\xFB\xEB\xEE, \xF1\xE2\xE5\xF2 \xF7\xE5\xF0\xE5\xE7 256 \xF6\xE2\xE5\xF2\xEE\xE2. \xD6\xC2\xC5\xD2\xC0: \xEC\xE8\xF0 \xEE\xF1\xE2\xE5\xF9\xE5\xED \xE2 \xEF\xEE\xEB\xED\xEE\xEC \xF6\xE2\xE5\xF2\xE5 - \xEF\xEB\xE0\xE2\xED\xFB\xE9 \xF1\xE2\xE5\xF2 \xE8 \xF2\xE5\xED\xFC, \xF6\xE2\xE5\xF2\xED\xEE\xE9 \xF1\xE2\xE5\xF2 \xEE\xF2 \xEE\xE3\xED\xFF \xE8 \xEB\xE0\xEC\xEF, \xF5\xEE\xEB\xEE\xE4\xED\xFB\xE9 \xEE\xF2\xF2\xE5\xED\xEE\xEA \xED\xEE\xF7\xFC\xFE. \xD3\xCB\xD3\xD7\xD8\xC5\xCD\xCD\xC0\xDF: \xD6\xC2\xC5\xD2\xC0 \xF1 \xF7\xE5\xF2\xEA\xE8\xEC\xE8 \xF0\xE8\xF1\xF3\xED\xEA\xE0\xEC\xE8 2x (HD-\xEF\xE0\xEA\xE5\xF2). \xCC\xE5\xED\xFF\xE5\xF2\xF1\xFF \xF1\xF0\xE0\xE7\xF3." : "Graphics type (Shift+F8 in the game). ORIGINAL: as it was, light through the 256 colours. COLOURS: the world is lit in full colour - smooth light and shadow, coloured light from fires and lamps, a cool tint at night. UPSCALED: COLOURS with the sharper 2x art (the HD pack). Changes at once.",
             NULL,
+            russian ? "\xC3\xF0\xEE\xEC\xEA\xEE\xF1\xF2\xFC, \xFF\xF0\xEA\xEE\xF1\xF2\xFC, \xF1\xEB\xEE\xE6\xED\xEE\xF1\xF2\xFC \xE8 \xE4\xF0\xF3\xE3\xE8\xE5 \xED\xE0\xF1\xF2\xF0\xEE\xE9\xEA\xE8 \xE8\xE3\xF0\xFB." : "Volume, brightness, difficulty and the game's other preferences.",
         };
 
-        const char* shownAbouts[8];
+        const char* shownAbouts[10];
         for (int index = 0; index < count; index++) {
             shownAbouts[index] = abouts[shown[index]];
         }
@@ -1509,6 +1512,10 @@ int main_menu_settings()
         int choice = main_menu_list(russian ? "\xCD\xC0\xD1\xD2\xD0\xCE\xC9\xCA\xC8" : "SETTINGS", labels, shownAbouts, count, last);
         int keyCode = choice < 0 || choice >= count ? KEY_ESCAPE : '1' + shown[choice];
         last = choice < 0 ? last : choice;
+        // BACK (or Escape) with something changed keeps it, as SAVE does -- the changes were lost before.
+        if ((keyCode == '9' || keyCode == KEY_ESCAPE) && changed) {
+            keyCode = '6';
+        }
 
         switch (keyCode) {
         case '1':
@@ -1574,6 +1581,20 @@ int main_menu_settings()
             break;
         case '8':
             gfx_cycle_mode();
+            break;
+        case '1' + 9:
+            // Its own screen (as in a game's menu). The main menu stays on top of every other window, so it is
+            // put away meanwhile -- the preferences opened unseen beneath it.
+            {
+                bool menuWasShown = main_window != -1 && !main_menu_is_hidden;
+                if (menuWasShown) {
+                    win_hide(main_window);
+                }
+                options_preferences();
+                if (menuWasShown) {
+                    win_show(main_window);
+                }
+            }
             break;
         case '9':
         case KEY_ESCAPE:

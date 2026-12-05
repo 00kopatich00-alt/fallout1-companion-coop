@@ -873,6 +873,7 @@ static void main_game_loop()
         game_handle_input(keyCode, false);
 
         coopnet_poll();
+        ls_autosave_tick();
         // Coop: the shared world's copy for the friends, made at a quiet moment of the main loop.
         coopworld_main_tick();
         coopnet_main_tick();

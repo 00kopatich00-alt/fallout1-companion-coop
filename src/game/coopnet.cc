@@ -1377,6 +1377,8 @@ static bool g_coopHostResyncOnly_[kCoopMaxPeers] = COOP_PER_PEER(false);
 // re-running every remaining tick before the loop actually exits). Reset in
 // coopnet_start_host() for the same reason g_coopHostLastMapName is.
 static bool g_coopCompanionGameOverSent_[kCoopMaxPeers] = COOP_PER_PEER(false);
+// A friend died and the shared game ended for everyone: nothing to hand over when the host leaves.
+static bool g_coopSharedGameOver = false;
 #define g_coopCompanionGameOverSent g_coopCompanionGameOverSent_[g_coopPeerIdx]
 
 // coopnet_send_message()'s retry budget when send() reports the socket
@@ -2714,6 +2716,7 @@ static void coopnet_host_init_slot()
 
 bool coopnet_start_host(int port)
 {
+    g_coopSharedGameOver = false;
     if (g_coopRole == CoopRole::Host) {
         debug_printf("\nCoop: already hosting, ignoring repeated request\n");
         return true;
@@ -6775,6 +6778,7 @@ static void coopnet_host_check_companion_death()
     }
 
     debug_printf("\nCoop: companion died, ending shared game\n");
+    g_coopSharedGameOver = true;
     coopnet_notify_game_over(COOP_GAME_OVER_COMPANION_DIED);
 
     // Same mechanism obj_dude's own death uses (main.cc) -- confirmed via
@@ -14556,7 +14560,9 @@ static void coopnet_host_send_succession(bool force)
 // character file (COOPCHARS), to join the new host with it. False when there was nobody to hand over to.
 static bool coopnet_host_handover()
 {
-    if (g_coopRole != CoopRole::Host || obj_dude == NULL || critter_is_dead(obj_dude)) {
+    // Not after a shared game over (a friend died): the game has ended for everyone, nobody takes the world --
+    // waiting for the friends here froze the game.
+    if (g_coopRole != CoopRole::Host || obj_dude == NULL || critter_is_dead(obj_dude) || g_coopSharedGameOver) {
         return false;
     }
     bool anyone = false;
@@ -14568,7 +14574,7 @@ static bool coopnet_host_handover()
     }
     debug_printf("\nCoop-handover: the host is leaving, handing the world over\n");
     if (coopnet_world_safe_moment()) {
-        coopworld_host_snapshot_and_flush(20000);
+        coopworld_host_snapshot_and_flush(8000);
     }
     coopnet_host_send_succession(true);
     CoopHandover note;

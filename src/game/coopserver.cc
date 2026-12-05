@@ -386,19 +386,23 @@ bool coopserver_spawn_saved_world(int port)
 static bool coopserver_spawn(int port, bool adopt)
 {
 #ifdef _WIN32
-    char exe[MAX_PATH];
-    if (GetModuleFileNameA(NULL, exe, sizeof(exe)) == 0) {
+    // Wide (UTF-16) path: a game folder named in another alphabet ("D:\Игры\...") comes out as "D:\????\..." in
+    // the ANSI version, and the server could not be started from it.
+    wchar_t exe[MAX_PATH];
+    if (GetModuleFileNameW(NULL, exe, MAX_PATH) == 0) {
         return false;
     }
-    char command[MAX_PATH + 256];
-    snprintf(command, sizeof(command), "\"%s\" --coop-server --server-load=world%s --server-port=%d --coop-debug --coop-name=SERVER%s%s",
-        exe, adopt ? " --server-adopt" : "", port, game_fixt_version ? " -fixt" : "", autotest_active() ? " --server-saves=SAVETEST --server-idle=25 --server-no-window" : "");
-    STARTUPINFOA startup;
+    char options[256];
+    snprintf(options, sizeof(options), " --coop-server --server-load=world%s --server-port=%d --coop-debug --coop-name=SERVER%s%s",
+        adopt ? " --server-adopt" : "", port, game_fixt_version ? " -fixt" : "", autotest_active() ? " --server-saves=SAVETEST --server-idle=25 --server-no-window" : "");
+    wchar_t command[MAX_PATH + 300];
+    swprintf(command, MAX_PATH + 300, L"\"%ls\"%hs", exe, options);
+    STARTUPINFOW startup;
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process;
     memset(&process, 0, sizeof(process));
-    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, autotest_active() ? CREATE_NO_WINDOW : 0, NULL, NULL, &startup, &process)) {
+    if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, autotest_active() ? CREATE_NO_WINDOW : 0, NULL, NULL, &startup, &process)) {
         debug_printf("\nCoop-server: could not start the server (error %lu)\n", GetLastError());
         return false;
     }

@@ -26,6 +26,9 @@ int SaveGame(int mode);
 
 // Coop: an autosave after a change of map, on the AUTOSAVES page (AUTO01-AUTO10, the oldest replaced).
 void ls_autosave();
+// Coop: an autosave a few seconds from now, at a quiet moment (after a trip on the world map), and its check.
+void ls_autosave_later();
+void ls_autosave_tick();
 int ls_test_quick(int slot, bool load);
 // Coop: loads a save by its number as the load screen counts them ("3" = SLOT03, "15" = page 2's 5th,
 // "A2" = AUTO02). 1 when it loaded.

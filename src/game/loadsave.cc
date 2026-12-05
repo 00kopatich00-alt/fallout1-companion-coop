@@ -533,6 +533,27 @@ void ls_autosave()
     debug_printf("\nCoop-autosave: AUTO%.2d (%s)\n", pick + 1, description);
 }
 
+static unsigned int ls_autosave_due = 0;
+
+void ls_autosave_later()
+{
+    ls_autosave_due = get_time() + 3000;
+}
+
+void ls_autosave_tick()
+{
+    if (ls_autosave_due == 0 || get_time() < ls_autosave_due) {
+        return;
+    }
+    // Not mid-fight or mid-conversation: tried again a moment later.
+    if (isInCombat() || gdialog_background_active() || game_user_wants_to_quit != 0) {
+        ls_autosave_due = get_time() + 2000;
+        return;
+    }
+    ls_autosave_due = 0;
+    ls_autosave();
+}
+
 // 0x46D9C4
 int SaveGame(int mode)
 {

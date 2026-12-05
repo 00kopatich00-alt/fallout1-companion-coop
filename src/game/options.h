@@ -16,6 +16,8 @@ void options_set_difficulties(int gameDifficulty, int combatDifficulty);
 int load_options(DB_FILE* stream);
 void IncGamma();
 void DecGamma();
+// Coop: the game's preferences screen (volume, brightness, difficulty...) on its own -- from the main menu.
+int options_preferences();
 
 } // namespace fallout
 
