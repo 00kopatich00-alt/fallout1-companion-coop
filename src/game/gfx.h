@@ -38,6 +38,11 @@ bool gfx_save_last_frame(const char* path);
 // Tests: logs the light sources of this elevation (pid, tile, colour); returns how many are coloured. With
 // lookAt, the view is centred on the first coloured one.
 int gfx_debug_lights(bool lookAt);
+// Tests: the view centred on the first light source of a kind (lamp, fire, screen, glow, sign, slime); how many.
+int gfx_center_on_source(const char* kind);
+// A map is loaded and the game running (false while it shuts down, starts again or loads a map): the light is
+// only made then (its art, objects and tiles are not there otherwise).
+void gfx_set_world_ready(bool ready);
 
 } // namespace fallout
 

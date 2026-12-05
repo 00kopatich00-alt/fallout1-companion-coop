@@ -339,6 +339,8 @@ bool gfx_hd_tick()
 // --- The shadow -----------------------------------------------------------------------------------------------
 
 static std::vector<uint8_t> shadow;
+static std::vector<uint8_t> floor_px; // 1 = this shadow pixel shows the floor (gfx_hd_floor)
+bool gfx_hd_floor_pass = false;
 static int shadow_w = 0; // 2x the world window
 static int shadow_h = 0;
 
@@ -357,6 +359,7 @@ bool gfx_hd_active()
         shadow_w = w;
         shadow_h = h;
         shadow.assign(static_cast<size_t>(w) * h, 0);
+        floor_px.assign(static_cast<size_t>(w) * h, 0);
         debug_printf("\nCoop-gfx: the 2x world picture is %d x %d\n", w, h);
     }
     return true;
@@ -367,6 +370,12 @@ void gfx_hd_reset()
     shadow_w = 0;
     shadow_h = 0;
     shadow.clear();
+    floor_px.clear();
+}
+
+const uint8_t* gfx_hd_floor()
+{
+    return floor_px.size() == shadow.size() && !floor_px.empty() ? floor_px.data() : NULL;
 }
 
 const uint8_t* gfx_hd_shadow(int* width, int* height)
@@ -397,6 +406,7 @@ void gfx_hd_fill(const Rect* rect)
     }
     for (int y = y0; y <= y1; y++) {
         memset(&shadow[static_cast<size_t>(y) * shadow_w + x0], 0, x1 - x0 + 1);
+        memset(&floor_px[static_cast<size_t>(y) * shadow_w + x0], 0, x1 - x0 + 1);
     }
 }
 
@@ -468,6 +478,8 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
             continue;
         }
         uint8_t* dest = &shadow[static_cast<size_t>(y) * shadow_w];
+        uint8_t* floorRow = &floor_px[static_cast<size_t>(y) * shadow_w];
+        const uint8_t floorValue = gfx_hd_floor_pass ? 1 : 0;
         for (int x = x0; x <= x1; x++) {
             int fx = x - ox;
             if (fx < 0 || fx >= hdWidth) {
@@ -477,6 +489,7 @@ void gfx_hd_blit(int fid, int frame, int rotation, const unsigned char* original
             if (b == 0) {
                 continue;
             }
+            floorRow[x] = floorValue;
             switch (mode) {
             case GFX_HD_PLAIN:
                 dest[x] = b;
@@ -683,6 +696,13 @@ void gfx_hd_overlay_end()
                     shadow[static_cast<size_t>(sy) * shadow_w + sx + 1] = now[x];
                     shadow[static_cast<size_t>(sy + 1) * shadow_w + sx] = now[x];
                     shadow[static_cast<size_t>(sy + 1) * shadow_w + sx + 1] = now[x];
+                    // (text and the like drawn over the world: 2 = not the world -- neither lit nor shaded)
+                    if (floor_px.size() == shadow.size()) {
+                        floor_px[static_cast<size_t>(sy) * shadow_w + sx] = 2;
+                        floor_px[static_cast<size_t>(sy) * shadow_w + sx + 1] = 2;
+                        floor_px[static_cast<size_t>(sy + 1) * shadow_w + sx] = 2;
+                        floor_px[static_cast<size_t>(sy + 1) * shadow_w + sx + 1] = 2;
+                    }
                 }
             }
         }

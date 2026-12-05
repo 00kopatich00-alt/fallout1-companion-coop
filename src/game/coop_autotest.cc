@@ -808,6 +808,24 @@ static bool execute_extra_command2(const std::string& cmd, const std::vector<std
         check_passed("hold " + w[1] + " " + w[2]);
         return true;
     }
+    if (cmd == "clock" && w.size() >= 2) {
+        // clock <HHMM>: the clock set to that time of the same day (for pictures of the light at a known hour).
+        int hhmm = atoi(w[1].c_str());
+        unsigned int day = game_time() / (GAME_TIME_TICKS_PER_HOUR * 24);
+        set_game_time(static_cast<int>(day * GAME_TIME_TICKS_PER_HOUR * 24 + (hhmm / 100) * GAME_TIME_TICKS_PER_HOUR
+            + (hhmm % 100) * (GAME_TIME_TICKS_PER_HOUR / 60)));
+        result_line("NOTE clock %04d", game_time_hour());
+        check_passed("clock " + w[1]);
+        return true;
+    }
+    if (cmd == "gfx_source" && w.size() >= 2) {
+        // gfx_source <kind>: the view centred on the first light source of that kind (lamp, fire, screen, glow, sign,
+        // slime) on this map.
+        int count = gfx_center_on_source(w[1].c_str());
+        result_line("NOTE gfx_source %s: %d on the map", w[1].c_str(), count);
+        check_passed("gfx_source " + w[1]);
+        return true;
+    }
     if (cmd == "my_walk" && w.size() >= 2) {
         // my_walk <hexes>: a friend clicks that many hexes to the left of its own character (it walks there).
         Object* me = coopnet_get_view_companion();

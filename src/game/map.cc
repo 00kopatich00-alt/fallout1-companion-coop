@@ -25,6 +25,7 @@
 #include "game/survival.h"
 #include "game/gconfig.h"
 #include "game/gmouse.h"
+#include "game/gfx.h"
 #include "game/gfx_hd.h"
 #include "game/gmovie.h"
 #include "game/gsound.h"
@@ -1033,6 +1034,7 @@ static void map_prefetch_hd_art()
 int map_load_file(DB_FILE* stream)
 {
     int rc = 0;
+    gfx_set_world_ready(false);
     const char* error;
 
     map_save_in_game(true);
@@ -1196,6 +1198,7 @@ int map_load_file(DB_FILE* stream)
 
     scr_exec_map_enter_scripts();
     scr_exec_map_update_scripts();
+    gfx_set_world_ready(true);
     tile_enable_refresh();
 
     if (map_state.map > 0) {

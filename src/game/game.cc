@@ -532,6 +532,7 @@ void game_reset()
 // 0x43B654
 void game_exit()
 {
+    gfx_set_world_ready(false);
     tile_disable_refresh();
     message_exit(&misc_message_file);
     combat_exit();

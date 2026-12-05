@@ -1455,6 +1455,8 @@ void square_render_floor(Rect* rect, int elevation)
 
     light_get_ambient();
 
+    // Coop (graphics): the 2x picture notes which pixels are floor (the sun's shadows fall there).
+    gfx_hd_floor_pass = true;
     int baseSquareTile = square_width * minY;
 
     for (int y = minY; y <= maxY; y++) {
@@ -1471,6 +1473,7 @@ void square_render_floor(Rect* rect, int elevation)
         }
         baseSquareTile += square_width;
     }
+    gfx_hd_floor_pass = false;
 }
 
 // 0x49F5B4

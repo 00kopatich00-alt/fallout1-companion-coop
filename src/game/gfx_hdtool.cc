@@ -47,6 +47,15 @@ static bool hd_missing_only = false;
 // --hd-lang: only the pictures with words in them (the ones DATA_LANG\ENGLISH has its own copy of), in the language
 // the game is set to; their 2x goes to DATA_HD_LANG\<LANGUAGE>\ (the game takes it from there in that language).
 static bool hd_lang = false;
+// --hd-sharpen=<percent> --hd-sharpen-out=<folder> [--hd-sharpen-only=<path part>]: the 2x art of DATA_HD made
+// sharper (an unsharp mask, back to the palette) and written to <folder> (DATA_HD itself is left as it is).
+static int hd_sharpen = 0;
+// --hd-fix-ui=<threshold> --hd-sharpen-out=<folder>: the interface's 2x art where the AI got small details wrong
+// (letters: "SKILLDEX" came out as "BK:LLOEX") -- those parts are made from the original instead (Scale2x, crisp),
+// written to <folder>; a before/after picture of each changed one goes to <folder>\_preview.
+static int hd_fix_ui = 0;
+static std::string hd_sharpen_out;
+static std::string hd_sharpen_only;
 
 void gfx_hdtool_parse(int argc, char** argv)
 {
@@ -76,6 +85,14 @@ void gfx_hdtool_parse(int argc, char** argv)
             hd_missing_only = true;
         } else if (strcmp(argv[i], "--hd-import") == 0) {
             hd_import = true;
+        } else if (strncmp(argv[i], "--hd-sharpen=", 13) == 0) {
+            hd_sharpen = atoi(argv[i] + 13);
+        } else if (strncmp(argv[i], "--hd-fix-ui=", 12) == 0) {
+            hd_fix_ui = atoi(argv[i] + 12);
+        } else if (strncmp(argv[i], "--hd-sharpen-out=", 17) == 0) {
+            hd_sharpen_out = argv[i] + 17;
+        } else if (strncmp(argv[i], "--hd-sharpen-only=", 18) == 0) {
+            hd_sharpen_only = argv[i] + 18;
         } else if (strncmp(argv[i], "--hd-dir=", 9) == 0) {
             hd_dir = argv[i] + 9;
         }
@@ -84,7 +101,7 @@ void gfx_hdtool_parse(int argc, char** argv)
 
 bool gfx_hdtool_active()
 {
-    return hd_export || hd_import || hd_sheet_export || hd_sheet_import || hd_pack;
+    return hd_export || hd_import || hd_sheet_export || hd_sheet_import || hd_pack || hd_sharpen > 0 || hd_fix_ui > 0;
 }
 
 #ifdef _WIN32
@@ -1006,6 +1023,328 @@ static int hd_run_sheet_import(int chunk)
     return 0;
 }
 
+static int get16be(const uint8_t* p)
+{
+    return (p[0] << 8) | p[1];
+}
+
+static uint32_t get32be(const uint8_t* p)
+{
+    return (static_cast<uint32_t>(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+}
+
+// One 2x frame made sharper: each pixel moves away from the average of its (non-transparent) neighbours.
+static void hd_sharpen_frame(uint8_t* px, int w, int h, int amount, const std::vector<uint8_t>& nearest)
+{
+    std::vector<uint8_t> src(px, px + static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            int c = src[static_cast<size_t>(y) * w + x];
+            if (c == 0 || hd_cycling(c)) {
+                continue;
+            }
+            int cr = cmap[c * 3] * 4, cg = cmap[c * 3 + 1] * 4, cb = cmap[c * 3 + 2] * 4;
+            int sr = 0, sg = 0, sb = 0, n = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = x + dx, ny = y + dy;
+                    int o = (nx >= 0 && ny >= 0 && nx < w && ny < h) ? src[static_cast<size_t>(ny) * w + nx] : 0;
+                    if (o == 0) {
+                        o = c; // (the outline against the ground is left as it is: no halo)
+                    }
+                    sr += cmap[o * 3] * 4;
+                    sg += cmap[o * 3 + 1] * 4;
+                    sb += cmap[o * 3 + 2] * 4;
+                    n++;
+                }
+            }
+            int r = std::clamp(cr + (cr - sr / n) * amount / 100, 0, 255);
+            int g = std::clamp(cg + (cg - sg / n) * amount / 100, 0, 255);
+            int b = std::clamp(cb + (cb - sb / n) * amount / 100, 0, 255);
+            uint8_t q = nearest[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)];
+            px[static_cast<size_t>(y) * w + x] = q != 0 ? q : 1;
+        }
+    }
+}
+
+static int hd_run_sharpen()
+{
+    std::vector<uint8_t> nearest;
+    hd_build_nearest(nearest);
+    int done = 0, failed = 0;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator("DATA_HD", error)) {
+        if (!entry.is_regular_file(error)) {
+            continue;
+        }
+        std::string path = entry.path().string();
+        std::string lower = path;
+        for (char& ch : lower) {
+            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        }
+        if (!hd_sharpen_only.empty() && lower.find(hd_sharpen_only) == std::string::npos) {
+            continue;
+        }
+        FILE* stream = fopen(path.c_str(), "rb");
+        if (stream == NULL) {
+            continue;
+        }
+        fseek(stream, 0, SEEK_END);
+        long size = ftell(stream);
+        fseek(stream, 0, SEEK_SET);
+        std::vector<uint8_t> raw(size > 0 ? size : 0);
+        bool ok = size > 8 && fread(raw.data(), 1, size, stream) == static_cast<size_t>(size);
+        fclose(stream);
+        std::vector<uint8_t> file;
+        if (ok && memcmp(raw.data(), "HDLZ", 4) == 0) {
+            uint32_t unpacked;
+            memcpy(&unpacked, raw.data() + 4, 4);
+            file.resize(unpacked);
+            ok = coopnet_lz_unpack(raw.data() + 8, static_cast<int>(raw.size() - 8), file.data(), static_cast<int>(file.size()));
+        } else {
+            file = raw;
+        }
+        const size_t kHeader = 62;
+        if (!ok || file.size() < kHeader || get32be(file.data()) != 4) {
+            failed++;
+            continue;
+        }
+        size_t body = kHeader;
+        size_t end = std::min(file.size(), body + get32be(file.data() + 58));
+        size_t pos = body;
+        while (pos + 12 <= end) {
+            int w = get16be(file.data() + pos);
+            int h = get16be(file.data() + pos + 2);
+            uint32_t bytes = get32be(file.data() + pos + 4);
+            pos += 12;
+            if (bytes != static_cast<uint32_t>(w) * h || pos + bytes > end) {
+                break;
+            }
+            hd_sharpen_frame(file.data() + pos, w, h, hd_sharpen, nearest);
+            pos += bytes;
+        }
+        std::vector<uint8_t> packed(file.size() + file.size() / 200 + 64);
+        int packedSize = coopnet_lz_pack(file.data(), static_cast<int>(file.size()), packed.data(), static_cast<int>(packed.size()));
+        std::string out = hd_sharpen_out + "\\" + path.substr(strlen("DATA_HD\\"));
+        hd_mkdirs(out);
+        stream = fopen(out.c_str(), "wb");
+        if (stream == NULL) {
+            failed++;
+            continue;
+        }
+        if (packedSize > 0) {
+            fwrite("HDLZ", 1, 4, stream);
+            uint32_t rawSize = static_cast<uint32_t>(file.size());
+            fwrite(&rawSize, 4, 1, stream);
+            fwrite(packed.data(), 1, packedSize, stream);
+        } else {
+            fwrite(file.data(), 1, file.size(), stream);
+        }
+        fclose(stream);
+        done++;
+    }
+    printf("sharpened %d files (%d%%) into %s, %d failed\n", done, hd_sharpen, hd_sharpen_out.c_str(), failed);
+    return 0;
+}
+
+// A 2x art file of DATA_HD (packed or not), unpacked.
+static bool hd_load_file(const std::string& path, std::vector<uint8_t>& file)
+{
+    FILE* stream = fopen(path.c_str(), "rb");
+    if (stream == NULL) {
+        return false;
+    }
+    fseek(stream, 0, SEEK_END);
+    long size = ftell(stream);
+    fseek(stream, 0, SEEK_SET);
+    std::vector<uint8_t> raw(size > 0 ? size : 0);
+    bool ok = size > 8 && fread(raw.data(), 1, size, stream) == static_cast<size_t>(size);
+    fclose(stream);
+    if (!ok) {
+        return false;
+    }
+    if (memcmp(raw.data(), "HDLZ", 4) == 0) {
+        uint32_t unpacked;
+        memcpy(&unpacked, raw.data() + 4, 4);
+        file.resize(unpacked);
+        return coopnet_lz_unpack(raw.data() + 8, static_cast<int>(raw.size() - 8), file.data(), static_cast<int>(file.size()));
+    }
+    file = raw;
+    return true;
+}
+
+static bool hd_save_file(const std::string& out, const std::vector<uint8_t>& file)
+{
+    std::vector<uint8_t> packed(file.size() + file.size() / 200 + 64);
+    int packedSize = coopnet_lz_pack(file.data(), static_cast<int>(file.size()), packed.data(), static_cast<int>(packed.size()));
+    hd_mkdirs(out);
+    FILE* stream = fopen(out.c_str(), "wb");
+    if (stream == NULL) {
+        return false;
+    }
+    if (packedSize > 0) {
+        fwrite("HDLZ", 1, 4, stream);
+        uint32_t rawSize = static_cast<uint32_t>(file.size());
+        fwrite(&rawSize, 4, 1, stream);
+        fwrite(packed.data(), 1, packedSize, stream);
+    } else {
+        fwrite(file.data(), 1, file.size(), stream);
+    }
+    fclose(stream);
+    return true;
+}
+
+// One interface frame: blocks of 6x6 (1x) where the 2x art, averaged back to 1x, is far from the original in
+// many pixels get the original's Scale2x instead (and their neighbours, so a word is replaced whole). The count
+// of blocks replaced.
+static int hd_fix_ui_frame(const unsigned char* orig, int w, int h, uint8_t* px2, int threshold)
+{
+    const int kBlock = 6;
+    int bw = (w + kBlock - 1) / kBlock;
+    int bh = (h + kBlock - 1) / kBlock;
+    std::vector<uint8_t> bad(static_cast<size_t>(bw) * bh, 0);
+    int W2 = w * 2;
+    for (int by = 0; by < bh; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            int wrong = 0;
+            for (int y = by * kBlock; y < std::min(h, (by + 1) * kBlock); y++) {
+                for (int x = bx * kBlock; x < std::min(w, (bx + 1) * kBlock); x++) {
+                    int c = orig[y * w + x];
+                    const uint8_t* q = &px2[static_cast<size_t>(y * 2) * W2 + x * 2];
+                    int quad[4] = { q[0], q[1], q[W2], q[W2 + 1] };
+                    int r = 0, g = 0, b = 0, n = 0;
+                    for (int k = 0; k < 4; k++) {
+                        if (quad[k] != 0) {
+                            r += cmap[quad[k] * 3];
+                            g += cmap[quad[k] * 3 + 1];
+                            b += cmap[quad[k] * 3 + 2];
+                            n++;
+                        }
+                    }
+                    if (c == 0 || n == 0) {
+                        wrong += (c == 0) != (n == 0) ? 1 : 0;
+                        continue;
+                    }
+                    int d = abs(r / n - cmap[c * 3]) + abs(g / n - cmap[c * 3 + 1]) + abs(b / n - cmap[c * 3 + 2]);
+                    wrong += d * 4 > threshold ? 1 : 0; // (cmap is 0..63: x4 for 0..255)
+                }
+            }
+            bad[by * bw + bx] = wrong >= 5 ? 1 : 0;
+        }
+    }
+    std::vector<uint8_t> grown = bad;
+    for (int by = 0; by < bh; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            if (!bad[by * bw + bx]) {
+                continue;
+            }
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = bx + dx, ny = by + dy;
+                    if (nx >= 0 && ny >= 0 && nx < bw && ny < bh) {
+                        grown[ny * bw + nx] = 1;
+                    }
+                }
+            }
+        }
+    }
+    int replaced = 0;
+    auto at = [&](int x, int y) -> int {
+        return orig[std::clamp(y, 0, h - 1) * w + std::clamp(x, 0, w - 1)];
+    };
+    for (int by = 0; by < bh; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            if (!grown[by * bw + bx]) {
+                continue;
+            }
+            replaced++;
+            for (int y = by * kBlock; y < std::min(h, (by + 1) * kBlock); y++) {
+                for (int x = bx * kBlock; x < std::min(w, (bx + 1) * kBlock); x++) {
+                    int p = at(x, y), a = at(x, y - 1), d = at(x, y + 1), c = at(x - 1, y), b = at(x + 1, y);
+                    uint8_t* o0 = &px2[static_cast<size_t>(y * 2) * W2 + x * 2];
+                    uint8_t* o1 = o0 + W2;
+                    o0[0] = static_cast<uint8_t>(c == a && c != d && a != b ? a : p);
+                    o0[1] = static_cast<uint8_t>(a == b && a != c && b != d ? b : p);
+                    o1[0] = static_cast<uint8_t>(d == c && d != b && c != a ? c : p);
+                    o1[1] = static_cast<uint8_t>(b == d && b != a && d != c ? d : p);
+                }
+            }
+        }
+    }
+    return replaced;
+}
+
+static void hd_preview_png(const std::string& path, const uint8_t* px, int w, int h)
+{
+    std::vector<uint32_t> bgra(static_cast<size_t>(w) * h);
+    for (int i = 0; i < w * h; i++) {
+        int c = px[i];
+        bgra[i] = c == 0 ? 0xFF000000u : 0xFF000000u | (std::min(255, cmap[c * 3] * 4) << 16) | (std::min(255, cmap[c * 3 + 1] * 4) << 8) | std::min(255, cmap[c * 3 + 2] * 4);
+    }
+    png_write(path, w, h, bgra);
+}
+
+static int hd_run_fix_ui()
+{
+    int files = 0, changed = 0, blocks = 0;
+    std::string preview = hd_sharpen_out + "\\_preview";
+    CreateDirectoryA(hd_sharpen_out.c_str(), NULL);
+    CreateDirectoryA(preview.c_str(), NULL);
+    for (int fid : hd_fids(OBJ_TYPE_INTERFACE)) {
+        char* name = art_get_name(fid);
+        if (name == NULL) {
+            continue;
+        }
+        std::string path = std::string("DATA_HD\\") + name;
+        std::vector<uint8_t> file;
+        if (!hd_load_file(path, file) || file.size() < 62) {
+            continue;
+        }
+        CacheEntry* handle = NULL;
+        Art* art = art_ptr_lock(fid, &handle);
+        if (art == NULL) {
+            continue;
+        }
+        files++;
+        int dirs = hd_directions(art);
+        size_t pos = 62;
+        size_t end = std::min(file.size(), pos + get32be(file.data() + 58));
+        int fileBlocks = 0;
+        bool shape = true;
+        for (int dir = 0; dir < dirs && shape; dir++) {
+            for (int frame = 0; frame < art->frameCount && shape; frame++) {
+                int w = art_frame_width(art, frame, dir);
+                int h = art_frame_length(art, frame, dir);
+                unsigned char* data = art_frame_data(art, frame, dir);
+                if (pos + 12 > end || get16be(file.data() + pos) != w * 2 || get16be(file.data() + pos + 2) != h * 2) {
+                    shape = false;
+                    break;
+                }
+                pos += 12;
+                std::vector<uint8_t> before(file.begin() + pos, file.begin() + pos + static_cast<size_t>(w) * h * 4);
+                int n = hd_fix_ui_frame(data, w, h, file.data() + pos, hd_fix_ui);
+                if (n > 0 && frame == 0 && dir == 0) {
+                    std::string base = preview + "\\" + std::to_string(fid & 0xFFF);
+                    hd_preview_png(base + "_a_before.png", before.data(), w * 2, h * 2);
+                    hd_preview_png(base + "_b_after.png", file.data() + pos, w * 2, h * 2);
+                }
+                fileBlocks += n;
+                pos += static_cast<size_t>(w) * h * 4;
+            }
+        }
+        art_ptr_unlock(handle);
+        if (shape && fileBlocks > 0) {
+            hd_save_file(hd_sharpen_out + "\\" + name, file);
+            changed++;
+            blocks += fileBlocks;
+            debug_printf("\nCoop-hd: fix-ui %s: %d blocks\n", name, fileBlocks);
+        }
+    }
+    printf("fix-ui: %d files looked at, %d changed (%d blocks)\n", files, changed, blocks);
+    debug_printf("\nCoop-hd: fix-ui: %d files looked at, %d changed (%d blocks)\n", files, changed, blocks);
+    return 0;
+}
+
 static int hd_run_pack()
 {
     long long before = 0, after = 0;
@@ -1064,6 +1403,12 @@ int gfx_hdtool_run()
     }
     if (hd_pack) {
         return hd_run_pack();
+    }
+    if (hd_sharpen > 0) {
+        return hd_run_sharpen();
+    }
+    if (hd_fix_ui > 0) {
+        return hd_run_fix_ui();
     }
     if (hd_sheet_export) {
         return hd_run_sheet_export(hd_chunk);

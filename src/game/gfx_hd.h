@@ -65,6 +65,10 @@ bool gfx_hd_ui_has_ready();
 void gfx_hd_ui_compose(const void* pixels, int pitch, int width, int height, uint32_t* big, const uint32_t* palette);
 // The mouse pointer at 2x on the screen's 2x picture, when its picture is interface art.
 void gfx_hd_mouse_compose(int width, int height, uint32_t* big, const uint32_t* palette);
+// Lighting: which 2x pixels of the shadow show the floor (1) -- the sun's shadows fall only there. The floor is
+// being drawn while gfx_hd_floor_pass is set (tile.cc square_render_floor).
+extern bool gfx_hd_floor_pass;
+const uint8_t* gfx_hd_floor();
 // A new mode or a new map: start the shadow afresh.
 void gfx_hd_reset();
 // The hero's look changed (or a save with another was loaded): the characters' 2x art is looked at again.
