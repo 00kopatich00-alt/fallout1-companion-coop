@@ -232,6 +232,7 @@ jobs:
           cmake \
             --build build \
             --config RelWithDebInfo \
+            --target fallout-ce \
             -j $(sysctl -n hw.physicalcpu) \
             # EOL
 
