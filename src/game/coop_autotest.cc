@@ -3381,8 +3381,9 @@ void autotest_parse_command_line(int argc, char** argv)
 
     FILE* script = compat_fopen(g_scriptPath.c_str(), "rb");
     if (script == NULL) {
+        // A test that can't read its script must not go on as a normal, visible game.
         fprintf(stderr, "autotest: cannot open %s\n", g_scriptPath.c_str());
-        return;
+        exit(3);
     }
     std::string current;
     int c;

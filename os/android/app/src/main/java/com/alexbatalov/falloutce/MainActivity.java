@@ -14,19 +14,15 @@ public class MainActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Coop: the game files are copied once into the app's own folder (ImportActivity). Their names may be
+        // in capitals (MASTER.DAT) -- the check ignores case; with them missing the folder picker opens again.
         final File externalFilesDir = getExternalFilesDir(null);
+        if (!FileUtils.hasGameFiles(externalFilesDir)) {
+            final Intent intent = new Intent(this, ImportActivity.class);
+            startActivity(intent);
 
-        final File configFile = new File(externalFilesDir, "fallout.cfg");
-        if (!configFile.exists()) {
-            final File masterDatFile = new File(externalFilesDir, "master.dat");
-            final File critterDatFile = new File(externalFilesDir, "critter.dat");
-            if (!masterDatFile.exists() || !critterDatFile.exists()) {
-                final Intent intent = new Intent(this, ImportActivity.class);
-                startActivity(intent);
-
-                noExit = true;
-                finish();
-            }
+            noExit = true;
+            finish();
         }
     }
 

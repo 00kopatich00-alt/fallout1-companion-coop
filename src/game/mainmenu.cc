@@ -1368,6 +1368,27 @@ int main_menu_coop()
     return choice >= 1 && choice <= 4 ? choice - 1 : -1;
 }
 
+// Coop: after a shared game over (the death scene): the host loads its newest save and hosts again, a friend joins
+// the same host again with the same character. Returns 1 for that, 0 for the main menu.
+int main_menu_coop_continue(bool host, long ageSeconds)
+{
+    bool russian = main_menu_russian();
+    long minutes = ageSeconds < 0 ? 0 : (ageSeconds + 59) / 60;
+    char about[300];
+    if (host) {
+        snprintf(about, sizeof(about), russian ? "\xC7\xE0\xE3\xF0\xF3\xE7\xE8\xF2\xFC \xEF\xEE\xF1\xEB\xE5\xE4\xED\xE5\xE5 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE5 (%ld \xEC\xE8\xED. \xED\xE0\xE7\xE0\xE4) \xE8 \xF1\xED\xEE\xE2\xE0 \xEE\xF2\xEA\xF0\xFB\xF2\xFC \xE8\xE3\xF0\xF3 \xE4\xF0\xF3\xE7\xFC\xFF\xEC. \xCE\xED\xE8 \xE7\xE0\xF5\xEE\xE4\xFF\xF2 \xF2\xE5\xEC\xE8 \xE6\xE5 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE0\xEC\xE8." : "Loads the newest save (%ld min ago) and opens the game to your friends again; they come back with the same characters.", minutes);
+    } else {
+        snprintf(about, sizeof(about), "%s", russian ? "\xCF\xEE\xE4\xEE\xE6\xE4\xE0\xF2\xFC, \xEF\xEE\xEA\xE0 \xF5\xEE\xF1\xF2 \xE7\xE0\xE3\xF0\xF3\xE7\xE8\xF2 \xF1\xEE\xF5\xF0\xE0\xED\xE5\xED\xE8\xE5, \xE8 \xE7\xE0\xE9\xF2\xE8 \xEA \xED\xE5\xEC\xF3 \xF2\xE5\xEC \xE6\xE5 \xEF\xE5\xF0\xF1\xEE\xED\xE0\xE6\xE5\xEC (\xE8\xE3\xF0\xE0 \xEF\xF0\xEE\xE1\xF3\xE5\xF2 2 \xEC\xE8\xED\xF3\xF2\xFB)." : "Waits for the host to load the save and joins with the same character (it keeps trying for 2 minutes).");
+    }
+    const char* const labels[] = {
+        host ? (russian ? "\xCF\xD0\xCE\xC4\xCE\xCB\xC6\xC8\xD2\xDC \xD1 \xC4\xD0\xD3\xC7\xDC\xDF\xCC\xC8" : "CONTINUE WITH FRIENDS") : (russian ? "\xC7\xC0\xC9\xD2\xC8 \xD1\xCD\xCE\xC2\xC0" : "JOIN AGAIN"),
+        russian ? "\xC2 \xC3\xCB\xC0\xC2\xCD\xCE\xC5 \xCC\xC5\xCD\xDE" : "MAIN MENU",
+    };
+    const char* const abouts[] = { about, NULL };
+    int choice = main_menu_list(russian ? "\xC8\xC3\xD0\xC0 \xCE\xCA\xCE\xCD\xD7\xC5\xCD\xC0" : "GAME OVER", labels, abouts, 2, 0);
+    return choice == 0 ? 1 : 0;
+}
+
 // Coop: a message with an OK (main menu).
 void main_menu_message(const char* title, const char* text)
 {

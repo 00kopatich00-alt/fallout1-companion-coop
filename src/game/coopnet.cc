@@ -14236,6 +14236,14 @@ bool coopnet_main_menu_join()
                 win = -1;
                 text_font(oldFont);
 
+                // The game's opening movie before the first new character of this run (any key, Space too,
+                // skips it) -- the host's new co-op game starts with it as well.
+                static bool introShown = false;
+                if (!introShown && !autotest_active()) {
+                    introShown = true;
+                    gmovie_play(MOVIE_INTRO, GAME_MOVIE_PAUSE_MUSIC);
+                }
+
                 ResetPlayer();
                 int rc = select_character();
                 if (rc == 2) {
@@ -14429,6 +14437,32 @@ bool coopnet_main_menu_join()
     return result;
 }
 
+bool coopnet_can_rejoin()
+{
+    return g_coopActiveCharPath[0] != '\0' && g_coopClientIp[0] != '\0';
+}
+
+// After a shared game over: back into the same host's game with the same character, without the join screen. The
+// host loads its newest save meanwhile (the connection keeps trying for two minutes); the host's save keeps this
+// character's place and state, and gives them back on arrival.
+bool coopnet_main_menu_rejoin()
+{
+    if (!coopnet_can_rejoin()) {
+        return false;
+    }
+    ResetPlayer();
+    if (pc_coop_load_data(g_coopActiveCharPath) != 0) {
+        debug_printf("\nCoop-continue: the character file %s couldn't be read\n", g_coopActiveCharPath);
+        return false;
+    }
+    stat_recalc_derived(obj_dude);
+    proto_dude_update_gender();
+    critter_adjust_hits(obj_dude, 1000);
+    snprintf(g_coopPendingJoinIp, sizeof(g_coopPendingJoinIp), "%s", g_coopClientIp);
+    debug_printf("\nCoop-continue: rejoining %s with %s\n", g_coopPendingJoinIp, g_coopActiveCharPath);
+    return true;
+}
+
 void coopnet_main_menu_join_begin()
 {
     if (g_coopPendingJoinIp[0] == '\0') {
@@ -14480,6 +14514,18 @@ void coopnet_set_pending_host(int connectionType)
     g_coopPendingHostType = connectionType;
 }
 
+bool coopnet_host_pending()
+{
+    return g_coopPendingHostType != 0;
+}
+
+static int g_coopLastHostType = 0;
+
+int coopnet_last_host_type()
+{
+    return g_coopLastHostType;
+}
+
 static bool coopnet_start_pending_host()
 {
     int type = g_coopPendingHostType;
@@ -14487,6 +14533,7 @@ static bool coopnet_start_pending_host()
     if (type < 1 || type > 4 || g_coopRole != CoopRole::None) {
         return false;
     }
+    g_coopLastHostType = type;
     g_coopConnType = type;
     coopnet_start_host(kCoopDefaultPort);
     return true;

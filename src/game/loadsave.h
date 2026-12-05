@@ -33,6 +33,11 @@ int ls_test_quick(int slot, bool load);
 // Coop: loads a save by its number as the load screen counts them ("3" = SLOT03, "15" = page 2's 5th,
 // "A2" = AUTO02). 1 when it loaded.
 int ls_load_numbered(const char* which);
+// Coop: the newest save of all -- the slots, the autosaves and this PC's co-op world copy (WRLD01). `which` gets
+// its number as ls_load_numbered takes it ("12", "A3") or "W" for the world copy; false when there is none.
+bool ls_find_newest(char* which, size_t size, long* ageSeconds);
+// Loads what ls_find_newest found (1 when it loaded).
+int ls_load_newest();
 // Coop: the shared world's copy, WRLD01 in the save folder (never on the load/save screen): the host saves it
 // quietly and sends it to the friends; the friend who takes over as host loads it.
 // WRLD01 is the copy this PC made (as the host or a server), WRLD02 the one it received as a friend -- apart, so

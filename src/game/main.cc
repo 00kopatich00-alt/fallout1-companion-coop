@@ -172,6 +172,40 @@ int gnw_main(int argc, char** argv)
     }
     // Coop: the main menu result to act on next without showing the menu (after a rebuild into the other version).
     int pendingRc = -1;
+    // Coop: after a shared game over -- the host loads its newest save and hosts again the same way
+    // (coopQuickContinue), a friend joins the same host again with the same character (coopQuickJoin).
+    bool coopQuickContinue = false;
+    bool coopQuickJoin = false;
+    int coopContinueHostType = 0;
+    // Asked once the death scene is over and the menu is back: only for a co-op game that ended in a death.
+    auto offerCoopContinue = [&](CoopRole role, bool died) {
+        if (!died || autotest_active()) {
+            return;
+        }
+        if (role == CoopRole::Host) {
+            char which[16];
+            long age = 0;
+            if (!ls_find_newest(which, sizeof(which), &age)) {
+                return;
+            }
+            mouse_show();
+            int yes = main_menu_coop_continue(true, age);
+            mouse_hide();
+            if (yes == 1) {
+                coopQuickContinue = true;
+                coopContinueHostType = coopnet_last_host_type();
+                pendingRc = MAIN_MENU_LOAD_GAME;
+            }
+        } else if (role == CoopRole::Client && coopnet_can_rejoin()) {
+            mouse_show();
+            int yes = main_menu_coop_continue(false, 0);
+            mouse_hide();
+            if (yes == 1) {
+                coopQuickJoin = true;
+                pendingRc = MAIN_MENU_COOP;
+            }
+        }
+    };
     for (int arg = 1; arg < argc; arg++) {
         if (compat_stricmp(argv[arg], "-fixt") == 0) {
             game_fixt_version = true;
@@ -450,7 +484,10 @@ int gnw_main(int argc, char** argv)
             // Coop: CO-OP on the main menu -- host (a new game or a save, after picking how friends connect) or
             // join. Hosting starts once the game is up and the co-op screen shows that way's steps.
             coopnet_set_pending_host(0);
-            if (mainMenuRc == MAIN_MENU_COOP) {
+            if (coopQuickContinue) {
+                coopnet_set_pending_host(coopContinueHostType);
+            }
+            if (mainMenuRc == MAIN_MENU_COOP && !coopQuickJoin) {
                 mouse_show();
                 int coopChoice = main_menu_coop();
                 if (coopChoice == 4) {
@@ -502,6 +539,11 @@ int gnw_main(int argc, char** argv)
                 }
                 main_menu_hide(true);
                 main_menu_destroy();
+                // Coop: a new co-op game starts like the game itself -- its opening movie first (any key, Space
+                // too, skips it), then the character. Friends see it when they make their character to join.
+                if (coopnet_host_pending() && !autotest_active()) {
+                    gmovie_play(MOVIE_INTRO, GAME_MOVIE_PAUSE_MUSIC);
+                }
                 if (select_character() == 2) {
                     // Coop: a new game is a regular one (cheats ask again).
                     game_cheated = false;
@@ -530,6 +572,7 @@ int gnw_main(int argc, char** argv)
                     }
                     main_game_loop();
                     palette_fade_to(white_palette);
+                    CoopRole endedRole = coopnet_get_role();
                     coopnet_end_session();
 
                     // NOTE: Uninline.
@@ -538,10 +581,14 @@ int gnw_main(int argc, char** argv)
                     // NOTE: Uninline.
                     main_reset_system();
 
+                    bool died = main_show_death_scene != 0;
                     if (main_show_death_scene != 0) {
                         main_death_scene();
                         main_show_death_scene = 0;
                     }
+                    main_menu_create();
+                    offerCoopContinue(endedRole, died);
+                    break;
                 }
 
                 main_menu_create();
@@ -647,34 +694,46 @@ int gnw_main(int argc, char** argv)
                 // only a stand-in until the host's own map arrives.
                 main_menu_hide(true);
                 main_menu_destroy();
-                if (coopnet_main_menu_join()) {
-                    roll_set_seed(-1);
-                    main_load_new(mainMap);
-                    coopnet_main_menu_join_begin();
-                    main_game_loop();
-                    palette_fade_to(white_palette);
-                    coopnet_end_session();
+                {
+                    // After a game over, JOIN AGAIN: the same host and character, no join screen.
+                    bool rejoin = coopQuickJoin;
+                    coopQuickJoin = false;
+                    if (rejoin ? coopnet_main_menu_rejoin() : coopnet_main_menu_join()) {
+                        roll_set_seed(-1);
+                        main_load_new(mainMap);
+                        coopnet_main_menu_join_begin();
+                        main_game_loop();
+                        palette_fade_to(white_palette);
+                        CoopRole endedRole = coopnet_get_role();
+                        coopnet_end_session();
 
-                    // NOTE: Uninline.
-                    main_unload_new();
+                        // NOTE: Uninline.
+                        main_unload_new();
 
-                    // NOTE: Uninline.
-                    main_reset_system();
+                        // NOTE: Uninline.
+                        main_reset_system();
 
-                    if (main_show_death_scene != 0) {
-                        main_death_scene();
-                        main_show_death_scene = 0;
+                        bool died = main_show_death_scene != 0;
+                        if (main_show_death_scene != 0) {
+                            main_death_scene();
+                            main_show_death_scene = 0;
+                        }
+                        main_menu_create();
+                        offerCoopContinue(endedRole, died);
+                        break;
                     }
                 }
 
                 main_menu_create();
 
                 break;
-            case MAIN_MENU_LOAD_GAME:
+            case MAIN_MENU_LOAD_GAME: {
                 // Coop: with cheat saves around, which list first (regular or CHEAT SAVES).
                 game_cheated = false;
                 cheats_reset();
-                if (main_cheat_saves_exist()) {
+                bool quickContinue = coopQuickContinue;
+                coopQuickContinue = false;
+                if (!quickContinue && main_cheat_saves_exist()) {
                     mouse_show();
                     int list = main_menu_pick_save_list();
                     mouse_hide();
@@ -694,7 +753,8 @@ int gnw_main(int argc, char** argv)
 
                     loadColorTable("color.pal");
                     palette_fade_to(cmap);
-                    int loadGameRc = LoadGame(LOAD_SAVE_MODE_FROM_MAIN_MENU);
+                    // After a game over, CONTINUE WITH FRIENDS: the newest save, no save list.
+                    int loadGameRc = quickContinue ? ls_load_newest() : LoadGame(LOAD_SAVE_MODE_FROM_MAIN_MENU);
                     if (loadGameRc == -1) {
                         debug_printf("\n ** Error running LoadGame()! **\n");
                     } else if (loadGameRc != 0) {
@@ -705,6 +765,7 @@ int gnw_main(int argc, char** argv)
                         main_game_loop();
                     }
                     palette_fade_to(white_palette);
+                    CoopRole endedRole = coopnet_get_role();
                     // The game ended (death, quit): leave the co-op session now. A client
                     // sitting in the death scene / main menu does not read the network,
                     // and the host used to freeze waiting for it.
@@ -719,13 +780,16 @@ int gnw_main(int argc, char** argv)
                     // NOTE: Uninline.
                     main_reset_system();
 
+                    bool died = main_show_death_scene != 0;
                     if (main_show_death_scene != 0) {
                         main_death_scene();
                         main_show_death_scene = 0;
                     }
                     main_menu_create();
+                    offerCoopContinue(endedRole, died);
                 }
                 break;
+            }
             case MAIN_MENU_TIMEOUT:
                 debug_printf("Main menu timed-out\n");
                 // FALLTHROUGH

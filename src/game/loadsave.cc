@@ -430,6 +430,56 @@ int ls_load_numbered(const char* which)
     return rc;
 }
 
+bool ls_find_newest(char* which, size_t size, long* ageSeconds)
+{
+    char* patchesPath;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_MASTER_PATCHES_KEY, &patchesPath)) {
+        return false;
+    }
+    time_t newest = 0;
+    bool found = false;
+    auto consider = [&](const char* folder, const char* code) {
+        char path[COMPAT_MAX_PATH];
+        snprintf(path, sizeof(path), "%s\\%s\\%s\\SAVE.DAT", patchesPath, ls_save_folder(), folder);
+        struct stat info;
+        if (stat(compat_native_path(path).c_str(), &info) == 0 && (!found || info.st_mtime > newest)) {
+            newest = info.st_mtime;
+            found = true;
+            snprintf(which, size, "%s", code);
+        }
+    };
+    char folder[16];
+    char code[8];
+    for (int number = 1; number <= (LS_PAGE_LAST + 1) * 10; number++) {
+        snprintf(folder, sizeof(folder), "SLOT%.2d", number);
+        snprintf(code, sizeof(code), "%d", number);
+        consider(folder, code);
+    }
+    for (int number = 1; number <= 10; number++) {
+        snprintf(folder, sizeof(folder), "AUTO%.2d", number);
+        snprintf(code, sizeof(code), "A%d", number);
+        consider(folder, code);
+    }
+    consider("WRLD01", "W");
+    if (found && ageSeconds != NULL) {
+        *ageSeconds = static_cast<long>(time(NULL) - newest);
+    }
+    return found;
+}
+
+int ls_load_newest()
+{
+    char which[8];
+    if (!ls_find_newest(which, sizeof(which), NULL)) {
+        return -1;
+    }
+    debug_printf("\nCoop-continue: loading the newest save (%s)\n", which);
+    if (strcmp(which, "W") == 0) {
+        return ls_world_load(false);
+    }
+    return ls_load_numbered(which);
+}
+
 // Coop: the co-op world's copy (see loadsave.h).
 static int ls_world_quick(bool load, bool received)
 {

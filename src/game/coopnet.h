@@ -63,6 +63,12 @@ void coopnet_open_menu();
 // the player wants to go in; false to return to the main menu. Nothing about a
 // single-player game is started by this.
 bool coopnet_main_menu_join();
+// After a shared game over: whether this friend can go back to the same host with the same character, and doing
+// so without the join screen (the connection waits for the host to load its save).
+bool coopnet_can_rejoin();
+bool coopnet_main_menu_rejoin();
+// The way friends connected when this PC last hosted (0 none): the host's "continue" hosts the same way again.
+int coopnet_last_host_type();
 
 // Call right after the game world has been set up for that join (the same
 // point New Game would start playing): starts connecting and shows progress.
@@ -72,6 +78,8 @@ void coopnet_new_game_lobby();
 // Main menu CO-OP > HOST: how friends will connect (1..4, 0 none); hosting starts with the game
 // (coopnet_new_game_lobby() for a new game, coopnet_host_after_load() after loading a save).
 void coopnet_set_pending_host(int connectionType);
+// Whether CO-OP > HOST was picked (hosting starts with the game about to begin).
+bool coopnet_host_pending();
 void coopnet_host_after_load();
 
 // Ends whatever session/retry the player started (back at the main menu).
