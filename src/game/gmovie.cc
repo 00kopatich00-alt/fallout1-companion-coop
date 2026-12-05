@@ -10,6 +10,7 @@
 #include "game/cycle.h"
 #include "game/game.h"
 #include "game/gconfig.h"
+#include "game/message.h"
 #include "game/gmouse.h"
 #include "game/gsound.h"
 #include "game/moviefx.h"
@@ -322,10 +323,8 @@ static char* gmovie_subtitle_func(char* movie_file_path)
     // 0x595226
     static char full_path[COMPAT_MAX_PATH];
 
-    char* language;
+    const char* language = message_text_language();
     char* separator;
-
-    config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language);
 
     separator = strrchr(movie_file_path, '\\');
     if (separator != NULL) {

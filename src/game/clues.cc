@@ -9,6 +9,7 @@
 #include "game/game.h"
 #include "game/game_vars.h"
 #include "game/gconfig.h"
+#include "game/message.h"
 #include "game/pipboy.h"
 #include "platform_compat.h"
 #include "plib/db/db.h"
@@ -115,10 +116,7 @@ static bool clues_holds(const std::string& when)
 
 void clues_update()
 {
-    char* language;
-    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)) {
-        return;
-    }
+    const char* language = message_text_language();
     char path[COMPAT_MAX_PATH];
     snprintf(path, sizeof(path), "TEXT\\%s\\GAME\\CLUES.TXT", language);
     DB_FILE* stream = db_fopen(path, "rt");

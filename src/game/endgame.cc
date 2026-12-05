@@ -11,6 +11,7 @@
 #include "game/cycle.h"
 #include "game/game.h"
 #include "game/gconfig.h"
+#include "game/message.h"
 #include "game/gmouse.h"
 #include "game/gmovie.h"
 #include "game/gsound.h"
@@ -374,11 +375,7 @@ static int endgame_init()
         return 0;
     }
 
-    char* language;
-    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)) {
-        endgame_do_subtitles = false;
-        return 0;
-    }
+    const char* language = message_text_language();
 
     snprintf(endgame_subtitle_path, sizeof(endgame_subtitle_path), "text\\%s\\cuts\\", language);
 

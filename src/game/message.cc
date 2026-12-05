@@ -197,6 +197,30 @@ bool message_exit(MessageList* messageList)
 }
 
 // 0x476814
+const char* message_text_language()
+{
+    static std::string chosenFor;
+    static std::string result = "english";
+    char* language = NULL;
+    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language) || language == NULL) {
+        return "english";
+    }
+    if (chosenFor != language) {
+        chosenFor = language;
+        char probe[COMPAT_MAX_PATH];
+        snprintf(probe, sizeof(probe), "text\\%s\\game\\misc.msg", language);
+        DB_FILE* stream = db_fopen(probe, "rt");
+        if (stream != NULL) {
+            db_fclose(stream);
+            result = language;
+        } else {
+            result = "english";
+            debug_printf("\nCoop-text: no TEXT\\%s here, the game's texts come from TEXT\\ENGLISH\n", language);
+        }
+    }
+    return result.c_str();
+}
+
 bool message_load(MessageList* messageList, const char* path)
 {
     char* language;
@@ -219,9 +243,7 @@ bool message_load(MessageList* messageList, const char* path)
         return false;
     }
 
-    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)) {
-        return false;
-    }
+    language = const_cast<char*>(message_text_language());
 
     snprintf(localized_path, sizeof(localized_path), "%s\\%s\\%s", "text", language, path);
 
@@ -350,9 +372,7 @@ bool message_make_path(char* dest, size_t size, const char* path)
         return false;
     }
 
-    if (!config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)) {
-        return false;
-    }
+    language = const_cast<char*>(message_text_language());
 
     snprintf(dest, size, "%s\\%s\\%s", "text", language, path);
 

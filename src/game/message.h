@@ -31,6 +31,9 @@ bool message_search(MessageList* msg, MessageListItem* entry);
 void message_record(bool on);
 int message_reload_recorded();
 bool message_make_path(char* dest, size_t size, const char* path);
+// Coop: the TEXT\<language> folder the game's texts are read from -- the chosen language when this install
+// has it, otherwise "english" (a Russian pick on a game with only TEXT\ENGLISH used to stop it from starting).
+const char* message_text_language();
 char* getmsg(MessageList* msg, MessageListItem* entry, int num);
 bool message_filter(MessageList* messageList);
 
