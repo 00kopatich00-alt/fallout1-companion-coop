@@ -407,6 +407,29 @@ int ls_test_quick(int slot, bool load)
     return rc;
 }
 
+int ls_load_numbered(const char* which)
+{
+    if (which == NULL || which[0] == '\0') {
+        return -1;
+    }
+    bool autosave = which[0] == 'A' || which[0] == 'a';
+    int number = atoi(autosave ? which + 1 : which);
+    if (number < 1 || (autosave && number > 10) || (!autosave && number > (LS_PAGE_LAST + 1) * 10)) {
+        return -1;
+    }
+    int savedPage = ls_page;
+    int savedCursor = slot_cursor;
+    bool savedQuick = quick_done;
+    ls_page = autosave ? LS_PAGE_AUTOSAVES : (number - 1) / 10;
+    slot_cursor = (number - 1) % 10;
+    quick_done = true;
+    int rc = LoadGame(LOAD_SAVE_MODE_QUICK);
+    ls_page = savedPage;
+    slot_cursor = savedCursor;
+    quick_done = savedQuick;
+    return rc;
+}
+
 // Coop: the co-op world's copy (see loadsave.h).
 static int ls_world_quick(bool load, bool received)
 {
@@ -454,6 +477,12 @@ void ls_world_folder(char* out, size_t size, bool received)
 void ls_autosave()
 {
     if (coopnet_get_role() == CoopRole::Client || mapedit_in_session()) {
+        return;
+    }
+    // A server's player is its invisible observer: an AUTO slot of it would load as a game with nobody to
+    // play. The server keeps the world instead (with the copy before it).
+    if (coopserver_active()) {
+        coopserver_save_world("map change");
         return;
     }
 
