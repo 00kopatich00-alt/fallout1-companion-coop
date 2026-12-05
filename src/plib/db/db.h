@@ -41,6 +41,9 @@ bool db_look_pack_has(const char* name);
 void db_set_sound_fallback(DB_DATABASE* database);
 // Coop: fonts come from that archive first (the demo in a language its own fonts have no letters for).
 void db_set_fallback_fonts_first(bool on);
+// Coop: that archive (NULL: none) and the current one, to read a whole file set from the full game.
+DB_DATABASE* db_get_sound_fallback();
+DB_DATABASE* db_get_current();
 int db_read_to_buf(const char* filePath, unsigned char* ptr);
 DB_FILE* db_fopen(const char* filename, const char* mode);
 int db_fclose(DB_FILE* stream);
