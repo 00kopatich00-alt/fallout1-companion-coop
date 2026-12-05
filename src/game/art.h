@@ -132,6 +132,8 @@ int art_ptr_unlock(CacheEntry* cache_entry);
 int art_discard(int fid);
 int art_flush();
 int art_get_base_name(int objectType, int a2, char* a3);
+// Coop: the list index of a file name ("prefscrn.frm"), added to the list when it is not in it (-1: no room).
+int art_find_or_add(int objectType, const char* name);
 int art_get_code(int a1, int a2, char* a3, char* a4);
 char* art_get_name(int a1);
 int art_read_lst(const char* path, char** artListPtr, int* artListSizePtr);

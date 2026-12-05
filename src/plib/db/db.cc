@@ -661,6 +661,16 @@ void db_set_fallback_fonts_first(bool on)
     db_fallback_fonts_first = on;
 }
 
+DB_DATABASE* db_get_sound_fallback()
+{
+    return db_sound_fallback;
+}
+
+DB_DATABASE* db_get_current()
+{
+    return current_database;
+}
+
 DB_FILE* db_fopen(const char* filename, const char* mode)
 {
     if (db_fallback_fonts_first && db_sound_fallback != NULL && db_sound_fallback != current_database && filename != NULL
@@ -677,7 +687,7 @@ DB_FILE* db_fopen(const char* filename, const char* mode)
 
     DB_FILE* stream = db_fopen_here(filename, mode);
     if (stream == NULL && db_sound_fallback != NULL && db_sound_fallback != current_database && filename != NULL
-        && compat_strnicmp(filename, "sound\\", 6) == 0) {
+        && (compat_strnicmp(filename, "sound\\", 6) == 0 || compat_strnicmp(filename, "art\\intrface\\", 13) == 0)) {
         DB_DATABASE* saved = current_database;
         current_database = db_sound_fallback;
         stream = db_fopen_here(filename, mode);

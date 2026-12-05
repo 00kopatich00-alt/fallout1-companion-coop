@@ -26,6 +26,7 @@
 #include "game/worldmap.h"
 #include "platform_compat.h"
 #include "plib/color/color.h"
+#include "plib/db/db.h"
 #include "plib/gnw/button.h"
 #include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
@@ -233,6 +234,39 @@ static Size ginfo[OPTIONS_WINDOW_FRM_COUNT];
 
 // 0x661D48
 static MessageList optn_msgfl;
+
+// Coop: the 1997 demo has no preferences screen (no pictures, its options.msg only "not in the demo"):
+// it borrows the full game's (MASTER.DAT and DATA next to it), as it does for sounds.
+static const char* const prfnames[PREFERENCES_WINDOW_FRM_COUNT] = {
+    "prefscrn.frm", "prfsldof.frm", "prfbknbs.frm", "prflknbs.frm", "prfxin.frm",
+    "prfxout.frm", "prefcvr.frm", "prfsldon.frm", "lilredup.frm", "lilreddn.frm",
+};
+
+static int prf_art_index(int index)
+{
+    if (game_demo_version) {
+        int found = art_find_or_add(OBJ_TYPE_INTERFACE, prfnames[index]);
+        if (found != -1) {
+            return found;
+        }
+    }
+    return prfgrphs[index];
+}
+
+static bool optn_load_messages(const char* path)
+{
+    DB_DATABASE* full = game_demo_version ? db_get_sound_fallback() : NULL;
+    if (full != NULL) {
+        DB_DATABASE* saved = db_get_current();
+        db_select(full);
+        bool loaded = message_load(&optn_msgfl, path);
+        db_select(saved);
+        if (loaded) {
+            return true;
+        }
+    }
+    return message_load(&optn_msgfl, path);
+}
 
 // 0x661D50
 static Size ginfo2[PREFERENCES_WINDOW_FRM_COUNT];
@@ -487,7 +521,7 @@ static int OptnStart()
 
     char path[COMPAT_MAX_PATH];
     snprintf(path, sizeof(path), "%s%s", msg_path, "options.msg");
-    if (!message_load(&optn_msgfl, path)) {
+    if (!optn_load_messages(path)) {
         return -1;
     }
 
@@ -694,7 +728,7 @@ int PauseWindow(bool is_world_map)
 
     char path[COMPAT_MAX_PATH];
     snprintf(path, sizeof(path), "%s%s", msg_path, "options.msg");
-    if (!message_load(&optn_msgfl, path)) {
+    if (!optn_load_messages(path)) {
         // FIXME: Leaking graphics.
         return -1;
     }
@@ -946,7 +980,7 @@ static int PrefStart()
     SaveSettings();
 
     for (i = 0; i < PREFERENCES_WINDOW_FRM_COUNT; i++) {
-        fid = art_id(OBJ_TYPE_INTERFACE, prfgrphs[i], 0, 0, 0);
+        fid = art_id(OBJ_TYPE_INTERFACE, prf_art_index(i), 0, 0, 0);
         prfbmp[i] = art_lock(fid, &(grphkey2[i]), &(ginfo2[i].width), &(ginfo2[i].height));
         if (prfbmp[i] == NULL) {
             while (--i >= 0) {
@@ -985,7 +1019,7 @@ static int PrefStart()
 
     text_font(103);
 
-    if (game_global_vars[GVAR_RUNNING_BURNING_GUY]) {
+    if (game_get_global_var(GVAR_RUNNING_BURNING_GUY)) {
         button_count = 5;
     } else {
         buf_to_buf(prfbmp[PREFERENCES_WINDOW_FRM_6],
@@ -1004,7 +1038,7 @@ static int PrefStart()
         text_to_buf(prefbuf + PREFERENCES_WINDOW_WIDTH * row1Ytab[i] + x, messageItemText, PREFERENCES_WINDOW_WIDTH, PREFERENCES_WINDOW_WIDTH, colorTable[18979]);
     }
 
-    if (!game_global_vars[GVAR_RUNNING_BURNING_GUY]) {
+    if (!game_get_global_var(GVAR_RUNNING_BURNING_GUY)) {
         messageItemId++;
     }
 
@@ -1481,7 +1515,7 @@ static void UpdateThing(int index)
 
         int primaryOptionIndex = index - FIRST_PRIMARY_PREF;
 
-        if (primaryOptionIndex == PREF_RUNNING_BURNING_GUY && !game_global_vars[GVAR_RUNNING_BURNING_GUY]) {
+        if (primaryOptionIndex == PREF_RUNNING_BURNING_GUY && !game_get_global_var(GVAR_RUNNING_BURNING_GUY)) {
             return;
         }
 

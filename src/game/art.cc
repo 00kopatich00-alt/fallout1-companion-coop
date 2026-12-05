@@ -161,6 +161,30 @@ static void art_add_hero_looks()
     debug_printf("\nCoop-looks: %d hero look bodies added to the critter art (%d before)\n", static_cast<int>(added.size()), count);
 }
 
+int art_find_or_add(int objectType, const char* name)
+{
+    if (objectType < 0 || objectType >= OBJ_TYPE_COUNT || name == NULL || strlen(name) > 12) {
+        return -1;
+    }
+    int count = art[objectType].fileNamesLength;
+    for (int index = 0; index < count; index++) {
+        if (compat_stricmp(art[objectType].fileNames + index * 13, name) == 0) {
+            return index;
+        }
+    }
+    if (count >= 4095) {
+        return -1;
+    }
+    char* names = (char*)mem_realloc(art[objectType].fileNames, 13 * (count + 1));
+    if (names == NULL) {
+        return -1;
+    }
+    snprintf(names + count * 13, 13, "%s", name);
+    art[objectType].fileNames = names;
+    art[objectType].fileNamesLength = count + 1;
+    return count;
+}
+
 int art_hero_look_index(int index, int gender, int look)
 {
     if (look <= 0) {
