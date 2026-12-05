@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_LOADSAVE_H_
 #define FALLOUT_GAME_LOADSAVE_H_
 
+#include <stddef.h>
 #include "game/art.h"
 #include "game/message.h"
 #include "plib/db/db.h"

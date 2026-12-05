@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_SCRIPTS_H_
 #define FALLOUT_GAME_SCRIPTS_H_
 
+#include <stddef.h>
 #include "game/combat_defs.h"
 #include "game/message.h"
 #include "game/object_types.h"
