@@ -67,6 +67,10 @@ bool coopnet_main_menu_join();
 // so without the join screen (the connection waits for the host to load its save).
 bool coopnet_can_rejoin();
 bool coopnet_main_menu_rejoin();
+// Client: the host plays the other Fallout -- true once (with which), the joining character read to carry over.
+bool coopnet_take_version_switch(bool* fixt);
+// After the rebuild into that version: the carried character is written into its COOPCHARS.
+void coopnet_finish_version_switch();
 // The way friends connected when this PC last hosted (0 none): the host's "continue" hosts the same way again.
 int coopnet_last_host_type();
 

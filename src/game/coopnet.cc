@@ -324,7 +324,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 27; // 27: players trading with each other; 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 28; // 28: a friend in the other Fallout (Fixt / original) is switched to the host's; 27: players trading with each other; 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -344,6 +344,12 @@ struct CoopHello {
     // Who is joining: a friend coming back gets the seat (and character) kept for it.
     char characterName[32];
 };
+
+// HELLO_ACK refusals that tell the friend which Fallout the host plays (its game switches and joins again).
+const uint8_t kCoopAckSwitchToOriginal = 2;
+const uint8_t kCoopAckSwitchToFixt = 3;
+// Client: the host plays the other Fallout (one of those refusals): 1 original, 2 Fixt, 0 none.
+static int g_coopVersionSwitch = 0;
 
 struct CoopHelloAck {
     uint8_t accepted;
@@ -8151,6 +8157,25 @@ static void coopnet_poll_host_slot()
                     return;
                 }
 
+                // Fallout Fixt and the original are different worlds (maps, scripts, items): playing them
+                // together only resynced the whole time and broke. The friend is told which one the host plays;
+                // its game switches to it and joins again by itself (HELLO_ACK accepted 2 / 3).
+                if (hello.dataText[0] != '\0' && !game_demo_version
+                    && (strstr(hello.dataText, "version=fixt") != NULL) != game_fixt_version) {
+                    CoopHelloAck refusal;
+                    memset(&refusal, 0, sizeof(refusal));
+                    refusal.accepted = game_fixt_version ? kCoopAckSwitchToFixt : kCoopAckSwitchToOriginal;
+                    refusal.companionPid = -1;
+                    coopnet_send_message(g_coopPeerSocket, COOP_MSG_HELLO_ACK, &refusal, sizeof(refusal));
+                    coopnet_status(COOP_STATUS_WARN, game_fixt_version
+                            ? "A friend joined in the original Fallout: his game switches to Fallout Fixt and joins again."
+                            : "A friend joined in Fallout Fixt: his game switches to the original Fallout and joins again.");
+                    coopnet_close_socket(g_coopPeerSocket);
+                    g_coopRecvBufferLen = 0;
+                    g_coopConnState = coopnet_host_free_seat_state();
+                    return;
+                }
+
                 {
                     char hostData[120];
                     uint32_t hostHash = coopnet_data_signature(hostData, sizeof(hostData));
@@ -10419,6 +10444,18 @@ static void coopnet_poll_client()
                 CoopHelloAck ack;
                 memcpy(&ack, payload, sizeof(ack));
                 coopnet_stage("client: HELLO_ACK received (accepted=%d, companionPid=%d, companionTile=%d)", ack.accepted, ack.companionPid, ack.companionTile);
+                if (ack.accepted == kCoopAckSwitchToOriginal || ack.accepted == kCoopAckSwitchToFixt) {
+                    // The host plays the other Fallout: back to the main menu, which rebuilds the game into it and
+                    // joins the same host again with the same character (main.cc).
+                    g_coopClientRetrying = false;
+                    g_coopVersionSwitch = ack.accepted == kCoopAckSwitchToFixt ? 2 : 1;
+                    coopnet_status(COOP_STATUS_WARN, ack.accepted == kCoopAckSwitchToFixt
+                            ? "The host plays Fallout Fixt: switching to it, then joining again..."
+                            : "The host plays the original Fallout: switching to it, then joining again...");
+                    coopnet_shutdown();
+                    game_user_wants_to_quit = 2;
+                    return;
+                }
                 if (ack.accepted == 0) {
                     g_coopClientRetrying = false;
                     coopnet_status(COOP_STATUS_BAD, "The host refused the connection: you both need the exact");
@@ -12048,12 +12085,20 @@ void coopnet_on_game_loaded()
             }
             // The load's game reset already erased every companion (coopnet_on_game_reset()), so
             // "has a character" is the seat being in use, not the pointer.
-            bool hadCharacter = g_coopCompanion != NULL || slot == 0
-                || g_coopConnState == CoopConnState::Connected || g_coopConnState == CoopConnState::Listening;
+            // Only a friend playing now gets a character on the loaded map. A seat kept for a friend who left
+            // (and the first seat, waiting for anybody) used to get one too: loading a save put players into the
+            // world who weren't there. Such a friend coming back gets the character from the save's record.
+            bool hadCharacter = g_coopConnState == CoopConnState::Connected;
             coopnet_destroy_companion(g_coopCompanion);
             g_coopCompanion = NULL;
             g_coopCompanionGameOverSent = false;
             coopnet_host_reset_world_shadow();
+            if (!hadCharacter && g_coopConnState == CoopConnState::Listening) {
+                snprintf(g_coopCompanionName, sizeof(g_coopCompanionName), "%s", "Companion");
+                if (slot != 0) {
+                    g_coopConnState = CoopConnState::Idle;
+                }
+            }
             if (hadCharacter) {
                 g_coopCompanion = coopnet_find_or_spawn_companion(obj_dude->pid, obj_dude->tile, obj_dude->elevation);
                 coopnet_host_apply_saved_profile();
@@ -14440,6 +14485,62 @@ bool coopnet_main_menu_join()
 bool coopnet_can_rejoin()
 {
     return g_coopActiveCharPath[0] != '\0' && g_coopClientIp[0] != '\0';
+}
+
+// The joining character's file, carried from one version's folder (DATA / DATA_FIXT) to the other's.
+static std::vector<unsigned char> g_coopCarriedChar;
+
+bool coopnet_take_version_switch(bool* fixt)
+{
+    if (g_coopVersionSwitch == 0) {
+        return false;
+    }
+    *fixt = g_coopVersionSwitch == 2;
+    g_coopVersionSwitch = 0;
+
+    g_coopCarriedChar.clear();
+    if (g_coopActiveCharPath[0] != '\0') {
+        char file[COMPAT_MAX_PATH];
+        coopnet_game_file_path(g_coopActiveCharPath, file, sizeof(file));
+        FILE* in = compat_fopen(file, "rb");
+        if (in != NULL) {
+            unsigned char buffer[4096];
+            size_t got;
+            while ((got = fread(buffer, 1, sizeof(buffer), in)) > 0) {
+                g_coopCarriedChar.insert(g_coopCarriedChar.end(), buffer, buffer + got);
+            }
+            fclose(in);
+        }
+        debug_printf("\nCoop-version: switching to %s, carrying %s (%d bytes)\n", *fixt ? "Fixt" : "original",
+            g_coopActiveCharPath, static_cast<int>(g_coopCarriedChar.size()));
+    }
+    return true;
+}
+
+// After the rebuild into the other version: the carried character goes into its COOPCHARS (unless one of that
+// name is there already -- the player's own copy in that version is kept).
+void coopnet_finish_version_switch()
+{
+    if (g_coopCarriedChar.empty() || g_coopActiveCharPath[0] == '\0') {
+        return;
+    }
+    char file[COMPAT_MAX_PATH];
+    coopnet_game_file_path(g_coopActiveCharPath, file, sizeof(file));
+    FILE* existing = compat_fopen(file, "rb");
+    if (existing != NULL) {
+        fclose(existing);
+    } else {
+        char dir[COMPAT_MAX_PATH];
+        coopnet_game_file_path("COOPCHARS", dir, sizeof(dir));
+        compat_mkdir(dir);
+        FILE* out = compat_fopen(file, "wb");
+        if (out != NULL) {
+            fwrite(g_coopCarriedChar.data(), 1, g_coopCarriedChar.size(), out);
+            fclose(out);
+        }
+        debug_printf("\nCoop-version: character written to %s (%s)\n", file, out != NULL ? "ok" : "FAILED");
+    }
+    g_coopCarriedChar.clear();
 }
 
 // After a shared game over: back into the same host's game with the same character, without the join screen. The

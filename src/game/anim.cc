@@ -36,9 +36,13 @@
 
 namespace fallout {
 
-#define ANIMATION_SEQUENCE_LIST_CAPACITY 21
+// Coop: the original sizes (21 sequences, 13 of them for ordinary moves, 16 moving objects) are for one party.
+// With friends' characters and a town full of walking people every slot was taken ("register_begin refused: no free
+// slot" over a hundred times a session): critters stood still instead of walking or attacking. Same rules, more room.
+#define ANIMATION_SEQUENCE_LIST_CAPACITY 64
+#define ANIMATION_SEQUENCE_RESERVED_COUNT 8
 #define ANIMATION_DESCRIPTION_LIST_CAPACITY 40
-#define ANIMATION_SAD_LIST_CAPACITY 16
+#define ANIMATION_SAD_LIST_CAPACITY 48
 
 #define ANIMATION_SEQUENCE_FORCED 0x01
 
@@ -400,7 +404,7 @@ static int anim_free_slot(int requestOptions)
         }
 
         return -1;
-    } else if ((requestOptions & ANIMATION_REQUEST_RESERVED) != 0 || v2 < 13) {
+    } else if ((requestOptions & ANIMATION_REQUEST_RESERVED) != 0 || v2 < ANIMATION_SEQUENCE_LIST_CAPACITY - ANIMATION_SEQUENCE_RESERVED_COUNT) {
         return v1;
     }
 

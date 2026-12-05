@@ -413,6 +413,22 @@ int gnw_main(int argc, char** argv)
                 pendingRc = next;
             };
 
+            // Coop: the host plays the other Fallout (Fixt / original): rebuild into it, carry the character over and
+            // join the same host again by itself. Otherwise the offer to go on after a game over.
+            auto afterCoopGame = [&](CoopRole role, bool died) {
+                bool fixt = false;
+                if (coopnet_take_version_switch(&fixt)) {
+                    switchVersion(fixt, MAIN_MENU_COOP);
+                    coopnet_finish_version_switch();
+                    coopQuickJoin = !done && coopnet_can_rejoin();
+                    if (!coopQuickJoin) {
+                        pendingRc = -1;
+                    }
+                    return;
+                }
+                offerCoopContinue(role, died);
+            };
+
             // Coop: PLAY GAME -- which Fallout (or the 1997 demo), then a new game or a save.
             if (mainMenuRc == MAIN_MENU_PLAY) {
                 mouse_show();
@@ -587,7 +603,7 @@ int gnw_main(int argc, char** argv)
                         main_show_death_scene = 0;
                     }
                     main_menu_create();
-                    offerCoopContinue(endedRole, died);
+                    afterCoopGame(endedRole, died);
                     break;
                 }
 
@@ -719,7 +735,7 @@ int gnw_main(int argc, char** argv)
                             main_show_death_scene = 0;
                         }
                         main_menu_create();
-                        offerCoopContinue(endedRole, died);
+                        afterCoopGame(endedRole, died);
                         break;
                     }
                 }
@@ -786,7 +802,7 @@ int gnw_main(int argc, char** argv)
                         main_show_death_scene = 0;
                     }
                     main_menu_create();
-                    offerCoopContinue(endedRole, died);
+                    afterCoopGame(endedRole, died);
                 }
                 break;
             }

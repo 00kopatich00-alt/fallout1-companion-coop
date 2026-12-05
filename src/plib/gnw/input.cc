@@ -1253,6 +1253,19 @@ void GNW95_lost_focus()
             if (idle_func != NULL) {
                 idle_func();
             }
+
+            // Coop: a window made again (a new screen size, fullscreen on/off) can have the focus without the
+            // "focus gained" event ever arriving: the game waited here for good behind a black screen. Ask the
+            // window itself. The wait is deliberate: not a freeze for the watchdog (no hang_*.dmp), and it sleeps
+            // instead of spinning a CPU core.
+            if (gSdlWindow != NULL && (SDL_GetWindowFlags(gSdlWindow) & SDL_WINDOW_INPUT_FOCUS) != 0) {
+                GNW95_isActive = true;
+                audioEngineResume();
+                win_refresh_all(&scr_size);
+                break;
+            }
+            crash_handler_heartbeat();
+            SDL_Delay(15);
         }
     }
 
