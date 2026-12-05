@@ -109,7 +109,8 @@ void gfx_hd_load_stats(unsigned int* ms, int* count, size_t* bytes)
 static std::unique_ptr<HdArt> hd_read(const std::string& path)
 {
     std::unique_ptr<HdArt> art;
-    FILE* stream = fopen(path.c_str(), "rb");
+    // compat_fopen: "DATA_HD\art\..." becomes DATA_HD/art/... with the letters matched on macOS/Android.
+    FILE* stream = compat_fopen(path.c_str(), "rb");
     if (stream == NULL) {
         return art;
     }
@@ -216,7 +217,7 @@ static std::string hd_path_of(const char* name)
     if (language != "ENGLISH") {
         std::string own = "DATA_HD_LANG\\" + language + "\\" + name;
         std::error_code error;
-        if (std::filesystem::exists(own, error)) {
+        if (std::filesystem::exists(compat_native_path(own), error)) {
             return own;
         }
     }
