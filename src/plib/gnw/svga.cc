@@ -152,7 +152,8 @@ static void stopUpscaleWorker()
     delete gWorker;
     gWorker = NULL;
 }
-static int gScalingMode = 2;
+// Screen filters start off (plain picture); F8 turns them on and the choice is kept (smooth_scaling.txt).
+static int gScalingMode = 0;
 static bool gScalingModeLoaded = false;
 static const char* const kSmoothScalingFile = "smooth_scaling.txt";
 

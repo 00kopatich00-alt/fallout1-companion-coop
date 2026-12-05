@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include "game/mainmenu.h"
 #include "game/gfx.h"
 #include "game/achieve.h"
@@ -1434,8 +1437,15 @@ int main_menu_settings()
 
     // The rows as shown: IMPROVEMENTS and GRAPHICS first (the one place for them, from the main menu and in a
     // game), then the screen and language; the intro is in EXTRAS. Each shown row stands for one built below.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    // Phones and tablets: the game always fills the screen at 640x480, so no window size, interface size
+    // or fullscreen rows (a big size there only made everything tiny).
+    static const int shown[] = { 6, 7, 0, 5, 8 };
+    const int count = 5;
+#else
     static const int shown[] = { 6, 7, 0, 1, 2, 3, 5, 8 };
     const int count = 8;
+#endif
     int last = 0;
     int rc = -1;
     while (rc == -1) {
