@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_GFX_HD_H_
 #define FALLOUT_GAME_GFX_HD_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "plib/gnw/rect.h"

@@ -650,7 +650,6 @@ static int hd_run_import()
     printf("imported %d art files (%d frames missing)\n", written, missing);
     return 0;
 }
-#endif
 
 // --- Sheets: many small frames on one big picture --------------------------------------------------------------
 // The upscaler spends most of its time on each picture's start, not its pixels: the characters' ~290,000 small
@@ -1393,6 +1392,8 @@ static int hd_run_pack()
     printf("packed %d files: %lld MB -> %lld MB\n", packedFiles, before >> 20, after >> 20);
     return 0;
 }
+
+#endif // _WIN32 (the art pack is made on Windows only)
 
 int gfx_hdtool_run()
 {
