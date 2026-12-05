@@ -216,7 +216,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build
-          key: macos-cmake-v4
+          key: macos-cmake-v5
 
       - name: Configure
         run: |
@@ -224,6 +224,7 @@ jobs:
             -B build \
             -G Xcode \
             -D CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY='' \
+            -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
             # EOL
 
       - name: Build
