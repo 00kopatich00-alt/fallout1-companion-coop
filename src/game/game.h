@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_GAME_H_
 #define FALLOUT_GAME_GAME_H_
 
+#include <stddef.h>
 #include "game/game_vars.h"
 #include "game/message.h"
 #include "game/object_types.h"

@@ -342,6 +342,11 @@ if(WIN32)
     )
 endif()
 
+# The graphics card filters (gpu_fx.cc) use OpenGL on the Mac too.
+if(APPLE AND NOT IOS)
+    target_link_libraries(${EXECUTABLE_NAME} "-framework OpenGL")
+endif()
+
 if (WIN32)
     target_sources(${EXECUTABLE_NAME} PUBLIC
         "os/windows/fallout-ce.ico"

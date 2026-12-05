@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_COOPNET_H_
 #define FALLOUT_GAME_COOPNET_H_
 
+#include <stddef.h>
 #include <cstdint>
 
 #include "game/object_types.h"

@@ -22,6 +22,9 @@ bool coopserver_load_world();
 void coopserver_start_hosting();
 // The main loop, every frame.
 void coopserver_tick();
+// Saves the server's world (WRLD01), keeping the copy before it (WRLD01_PREV). Not in combat nor while
+// a friend's background conversation runs (false then: tried again later).
+bool coopserver_save_world(const char* why);
 // The save folder given with --server-saves, or NULL.
 const char* coopserver_save_folder();
 // A player's game: start a server on this PC for the world being played (saved first as the world copy) -- a

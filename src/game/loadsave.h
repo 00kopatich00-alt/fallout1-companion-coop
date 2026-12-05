@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_LOADSAVE_H_
 #define FALLOUT_GAME_LOADSAVE_H_
 
+#include <stddef.h>
 #include "game/art.h"
 #include "game/message.h"
 #include "plib/db/db.h"
@@ -26,6 +27,9 @@ int SaveGame(int mode);
 // Coop: an autosave after a change of map, on the AUTOSAVES page (AUTO01-AUTO10, the oldest replaced).
 void ls_autosave();
 int ls_test_quick(int slot, bool load);
+// Coop: loads a save by its number as the load screen counts them ("3" = SLOT03, "15" = page 2's 5th,
+// "A2" = AUTO02). 1 when it loaded.
+int ls_load_numbered(const char* which);
 // Coop: the shared world's copy, WRLD01 in the save folder (never on the load/save screen): the host saves it
 // quietly and sends it to the friends; the friend who takes over as host loads it.
 // WRLD01 is the copy this PC made (as the host or a server), WRLD02 the one it received as a friend -- apart, so

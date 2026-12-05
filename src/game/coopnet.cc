@@ -14145,6 +14145,7 @@ bool coopnet_main_menu_join()
         win_register_button(win, pad, footerY, footerW, footerH, -1, -1, -1, KEY_RETURN, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
         win_register_button(win, pad + footerW + footerGap, footerY, footerW, footerH, -1, -1, -1, 6002, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
         win_register_button(win, pad + 2 * (footerW + footerGap), footerY, footerW, footerH, -1, -1, -1, KEY_ESCAPE, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
+        win_register_button(win, W - pad - 80, pad - 4, 80, 20, -1, -1, -1, 6003, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
         for (int row = 0; row < maxRows; row++) {
             win_register_button(win, pad, listTop + row * lineHeight, W - 2 * pad, lineHeight, -1, -1, -1, 6100 + row, NULL, NULL, NULL, BUTTON_FLAG_TRANSPARENT);
         }
@@ -14196,7 +14197,10 @@ bool coopnet_main_menu_join()
                 key = KEY_RETURN;
             }
 
-            if (key == KEY_ESCAPE) {
+            if (key == 6003) {
+                main_menu_help_open(1);
+                needRedraw = true;
+            } else if (key == KEY_ESCAPE) {
                 done = true;
             } else if (key == KEY_ARROW_UP) {
                 if (selected > 0) {
@@ -14330,6 +14334,16 @@ bool coopnet_main_menu_join()
             const int colRed = colorTable[31744];
 
             text_to_buf(buf + W * pad + pad, coopnet_tr("CO-OP   -   JOIN A FRIEND'S GAME"), W - pad, W, colWhite);
+            {
+                const char* helpLabel = coopnet_tr("? HELP");
+                int hx = W - pad - 80;
+                int hy = pad - 4;
+                win_line(win, hx, hy, hx + 80, hy, colDim);
+                win_line(win, hx, hy + 20, hx + 80, hy + 20, colDim);
+                win_line(win, hx, hy, hx, hy + 20, colDim);
+                win_line(win, hx + 80, hy, hx + 80, hy + 20, colDim);
+                text_to_buf(buf + W * (hy + (20 - text_height()) / 2 + 1) + hx + (80 - text_width(helpLabel)) / 2, helpLabel, 80, W, colGreen);
+            }
             text_to_buf(buf + W * (pad + lineHeight) + pad, coopnet_tr("Pick your character, or press N to create a new one:"), W - pad, W, colDim);
 
             if (chars.empty()) {
@@ -15541,7 +15555,12 @@ static void coopnet_host_spread_party()
     lastCheck = now;
     Object* players[1 + COOP_MAX_FRIENDS];
     int count = 0;
-    players[count++] = obj_dude;
+    // A server's observer is nobody (invisible, in nobody's way) and always stands on the first friend's hex:
+    // counted, it pushed that friend one hex every second. Without it the first friend is the one others
+    // step away from.
+    if (!coopserver_protects(obj_dude)) {
+        players[count++] = obj_dude;
+    }
     for (int slot = 0; slot < COOP_MAX_FRIENDS; slot++) {
         Object* body = coopnet_get_companion_slot(slot);
         if (body != NULL && body->tile != -1 && body->elevation == obj_dude->elevation && !critter_is_dead(body)) {

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <string>
+#include <filesystem>
 
 #include <SDL.h>
 
@@ -14,7 +15,9 @@
 #include "game/coop_autotest.h"
 
 #include "game/coopnet.h"
+#include "game/combat.h"
 #include "game/coopworld.h"
+#include "game/gdialog.h"
 #include "game/critter.h"
 #include "game/game.h"
 #include "game/gconfig.h"
@@ -37,6 +40,10 @@ static bool server_had_friends = false;
 static unsigned int server_last_report = 0;
 static bool server_adopt = false;
 static char server_saves[32] = "";
+// The world saved every so often while somebody plays (--server-autosave=<minutes>, 0: only when it stops).
+static unsigned int server_autosave_ms = 5 * 60000;
+static unsigned int server_last_autosave = 0;
+static bool server_autosave_due = false;
 // No window for the server (one a test started).
 static bool server_no_window = false;
 
@@ -179,6 +186,8 @@ void coopserver_parse_command_line(int argc, char** argv)
             server_adopt = true;
         } else if (strncmp(argv[i], "--server-saves=", 15) == 0) {
             snprintf(server_saves, sizeof(server_saves), "%s", argv[i] + 15);
+        } else if (strncmp(argv[i], "--server-autosave=", 18) == 0) {
+            server_autosave_ms = static_cast<unsigned int>(atoi(argv[i] + 18)) * 60000u;
         } else if (strncmp(argv[i], "--server-idle=", 14) == 0) {
             server_idle_ms = static_cast<unsigned int>(atoi(argv[i] + 14)) * 1000u;
         }
@@ -200,7 +209,7 @@ bool coopserver_load_world()
     if (strcmp(server_load, "world") == 0) {
         rc = ls_world_load(false);
     } else {
-        rc = ls_test_quick(atoi(server_load) - 1, true);
+        rc = ls_load_numbered(server_load);
     }
     debug_printf("\nCoop-server: loading %s: %s\n", server_load, rc == 1 ? "ok" : "failed");
     return rc == 1;
@@ -243,6 +252,31 @@ static bool coopserver_exit_grid_at(int tile, int elevation)
         }
     }
     return false;
+}
+
+bool coopserver_save_world(const char* why)
+{
+    if (isInCombat() || gdialog_background_active()) {
+        server_autosave_due = true;
+        return false;
+    }
+    char folder[260];
+    ls_world_folder(folder, sizeof(folder), false);
+    char native[260];
+    snprintf(native, sizeof(native), "%s", folder);
+    compat_windows_path_to_native(native);
+    compat_resolve_path(native);
+    std::error_code error;
+    if (std::filesystem::exists(std::filesystem::path(native) / "SAVE.DAT", error)) {
+        std::filesystem::path previous = std::string(native) + "_PREV";
+        std::filesystem::remove_all(previous, error);
+        std::filesystem::copy(native, previous, std::filesystem::copy_options::recursive, error);
+    }
+    int rc = ls_world_save();
+    server_autosave_due = false;
+    server_last_autosave = get_time();
+    debug_printf("\nCoop-server: world saved (%s): %s\n", why, rc == 1 ? "ok" : "failed");
+    return rc == 1;
 }
 
 void coopserver_tick()
@@ -299,6 +333,17 @@ void coopserver_tick()
 #endif
         ls_world_save();
         game_user_wants_to_quit = 2;
+    }
+    if (leader != NULL && server_autosave_ms != 0 && server_last_autosave == 0) {
+        server_last_autosave = now;
+    }
+    if (leader != NULL && ((server_autosave_ms != 0 && now - server_last_autosave >= server_autosave_ms) || server_autosave_due)
+        && now - server_last_autosave >= 5000) {
+        if (coopserver_save_world("autosave")) {
+#ifdef _WIN32
+            coopserver_say("World autosaved.", "\xCC\xE8\xF0 \xF1\xEE\xF5\xF0\xE0\xED\xB8\xED.");
+#endif
+        }
     }
     if (now - server_last_report > 60000) {
         server_last_report = now;

@@ -1,6 +1,7 @@
 #ifndef FALLOUT_GAME_COMBAT_H_
 #define FALLOUT_GAME_COMBAT_H_
 
+#include <stddef.h>
 #include "game/anim.h"
 #include "game/combat_defs.h"
 #include "game/message.h"
