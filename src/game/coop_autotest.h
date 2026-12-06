@@ -21,6 +21,8 @@ void autotest_parse_command_line(int argc, char** argv);
 
 // True when a script was given and is still running.
 bool autotest_active();
+// The script asked for the co-op game-over offer (continue_menu): it shows in the test too.
+bool autotest_continue_menu();
 // A test script's "godmode on".
 bool autotest_god_mode();
 

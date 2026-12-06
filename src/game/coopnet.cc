@@ -2730,15 +2730,18 @@ bool coopnet_start_host(int port)
 
     coopnet_sockets_init();
 
-    // The first friend's seat is set up right away (as it always was); the
-    // others when a friend takes them. The companion pid depends on the role.
-    g_coopRole = CoopRole::Host;
-    g_coopPeerIdx = 0;
-    coopnet_host_init_slot();
-    g_coopRole = CoopRole::None;
-    if (g_coopCompanion == NULL) {
-        coopnet_status(COOP_STATUS_BAD, "Can't host: the companion character couldn't be created. Is a game loaded?");
+    // Every seat gets its character when a friend takes it (the HELLO). The first seat used to get one right away:
+    // a nameless copy of the host stood in the world before anybody joined -- and, after playing as somebody's
+    // friend, it even carried that old character's name ("kept for <you>"). Names left from an earlier session go.
+    if (obj_dude == NULL) {
+        coopnet_status(COOP_STATUS_BAD, "Can't host: no game is loaded.");
         return false;
+    }
+    g_coopPeerIdx = 0;
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopCompanion_[slot] == NULL && g_coopConnState_[slot] == CoopConnState::Idle) {
+            snprintf(g_coopCompanionName_[slot], sizeof(g_coopCompanionName_[slot]), "%s", "Companion");
+        }
     }
 
     CoopSocket listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -6539,6 +6542,10 @@ static void coopnet_host_check_map_transition()
         // is in the combat list and has its turn running) broke the whole
         // combat -- just tell the client where everything is.
         debug_printf("\nCoop: client resync on %.16s, keeping the host's companion as it is\n", map_data.name);
+    } else if (mapChanged && g_coopCompanion == NULL && g_coopConnState != CoopConnState::Connected) {
+        // An empty seat (nobody joined it yet): no character on the new map -- it used to be made here, a nameless
+        // copy of the host standing in the world. The friend gets one when they join (the HELLO).
+        debug_printf("\nCoop: host map changed to %.16s, seat %d is empty: no character\n", map_data.name, g_coopPeerIdx + 1);
     } else if (mapChanged) {
         debug_printf("\nCoop: host map changed to %.16s, respawning companion (old companion=%p pid=%d tile=%d)\n",
             map_data.name, (void*)g_coopCompanion, g_coopCompanion != NULL ? g_coopCompanion->pid : -1, g_coopCompanion != NULL ? g_coopCompanion->tile : -1);
@@ -7838,13 +7845,18 @@ static void coopnet_host_apply_client_character(const CoopCharacter& c, bool ann
     char name[32];
     snprintf(name, sizeof(name), "%s", c.name);
     name[sizeof(name) - 1] = '\0';
+    // Said on screen once, when the friend arrives -- not after every fight (the character comes again with each
+    // experience gain, and the chat filled up with friends' stats). Later updates only go to the log.
+    bool newArrival = name[0] != '\0' && strcmp(g_coopCompanionName, name) != 0;
     if (name[0] != '\0') {
         snprintf(g_coopCompanionName, sizeof(g_coopCompanionName), "%s", name);
     }
 
-    if (announce) {
+    if (announce && newArrival) {
         coopnet_status(COOP_STATUS_GOOD, "Your friend's character: %s (ST %d PE %d EN %d CH %d IN %d AG %d LK %d), %d HP.",
         g_coopCompanionName, c.special[0], c.special[1], c.special[2], c.special[3], c.special[4], c.special[5], c.special[6], newMax);
+    } else if (announce) {
+        debug_printf("\nCoop: friend's character updated: %s, %d HP max\n", g_coopCompanionName, newMax);
     }
 }
 
@@ -14533,10 +14545,12 @@ void coopnet_finish_version_switch()
         char dir[COMPAT_MAX_PATH];
         coopnet_game_file_path("COOPCHARS", dir, sizeof(dir));
         compat_mkdir(dir);
-        FILE* out = compat_fopen(file, "wb");
+        // Through the db layer, so the file lands on its list of patch files (a plain fopen'd file stays unreadable
+        // to db_fopen until the next start).
+        DB_FILE* out = db_fopen(g_coopActiveCharPath, "wb");
         if (out != NULL) {
-            fwrite(g_coopCarriedChar.data(), 1, g_coopCarriedChar.size(), out);
-            fclose(out);
+            db_fwrite(g_coopCarriedChar.data(), 1, g_coopCarriedChar.size(), out);
+            db_fclose(out);
         }
         debug_printf("\nCoop-version: character written to %s (%s)\n", file, out != NULL ? "ok" : "FAILED");
     }

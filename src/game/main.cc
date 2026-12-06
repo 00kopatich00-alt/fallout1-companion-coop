@@ -179,7 +179,7 @@ int gnw_main(int argc, char** argv)
     int coopContinueHostType = 0;
     // Asked once the death scene is over and the menu is back: only for a co-op game that ended in a death.
     auto offerCoopContinue = [&](CoopRole role, bool died) {
-        if (!died || autotest_active()) {
+        if (!died || (autotest_active() && !autotest_continue_menu())) {
             return;
         }
         if (role == CoopRole::Host) {
@@ -188,6 +188,7 @@ int gnw_main(int argc, char** argv)
             if (!ls_find_newest(which, sizeof(which), &age)) {
                 return;
             }
+            debug_printf("\nCoop-continue: offer shown (host, newest save %s, %ld s old)\n", which, age);
             mouse_show();
             int yes = main_menu_coop_continue(true, age);
             mouse_hide();
@@ -197,6 +198,7 @@ int gnw_main(int argc, char** argv)
                 pendingRc = MAIN_MENU_LOAD_GAME;
             }
         } else if (role == CoopRole::Client && coopnet_can_rejoin()) {
+            debug_printf("\nCoop-continue: offer shown (friend)\n");
             mouse_show();
             int yes = main_menu_coop_continue(false, 0);
             mouse_hide();
@@ -418,6 +420,18 @@ int gnw_main(int argc, char** argv)
             auto afterCoopGame = [&](CoopRole role, bool died) {
                 bool fixt = false;
                 if (coopnet_take_version_switch(&fixt)) {
+                    // Fixt needs its own data (DATA_FIXT): without it the game would run the original under Fixt's
+                    // name and every map would differ from the host's.
+                    FILE* fixtProbe = fixt ? compat_fopen("DATA_FIXT\\TEXT\\ENGLISH\\GAME\\MISC.MSG", "rb") : NULL;
+                    if (fixt && fixtProbe == NULL) {
+                        mouse_show();
+                        main_menu_no_fixt_data();
+                        mouse_hide();
+                        return;
+                    }
+                    if (fixtProbe != NULL) {
+                        fclose(fixtProbe);
+                    }
                     switchVersion(fixt, MAIN_MENU_COOP);
                     coopnet_finish_version_switch();
                     coopQuickJoin = !done && coopnet_can_rejoin();

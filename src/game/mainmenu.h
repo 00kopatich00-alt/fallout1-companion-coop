@@ -63,6 +63,8 @@ int main_menu_extras();
 void main_menu_in_game_more();
 // Coop: a message with an OK button (main menu).
 void main_menu_message(const char* title, const char* text);
+// Coop: the host plays Fallout Fixt and this folder has none.
+void main_menu_no_fixt_data();
 void main_menu_no_server_world();
 int main_menu_coop_connection();
 // Coop: the GAME MODES screen before a new character (Fixt); false = back.

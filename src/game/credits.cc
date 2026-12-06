@@ -218,11 +218,18 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
     char localizedPath[COMPAT_MAX_PATH];
     if (message_make_path(localizedPath, sizeof(localizedPath), filePath)) {
         credits_file = db_fopen(localizedPath, "rt");
+        if (credits_file == NULL) {
+            // Coop: no file in this language here -- the English one.
+            char englishPath[COMPAT_MAX_PATH];
+            snprintf(englishPath, sizeof(englishPath), "text\\english\\%s", filePath);
+            credits_file = db_fopen(englishPath, "rt");
+        }
         credits_lines.clear();
         if (compat_stricmp(filePath, "credits.txt") == 0) {
             credits_build(credits_file);
         }
-        if (credits_file != NULL) {
+        // Coop: the mod's own credits roll even when the game's file can't be found.
+        if (credits_file != NULL || !credits_lines.empty()) {
             soundUpdate();
 
             cycle_disable();
@@ -301,6 +308,15 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
                                 int color;
                                 unsigned int tick = 0;
                                 bool stop = false;
+                                // Coop: CREDITS is picked on the button press; its release (or a tap's end) must not
+                                // count as "skip" -- the credits closed at once when picked with the mouse.
+                                // (through get_input: it keeps the mouse state updating -- mouse_info alone does
+                                // nothing while the cursor is hidden, and this waited for ever; at most a second.)
+                                unsigned int releaseWait = get_time();
+                                while (mouse_get_buttons() != 0 && elapsed_time(releaseWait) < 1000) {
+                                    get_input();
+                                    renderPresent();
+                                }
                                 while (credits_get_next_line(str, &font, &color)) {
                                     text_font(font);
 
@@ -393,6 +409,7 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
                                         break;
                                     }
                                 }
+                                debug_printf("\nCoop-credits: closed (%s)\n", stop ? "skipped" : "to the end");
 
                                 if (!stop) {
                                     for (int index = 0; index < windowHeight; index++) {
@@ -451,7 +468,10 @@ void credits(const char* filePath, int backgroundFid, bool useReversedStyle)
 
             gmouse_set_cursor(MOUSE_CURSOR_ARROW);
             cycle_enable();
-            db_fclose(credits_file);
+            if (credits_file != NULL) {
+                db_fclose(credits_file);
+                credits_file = NULL;
+            }
         }
     }
 

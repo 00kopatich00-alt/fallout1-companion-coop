@@ -119,6 +119,7 @@ uint32_t g_stepDue = 0;
 int g_buttons = 0;
 bool g_abortOnFail = false;
 bool g_godMode = false;
+static bool g_continueMenu = false; // continue_menu: the co-op game-over offer shows in this test
 bool g_keyHeld[512] = { false }; // keys the script holds down (see autotest_key_held())
 
 // Where the log stood when the script last pressed or clicked something: a wait_for after it also
@@ -680,6 +681,19 @@ static void autotest_erase(Object* object)
     obj_erase_object(object, &rect);
 }
 
+// "companion": the friend's character -- on the host, the first seat that has one (a friend whose name isn't the
+// save's record for seat 1 sits in seat 2: that seat is kept for its own character).
+static Object* autotest_any_companion()
+{
+    for (int slot = 0; slot < 8; slot++) {
+        Object* who = coopnet_get_companion_slot(slot);
+        if (who != NULL) {
+            return who;
+        }
+    }
+    return coopnet_get_companion();
+}
+
 static Object* autotest_target(const std::string& name)
 {
     if (name == "dude") {
@@ -691,7 +705,7 @@ static Object* autotest_target(const std::string& name)
     if (name.size() > 9 && name.compare(0, 9, "companion") == 0) {
         return coopnet_get_companion_slot(atoi(name.c_str() + 9) - 1);
     }
-    return coopnet_get_companion();
+    return autotest_any_companion();
 }
 
 // Coop: the newer commands (execute_line()'s else-if chain had grown past the compiler's limit). True: handled.
@@ -1258,6 +1272,10 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         } else {
             check_failed("places_count: " + std::to_string(count) + ", wanted " + w[1]);
         }
+    } else if (cmd == "continue_menu") {
+        // continue_menu: the offer after a co-op game over (CONTINUE WITH FRIENDS / JOIN AGAIN) shows in this test too.
+        g_continueMenu = true;
+        check_passed("continue_menu on");
     } else if (cmd == "game_mode" && w.size() >= 3) {
         // game_mode <hardcore|survival|water> <value>: a game mode of this playthrough (normally picked before New Game).
         game_mode_set(w[1].c_str(), atoi(w[2].c_str()));
@@ -1374,6 +1392,12 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
         int hunger = atoi(w[1].c_str());
         int thirst = atoi(w[2].c_str());
         int slot = w.size() >= 4 ? 1 + atoi(w[3].c_str()) : 0;
+        // That seat empty: the first seat with a friend (one whose name isn't the save's record sits further on).
+        for (int seat = 0; slot > 0 && coopnet_host_seat_character(slot - 1) == NULL && seat < 7; seat++) {
+            if (coopnet_host_seat_character(seat) != NULL) {
+                slot = seat + 1;
+            }
+        }
         Object* who = slot == 0 ? obj_dude : coopnet_host_seat_character(slot - 1);
         survival_debug_set(slot, hunger < 0 ? survival_hunger_value(slot) : hunger, thirst < 0 ? survival_thirst_value(slot) : thirst);
         if (who != NULL) {
@@ -1560,7 +1584,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
         coopnet_on_character_screen_closed();
         check_passed("char_changed");
     } else if (cmd == "dump_companion" || cmd == "dump_dude") {
-        Object* who = cmd == "dump_dude" ? obj_dude : coopnet_get_companion();
+        Object* who = cmd == "dump_dude" ? obj_dude : autotest_any_companion();
         if (who == NULL) {
             check_failed(cmd + ": no such character");
         } else {
@@ -1586,7 +1610,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
         int count = w.size() >= 3 ? atoi(w[2].c_str()) : 1;
         int distance = w.size() >= 4 ? atoi(w[3].c_str()) : 6;
         int made = 0;
-        Object* shooterB = coopnet_get_companion();
+        Object* shooterB = autotest_any_companion();
         // Open ground with a clear line of fire from both players (a shot behind a wall is refused).
         for (int ring = distance; ring < distance + 6 && made < count; ring++) {
             for (int dir = 0; dir < 6 && made < count; dir++) {
@@ -3290,7 +3314,7 @@ void execute_line(const std::string& rawLine, uint32_t now)
             }
             dead++;
             bool friendLike = o->pid == 0x10003E7 || o->pid == 16778215 || o->pid == 16777216;
-            if (friendLike && o != obj_dude && o != coopnet_get_companion()) {
+            if (friendLike && o != obj_dude && o != autotest_any_companion()) {
                 friendCorpses++;
             }
             result_line("DEAD pid=%d tile=%d fid=0x%x%s", o->pid, o->tile, o->fid, friendLike ? " <-- a player-character body" : "");
@@ -3406,6 +3430,7 @@ void autotest_parse_command_line(int argc, char** argv)
     g_active = true;
 }
 
+
 bool autotest_god_mode()
 {
     return g_godMode;
@@ -3414,6 +3439,11 @@ bool autotest_god_mode()
 bool autotest_active()
 {
     return g_active;
+}
+
+bool autotest_continue_menu()
+{
+    return g_continueMenu;
 }
 
 bool autotest_hidden()
@@ -3468,7 +3498,7 @@ void autotest_tick()
     g_inTick = true;
 
     if (g_godMode) {
-        for (Object* who : { obj_dude, coopnet_get_companion() }) {
+        for (Object* who : { obj_dude, autotest_any_companion() }) {
             if (who != NULL && who->data.critter.hp > 0 && who->data.critter.hp < 30) {
                 who->data.critter.hp = 30;
             }
