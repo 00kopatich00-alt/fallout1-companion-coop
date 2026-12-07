@@ -57,6 +57,7 @@ int main_menu_settings();
 // Coop: CO-OP on the main menu: 0 host a new game, 1 host a save, 2 join, 3 a server's world, 4 switch the
 // version (original / Fixt), -1 Back; then how friends connect (mainmenu.cc).
 int main_menu_coop();
+int main_menu_coop_pick_version(bool fixtNow);
 // Coop: after a shared game over -- 1 continue with friends (host: newest save; friend: join again), 0 menu.
 int main_menu_coop_continue(bool host, long ageSeconds);
 // Coop: PLAY GAME: *version in (running now) and out (0 original, 1 Fixt); returns 0 new game, 1 load, 2 the

@@ -178,6 +178,10 @@ int gnw_main(int argc, char** argv)
     bool coopQuickContinue = false;
     bool coopQuickJoin = false;
     int coopContinueHostType = 0;
+    // Coop: hosting in the other Fallout: the game rebuilds first, then goes on with this host choice (0 new
+    // game, 1 a save) and way of connecting -- no second trip through the menus.
+    int coopResumeChoice = -1;
+    int coopResumeConnection = 0;
     // Asked once the death scene is over and the menu is back: only for a co-op game that ended in a death.
     auto offerCoopContinue = [&](CoopRole role, bool died) {
         if (!died || (autotest_active() && !autotest_continue_menu())) {
@@ -520,14 +524,45 @@ int gnw_main(int argc, char** argv)
             }
             if (mainMenuRc == MAIN_MENU_COOP && !coopQuickJoin) {
                 mouse_show();
-                int coopChoice = main_menu_coop();
-                if (coopChoice == 4) {
-                    // The version row: the other Fallout, then the co-op menu again.
-                    mouse_hide();
-                    switchVersion(!game_fixt_version, MAIN_MENU_COOP);
-                    continue;
+                int coopChoice;
+                int connection = 0;
+                if (coopResumeChoice != -1) {
+                    // Back from the switch to the Fallout picked for hosting.
+                    coopChoice = coopResumeChoice;
+                    connection = coopResumeConnection;
+                    coopResumeChoice = -1;
+                } else {
+                    coopChoice = main_menu_coop();
+                    if (coopChoice == 0 || coopChoice == 1) {
+                        // Which Fallout the friends will play: asked every time, so nobody hosts the other one by accident.
+                        int version = main_menu_coop_pick_version(game_fixt_version);
+                        if (version == -1) {
+                            mouse_hide();
+                            continue;
+                        }
+                        connection = main_menu_coop_connection();
+                        if (connection == -1) {
+                            mouse_hide();
+                            continue;
+                        }
+                        if ((version == 1) != game_fixt_version) {
+                            FILE* fixtProbe = version == 1 ? compat_fopen("DATA_FIXT\\TEXT\\ENGLISH\\GAME\\MISC.MSG", "rb") : NULL;
+                            if (version == 1 && fixtProbe == NULL) {
+                                main_menu_no_fixt_data();
+                                mouse_hide();
+                                continue;
+                            }
+                            if (fixtProbe != NULL) {
+                                fclose(fixtProbe);
+                            }
+                            mouse_hide();
+                            coopResumeChoice = coopChoice;
+                            coopResumeConnection = connection;
+                            switchVersion(version == 1, MAIN_MENU_COOP);
+                            continue;
+                        }
+                    }
                 }
-                int connection = coopChoice == 0 || coopChoice == 1 ? main_menu_coop_connection() : 0;
                 mouse_hide();
                 if (coopChoice == -1 || connection == -1) {
                     continue;

@@ -10968,7 +10968,7 @@ static void coopnet_poll_client()
                 }
                 if (ack.accepted != 0) {
                     g_coopClientRetrying = false;
-                    coopnet_status(COOP_STATUS_GOOD, "Connected to the host!");
+                    coopnet_status(COOP_STATUS_GOOD, "%s", coopnet_tr(game_fixt_version ? "Connected to the host! The game: Fallout Fixt." : "Connected to the host! The game: the original Fallout."));
                     g_coopCompanion = coopnet_find_or_spawn_companion(ack.companionPid, ack.companionTile, ack.companionElevation);
                     g_coopConnState = CoopConnState::Connected;
                     g_coopLastRecvTimeMs = coopnet_now_ms();
@@ -14529,6 +14529,12 @@ void coopnet_open_menu()
                 snprintf(title, sizeof(title), "CO-OP");
             }
             text_to_buf(buf + W * pad + pad, title, W - pad, W, colWhite);
+            // Which Fallout this game is (the host's: a friend is switched to it).
+            {
+                const char* version = game_fixt_version ? coopnet_tr("GAME: FALLOUT FIXT") : coopnet_tr("GAME: ORIGINAL");
+                int versionWidth = text_width(version);
+                text_to_buf(buf + W * pad + W - pad - versionWidth, version, versionWidth + 1, W, game_fixt_version ? colGreen : colYellow);
+            }
 
             // Tabs.
             char tab0[64];
@@ -14632,6 +14638,9 @@ void coopnet_open_menu()
                     char colorLine[120];
                     snprintf(colorLine, sizeof(colorLine), coopnet_tr("YOUR NAME COLOUR: %s      (N: change)"), coopnet_name_color_name(coopnet_my_name_color()));
                     coopnet_menu_push_line(header, colorLine, colWhite);
+                    if (!game_fixt_version) {
+                        coopnet_menu_wrap(coopnet_tr("This is the ORIGINAL Fallout: hero looks, game modes and improvements are in Fallout Fixt (main menu > CO-OP > HOST, pick FALLOUT FIXT)."), textWidthMax, colYellow, header);
+                    }
                 } else {
                     char line[160];
                     bool cursorOn = (blinkPhase % 2) == 0;
