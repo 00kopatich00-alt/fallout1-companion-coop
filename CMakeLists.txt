@@ -47,6 +47,8 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/game/amutex.h"
     "src/game/anim.cc"
     "src/game/anim.h"
+    "src/game/arena.cc"
+    "src/game/arena.h"
     "src/game/art.cc"
     "src/game/art.h"
     "src/game/automap.cc"

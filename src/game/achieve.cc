@@ -1,4 +1,5 @@
 #include "game/achieve.h"
+#include "game/arena.h"
 #include "platform_compat.h"
 
 #include <stdio.h>
@@ -217,6 +218,10 @@ static void achieve_popup(const Achievement& achievement)
 
 void achieve_unlock(const char* id)
 {
+    // Coop: the test arena (arena.h) earns nothing -- its kills and fights are not the game's.
+    if (arena_mode() != ARENA_NONE) {
+        return;
+    }
     achieve_load();
     if (achieve_unlocked.count(id) != 0) {
         return;

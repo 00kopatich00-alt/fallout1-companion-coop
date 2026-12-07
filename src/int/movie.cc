@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include <vector>
+
 #include <SDL.h>
 
 #include "game/gconfig.h"
@@ -246,6 +248,65 @@ static bool movieRead(void* handle, void* buf, int count)
     return db_fread(buf, 1, count, reinterpret_cast<DB_FILE*>(handle)) == count;
 }
 
+// Coop: cutscenes on a screen bigger than the movie fill it (the 640x480-era pictures were a small box in the
+// middle). The movie keeps its shape; room is left under it for the subtitles.
+//
+// Two pictures are made from each movie frame: a plain enlarged one in the game's 256-colour screen (what any
+// redraw of the screen shows) and a smooth one -- bicubic (Catmull-Rom) from the movie's own colours -- in
+// the full-colour picture that goes to the monitor. No bigger movie files are needed for it.
+
+// The smooth picture: the movie frame (8-bit, the screen's palette) into the full-colour surface at dest.
+static void movieSmoothScale(SDL_Surface* src, const SDL_Rect& srcRect, SDL_Surface* dst, const SDL_Rect& dest)
+{
+    if (dst == NULL || dst->format->format != SDL_PIXELFORMAT_RGB888 || src->format->palette == NULL) {
+        return;
+    }
+    if (dest.x < 0 || dest.y < 0 || dest.x + dest.w > dst->w || dest.y + dest.h > dst->h) {
+        return;
+    }
+    if (SDL_LockSurface(src) != 0) {
+        return;
+    }
+    if (SDL_LockSurface(dst) == 0) {
+        const unsigned char* from = static_cast<const unsigned char*>(src->pixels) + static_cast<size_t>(srcRect.y) * src->pitch + srcRect.x;
+        uint32_t* to = reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(dst->pixels) + static_cast<size_t>(dest.y) * dst->pitch) + dest.x;
+        svga_bicubic_8to32(from, src->pitch, srcRect.w, srcRect.h, src->format->palette->colors, to, dst->pitch / 4, dest.w, dest.h);
+        // ...and the same frame for the monitor's own resolution (plib/gnw/svga.cc).
+        svga_set_movie_overlay(from, src->pitch, srcRect.w, srcRect.h, src->format->palette->colors, dest);
+        SDL_UnlockSurface(dst);
+    }
+    SDL_UnlockSurface(src);
+}
+
+// The plain enlarged picture in the 256-colour screen (nearest pixel).
+static void movieNearestScale(SDL_Surface* src, const SDL_Rect& srcRect, SDL_Surface* dst, const SDL_Rect& dest)
+{
+    if (SDL_LockSurface(src) != 0) {
+        return;
+    }
+    if (SDL_LockSurface(dst) != 0) {
+        SDL_UnlockSurface(src);
+        return;
+    }
+    for (int y = 0; y < dest.h; y++) {
+        int ty = dest.y + y;
+        if (ty < 0 || ty >= dst->h) {
+            continue;
+        }
+        int sy = srcRect.y + y * srcRect.h / dest.h;
+        const unsigned char* line = static_cast<const unsigned char*>(src->pixels) + static_cast<size_t>(sy) * src->pitch + srcRect.x;
+        unsigned char* out = static_cast<unsigned char*>(dst->pixels) + static_cast<size_t>(ty) * dst->pitch;
+        for (int x = 0; x < dest.w; x++) {
+            int tx = dest.x + x;
+            if (tx >= 0 && tx < dst->w) {
+                out[tx] = line[x * srcRect.w / dest.w];
+            }
+        }
+    }
+    SDL_UnlockSurface(dst);
+    SDL_UnlockSurface(src);
+}
+
 // 0x478464
 static void movie_MVE_ShowFrame(SDL_Surface* surface, int srcWidth, int srcHeight, int srcX, int srcY, int destWidth, int destHeight, int a8, int a9)
 {
@@ -262,6 +323,60 @@ static void movie_MVE_ShowFrame(SDL_Surface* surface, int srcWidth, int srcHeigh
     v15 = winRect.lrx - winRect.ulx + 1;
 
     SDL_Rect destRect;
+
+    // Coop: a centred movie in a window bigger than it is enlarged to fill the window (see movieSmoothScale).
+    const int winW = winRect.lrx - winRect.ulx + 1;
+    const int winH = winRect.lry - winRect.uly + 1;
+    if (!movieScaleFlag && (movieFlags & MOVIE_EXTENDED_FLAG_0x08) != 0 && srcWidth > 0 && srcHeight > 0) {
+        // Room for two lines of subtitles under the picture.
+        const int reserve = (movieFlags & MOVIE_EXTENDED_FLAG_0x10) != 0 ? (text_height() + 4) * 2 + 8 : 0;
+        double scale = static_cast<double>(winW) / srcWidth;
+        double scaleH = static_cast<double>(winH - reserve) / srcHeight;
+        if (scaleH < scale) {
+            scale = scaleH;
+        }
+        if (scale > 1.05) {
+            SDL_Rect dest;
+            dest.w = static_cast<int>(srcWidth * scale);
+            dest.h = static_cast<int>(srcHeight * scale);
+            dest.x = (winW - dest.w) / 2;
+            dest.y = (winH - reserve - dest.h) / 2;
+
+            lastMovieSX = srcX;
+            lastMovieSY = srcY;
+            lastMovieX = dest.x;
+            lastMovieY = dest.y;
+            lastMovieBH = srcHeight;
+            lastMovieBW = srcWidth;
+            lastMovieW = dest.w;
+            lastMovieH = dest.h;
+            gMovieSdlSurface = surface;
+
+            dest.x += winRect.ulx;
+            dest.y += winRect.uly;
+
+            if (movieCaptureFrameFunc != NULL) {
+                if (SDL_LockSurface(surface) == 0) {
+                    movieCaptureFrameFunc(static_cast<unsigned char*>(surface->pixels), srcWidth, srcHeight, surface->pitch, dest.x, dest.y, dest.w, dest.h);
+                    SDL_UnlockSurface(surface);
+                }
+            }
+
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                debug_printf("\nCoop-movie: %dx%d frame enlarged to %dx%d at (%d, %d) on a %dx%d screen\n", srcWidth, srcHeight, dest.w, dest.h, dest.x, dest.y, winW, winH);
+            }
+
+            SDL_SetSurfacePalette(surface, gSdlSurface->format->palette);
+            movieNearestScale(surface, srcRect, gSdlSurface, dest);
+            SDL_BlitSurface(gSdlSurface, NULL, gSdlTextureSurface, NULL);
+            movieSmoothScale(surface, srcRect, gSdlTextureSurface, dest);
+            svga_mark_changed();
+            renderPresent();
+            return;
+        }
+    }
 
     if (movieScaleFlag) {
         if ((movieFlags & MOVIE_EXTENDED_FLAG_0x08) != 0) {
@@ -563,6 +678,7 @@ static void cleanupMovie(int a1)
         subtitleList = next;
     }
 
+    svga_clear_movie_overlay();
     running = 0;
     movieSubRectFlag = 0;
     movieScaleFlag = 0;
@@ -766,7 +882,8 @@ static void doSubtitle()
     }
 
     int v1 = text_height();
-    int v2 = (480 - lastMovieH - lastMovieY - v1) / 2 + lastMovieH + lastMovieY;
+    // (Coop: the window's own height -- a cutscene window can be the whole screen; it was 480.)
+    int v2 = (win_height(GNWWin) - lastMovieH - lastMovieY - v1) / 2 + lastMovieH + lastMovieY;
 
     if (subtitleH + v2 > windowGetYres()) {
         subtitleH = windowGetYres() - v2;

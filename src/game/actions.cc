@@ -1358,7 +1358,8 @@ int action_use_skill_on(Object* a1, Object* a2, int skill)
     switch (skill) {
     case SKILL_FIRST_AID:
     case SKILL_DOCTOR:
-        if (isInCombat()) {
+        // Coop, CO-OP REVIVE: mid-fight only on a downed teammate (the one way to get them up).
+        if (isInCombat() && !coopnet_revive_target(a2)) {
             // NOTE: Uninline.
             return action_use_skill_in_combat_error(a1);
         }

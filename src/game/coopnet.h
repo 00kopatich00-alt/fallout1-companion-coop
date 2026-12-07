@@ -410,6 +410,8 @@ bool coopnet_host_run_companion_steal(Object* thief, Object* target);
 // screen isn't responding to clicks except during the companion's own turn.
 void coopnet_notify_combat_begin();
 void coopnet_notify_combat_end();
+// Continuous turns, host: friends' characters act whenever they have the points (called by the fight's loops).
+void coopnet_ctb_host_tick();
 
 // Host-side only. Call around a combat_display(attack) call (combat.cc,
 // via actions.cc's two call sites) whenever attack->attacker or
@@ -566,6 +568,9 @@ void coopnet_autotest_friend_skill(Object* target, int skill);
 
 // The co-op screen's text in the game's language (Russian from a table, coopnet_tr.cc; English as is).
 const char* coopnet_tr(const char* english);
+// The same, in the language asked for (to tell a friend in theirs); and whether this game is in Russian.
+const char* coopnet_tr_in(const char* english, bool russian);
+bool coopnet_russian();
 
 // Host: the character of the friend on that seat (0..COOP_MAX_FRIENDS-1), NULL when nobody plays it.
 Object* coopnet_host_seat_character(int seat);
@@ -576,6 +581,32 @@ Object* coopnet_host_seat_character(int seat);
 // Healing (First Aid, Doctor, a stimpak) or the end of the fight gets it up again.
 bool coopnet_downed_hold(Object* critter);
 bool coopnet_is_downed(Object* critter);
+// Host: a line in every player's message window (the host's too).
+void coopnet_say_all(const char* text);
+// Every combat round (combat_sequence): a downed player bleeds out (CO-OP REVIVE).
+void coopnet_combat_round();
+// First Aid / Doctor just healed `critter` (skill.cc): with CO-OP REVIVE that is what gets a downed player up.
+void coopnet_skill_healed(Object* critter);
+// CO-OP REVIVE: `critter` is a downed player First Aid / Doctor may tend mid-fight.
+bool coopnet_revive_target(Object* critter);
+// Host: the same line in both languages -- every player reads it in the language of their own game.
+void coopnet_say_all2(const char* english, const char* russian);
+// Names over the players' heads: the colour (colorTable index; -1 not a player), whether the team fight colours
+// them, this player's own pick, a colour's name; the host sends the table again at once.
+int coopnet_name_label_color(Object* obj);
+bool coopnet_team_labels();
+int coopnet_my_name_color();
+void coopnet_set_my_name_color(int color);
+// A downed player's body lies down (now if it is idle, else once its animations are over).
+void coopnet_downed_fall(Object* critter);
+const char* coopnet_host_name();
+const char* coopnet_name_color_name(int color);
+void coopnet_names_resend();
+// Host, the arena's team fight: asks a player (the host's own or a friend's character) which team to play in --
+// a panel with TEAM A / TEAM B; the answer comes to arena_pvp_choose_team.
+void coopnet_team_offer(Object* body, const char* english, const char* russian, int seconds);
+// Host: every team-choice panel still open goes away (a round starts).
+void coopnet_team_offer_close_all();
 void coopnet_mark_dialogue_client_initiated(Object* npc);
 bool coopnet_on_client_dialogue_key(int keyCode);
 bool coopnet_dialogue_driven_by_client();

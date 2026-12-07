@@ -1,4 +1,5 @@
 #include "game/combatai.h"
+#include "game/arena.h"
 #include "game/coopserver.h"
 #include "game/gamemode.h"
 
@@ -321,7 +322,8 @@ static AiPacket* ai_cap(Object* obj)
         if (packet_num == cap[index].packet_num) {
             // Coop: game mode HARDCORE -- anyone not on the player's side never runs and fights all out
             // (Fixt's "Fearless" AI: min_to_hit and min_hp 0, nothing hurts too much, aggression 100).
-            if (game_mode_hardcore() && obj->data.critter.combat.team != 0) {
+            // (The test arena's bot too: a test fight is fought to the end.)
+            if ((game_mode_hardcore() || arena_mode() != ARENA_NONE) && obj->data.critter.combat.team != 0) {
                 static std::vector<AiPacket> fearless;
                 if (static_cast<int>(fearless.size()) != num_caps) {
                     fearless.assign(cap, cap + num_caps);

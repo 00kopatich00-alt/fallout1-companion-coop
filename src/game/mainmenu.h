@@ -25,6 +25,13 @@ typedef enum MainMenuOption {
     // credits) on the main menu.
     MAIN_MENU_PLAY,
     MAIN_MENU_EXTRAS,
+    // EXTRAS > ARENA (arena.h): the player against a bot, in one of the test combat modes.
+    MAIN_MENU_ARENA_TURBO,
+    MAIN_MENU_ARENA_CTB,
+    MAIN_MENU_ARENA_PVP_TURBO,
+    MAIN_MENU_ARENA_PVP_CTB,
+    MAIN_MENU_ARENA_KOTH_TURBO,
+    MAIN_MENU_ARENA_KOTH_CTB,
 } MainMenuOption;
 
 extern bool in_main_menu;

@@ -405,7 +405,7 @@ static PreferenceDescription btndat[PREF_COUNT] = {
     { 2, 0, 299, 271, 0, 0, { 209, 219, 0, 0 }, 0, GAME_CONFIG_RUNNING_KEY, 0, 0, &prf_running },
     { 2, 0, 299, 338, 0, 0, { 202, 201, 0, 0 }, 0, GAME_CONFIG_SUBTITLES_KEY, 0, 0, &subtitles },
     { 2, 0, 299, 404, 0, 0, { 202, 201, 0, 0 }, 0, GAME_CONFIG_ITEM_HIGHLIGHT_KEY, 0, 0, &item_highlight },
-    { 2, 0, 374, 50, 0, 0, { 207, 210, 0, 0 }, 0, GAME_CONFIG_COMBAT_SPEED_KEY, 0.0, 50.0, &combat_speed },
+    { 3, 0, 374, 50, 0, 0, { 207, 210, 210, 0 }, 0, GAME_CONFIG_COMBAT_SPEED_KEY, 0.0, 100.0, &combat_speed },
     { 3, 0, 374, 125, 0, 0, { 217, 209, 218, 0 }, 0, GAME_CONFIG_TEXT_BASE_DELAY_KEY, 1.0, 6.0, NULL },
     { 4, 0, 374, 196, 0, 0, { 202, 221, 209, 222 }, 0, GAME_CONFIG_MASTER_VOLUME_KEY, 0, 32767.0, &master_volume },
     { 4, 0, 374, 247, 0, 0, { 202, 221, 209, 222 }, 0, GAME_CONFIG_MUSIC_VOLUME_KEY, 0, 32767.0, &music_volume },
@@ -414,6 +414,19 @@ static PreferenceDescription btndat[PREF_COUNT] = {
     { 2, 0, 374, 400, 0, 0, { 207, 223, 0, 0 }, 0, GAME_CONFIG_BRIGHTNESS_KEY, 1.0, 1.17999267578125, NULL },
     { 2, 0, 374, 451, 0, 0, { 207, 218, 0, 0 }, 0, GAME_CONFIG_MOUSE_SENSITIVITY_KEY, 1.0, 2.5, NULL },
 };
+
+// Coop: COMBAT SPEED reaches past the game's FASTEST (now the slider's middle) into TURBO: every combat animation
+// and pause faster (anim.cc compute_tpf). Its third label is the mod's own.
+static const char* options_slider_label(PreferenceDescription* meta, int optionIndex)
+{
+    if (meta == &btndat[PREF_COMBAT_SPEED] && optionIndex == 2) {
+        char* language = NULL;
+        bool russian = config_get_string(&game_config, GAME_CONFIG_SYSTEM_KEY, GAME_CONFIG_LANGUAGE_KEY, &language)
+            && language != NULL && compat_stricmp(language, "russian") == 0;
+        return russian ? "\xD2\xF3\xF0\xE1\xEE" : "Turbo";
+    }
+    return getmsg(&optn_msgfl, &optnmesg, meta->labelIds[optionIndex]);
+}
 
 // 0x481328
 int do_options()
@@ -1450,7 +1463,7 @@ static void DoThing(int eventCode)
                 buf_to_buf(prfbmp[PREFERENCES_WINDOW_FRM_BACKGROUND] + off, 240, 24, PREFERENCES_WINDOW_WIDTH, prefbuf + off, PREFERENCES_WINDOW_WIDTH);
 
                 for (int optionIndex = 0; optionIndex < meta->valuesCount; optionIndex++) {
-                    const char* str = getmsg(&optn_msgfl, &optnmesg, meta->labelIds[optionIndex]);
+                    const char* str = options_slider_label(meta, optionIndex);
 
                     int x;
                     switch (optionIndex) {
@@ -1625,7 +1638,7 @@ static void UpdateThing(int index)
         case PREF_COMBAT_SPEED:
             if (1) {
                 double value = *meta->valuePtr;
-                value = std::clamp(value, 0.0, 50.0);
+                value = std::clamp(value, 0.0, 100.0);
 
                 int x = (int)((value - meta->minValue) * 219.0 / (meta->maxValue - meta->minValue) + 384.0);
                 trans_buf_to_buf(prfbmp[PREFERENCES_WINDOW_FRM_KNOB_OFF], 21, 12, 21, prefbuf + 640 * meta->knobY + x, 640);
@@ -1695,7 +1708,7 @@ static void UpdateThing(int index)
         }
 
         for (int optionIndex = 0; optionIndex < meta->valuesCount; optionIndex++) {
-            const char* str = getmsg(&optn_msgfl, &optnmesg, meta->labelIds[optionIndex]);
+            const char* str = options_slider_label(meta, optionIndex);
 
             int x;
             switch (optionIndex) {
@@ -2005,7 +2018,7 @@ static void JustUpdate()
     prf_running = std::clamp(prf_running, 0, 1);
     subtitles = std::clamp(subtitles, 0, 1);
     item_highlight = std::clamp(item_highlight, 0, 1);
-    combat_speed = std::clamp(combat_speed, 0, 50);
+    combat_speed = std::clamp(combat_speed, 0, 100);
     player_speedup = std::clamp(player_speedup, 0, 1);
     text_delay = std::clamp(text_delay, 1.0, 6.0);
     master_volume = std::clamp(master_volume, 0, VOLUME_MAX);

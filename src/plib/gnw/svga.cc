@@ -10,6 +10,7 @@
 
 #include "game/coop_autotest.h"
 #include "game/coopnet.h"
+#include "plib/gnw/debug.h"
 #include "plib/gnw/gnw.h"
 #include "plib/gnw/gpu_fx.h"
 #include "plib/gnw/grbuf.h"
@@ -861,6 +862,214 @@ void svga_set_present_filter(SvgaPresentFilter* filter)
     gPresentFilter = filter;
 }
 
+// ---- Coop: smooth cutscenes at the monitor's resolution ----
+
+namespace {
+
+struct BicubicTap {
+    int index[4];
+    int weight[4]; // sum 1024
+};
+
+void bicubicTaps(std::vector<BicubicTap>& taps, int srcSize, int destSize)
+{
+    taps.resize(destSize);
+    for (int d = 0; d < destSize; d++) {
+        double pos = (d + 0.5) * srcSize / destSize - 0.5;
+        int base = static_cast<int>(pos >= 0 ? pos : pos - 1.0);
+        double t = pos - base;
+        double w[4];
+        w[0] = ((-0.5 * t + 1.0) * t - 0.5) * t;
+        w[1] = (1.5 * t - 2.5) * t * t + 1.0;
+        w[2] = ((-1.5 * t + 2.0) * t + 0.5) * t;
+        w[3] = (0.5 * t - 0.5) * t * t;
+        int sum = 0;
+        for (int k = 0; k < 4; k++) {
+            int i = base - 1 + k;
+            taps[d].index[k] = i < 0 ? 0 : (i >= srcSize ? srcSize - 1 : i);
+            taps[d].weight[k] = static_cast<int>(w[k] * 1024.0 + (w[k] >= 0 ? 0.5 : -0.5));
+            sum += taps[d].weight[k];
+        }
+        taps[d].weight[1] += 1024 - sum;
+    }
+}
+
+struct MovieOverlay {
+    bool active = false;
+    bool dirty = false;
+    std::vector<unsigned char> pixels;
+    int width = 0;
+    int height = 0;
+    SDL_Color colors[256];
+    SDL_Rect rect = { 0, 0, 0, 0 };
+    SDL_Texture* texture = NULL;
+    int textureWidth = 0;
+    int textureHeight = 0;
+    std::vector<uint32_t> scaled;
+};
+
+MovieOverlay gMovieOverlay;
+
+} // namespace
+
+void svga_bicubic_8to32(const unsigned char* src, int srcPitch, int srcWidth, int srcHeight, const SDL_Color* colors,
+    uint32_t* dst, int dstPitchPixels, int dstWidth, int dstHeight)
+{
+    if (srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0) {
+        return;
+    }
+    static std::vector<BicubicTap> tapsX;
+    static std::vector<BicubicTap> tapsY;
+    static std::vector<int> rows; // each source row widened: R, G, B (x1024) per target column
+    bicubicTaps(tapsX, srcWidth, dstWidth);
+    bicubicTaps(tapsY, srcHeight, dstHeight);
+    rows.resize(static_cast<size_t>(srcHeight) * dstWidth * 3);
+
+    for (int y = 0; y < srcHeight; y++) {
+        const unsigned char* line = src + static_cast<size_t>(y) * srcPitch;
+        int* out = rows.data() + static_cast<size_t>(y) * dstWidth * 3;
+        for (int x = 0; x < dstWidth; x++) {
+            const BicubicTap& tap = tapsX[x];
+            int r = 0;
+            int g = 0;
+            int b = 0;
+            for (int k = 0; k < 4; k++) {
+                const SDL_Color& c = colors[line[tap.index[k]]];
+                r += c.r * tap.weight[k];
+                g += c.g * tap.weight[k];
+                b += c.b * tap.weight[k];
+            }
+            out[x * 3] = r;
+            out[x * 3 + 1] = g;
+            out[x * 3 + 2] = b;
+        }
+    }
+
+    const size_t rowSize = static_cast<size_t>(dstWidth) * 3;
+    for (int y = 0; y < dstHeight; y++) {
+        const BicubicTap& tap = tapsY[y];
+        const int* r0 = rows.data() + tap.index[0] * rowSize;
+        const int* r1 = rows.data() + tap.index[1] * rowSize;
+        const int* r2 = rows.data() + tap.index[2] * rowSize;
+        const int* r3 = rows.data() + tap.index[3] * rowSize;
+        const int w0 = tap.weight[0];
+        const int w1 = tap.weight[1];
+        const int w2 = tap.weight[2];
+        const int w3 = tap.weight[3];
+        uint32_t* out = dst + static_cast<size_t>(y) * dstPitchPixels;
+        for (int x = 0; x < dstWidth; x++) {
+            uint32_t pixel = 0;
+            for (int ch = 0; ch < 3; ch++) {
+                const int i = x * 3 + ch;
+                long long v = static_cast<long long>(r0[i]) * w0 + static_cast<long long>(r1[i]) * w1
+                    + static_cast<long long>(r2[i]) * w2 + static_cast<long long>(r3[i]) * w3;
+                int c = static_cast<int>((v + (1 << 19)) >> 20);
+                c = c < 0 ? 0 : (c > 255 ? 255 : c);
+                pixel = (pixel << 8) | static_cast<uint32_t>(c);
+            }
+            out[x] = pixel;
+        }
+    }
+}
+
+void svga_set_movie_overlay(const unsigned char* pixels, int pitch, int width, int height, const SDL_Color* colors, const SDL_Rect& rect)
+{
+    MovieOverlay& o = gMovieOverlay;
+    o.pixels.resize(static_cast<size_t>(width) * height);
+    for (int y = 0; y < height; y++) {
+        memcpy(o.pixels.data() + static_cast<size_t>(y) * width, pixels + static_cast<size_t>(y) * pitch, width);
+    }
+    o.width = width;
+    o.height = height;
+    memcpy(o.colors, colors, sizeof(o.colors));
+    o.rect = rect;
+    o.active = true;
+    o.dirty = true;
+}
+
+bool svga_save_movie_overlay(const char* path)
+{
+    MovieOverlay& o = gMovieOverlay;
+    if (!o.active || o.scaled.empty() || o.textureWidth <= 0) {
+        return false;
+    }
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(o.scaled.data(), o.textureWidth, o.textureHeight, 32, o.textureWidth * 4, SDL_PIXELFORMAT_RGB888);
+    if (surface == NULL) {
+        return false;
+    }
+    bool saved = SDL_SaveBMP(surface, path) == 0;
+    SDL_FreeSurface(surface);
+    return saved;
+}
+
+void svga_clear_movie_overlay()
+{
+    MovieOverlay& o = gMovieOverlay;
+    if (!o.active) {
+        return;
+    }
+    o.active = false;
+    o.pixels.clear();
+    o.scaled.clear();
+    o.scaled.shrink_to_fit();
+    if (o.texture != NULL) {
+        SDL_DestroyTexture(o.texture);
+        o.texture = NULL;
+    }
+    // The filters make their picture again from the next frame on.
+    gUpscaledValid = false;
+    gGeneration++;
+}
+
+// While a cutscene plays: the screen as it is (black, the subtitles), then the movie frame enlarged to the
+// monitor's own pixels -- no graphics filter (they are made for the game's pixel art) and no 2x picture.
+static bool svga_present_movie_overlay()
+{
+    MovieOverlay& o = gMovieOverlay;
+    if (!o.active || o.width <= 0 || o.height <= 0 || o.rect.w <= 0 || o.rect.h <= 0) {
+        return false;
+    }
+
+    int outputWidth = 0;
+    int outputHeight = 0;
+    if (SDL_GetRendererOutputSize(gSdlRenderer, &outputWidth, &outputHeight) != 0 || outputWidth <= 0 || outputHeight <= 0) {
+        return false;
+    }
+    // The renderer fits the game's screen into the window keeping its shape: that many monitor pixels a game pixel.
+    double scale = std::min(static_cast<double>(outputWidth) / screenGetWidth(), static_cast<double>(outputHeight) / screenGetHeight());
+    int width = std::max(1, static_cast<int>(o.rect.w * scale + 0.5));
+    int height = std::max(1, static_cast<int>(o.rect.h * scale + 0.5));
+
+    if (o.texture == NULL || o.textureWidth != width || o.textureHeight != height) {
+        if (o.texture != NULL) {
+            SDL_DestroyTexture(o.texture);
+        }
+        o.texture = SDL_CreateTexture(gSdlRenderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, width, height);
+        if (o.texture == NULL) {
+            return false;
+        }
+        SDL_SetTextureScaleMode(o.texture, SDL_ScaleModeLinear);
+        o.textureWidth = width;
+        o.textureHeight = height;
+        o.dirty = true;
+        debug_printf("\nCoop-movie: shown at %dx%d monitor pixels (%dx%d frame)\n", width, height, o.width, o.height);
+    }
+    if (o.dirty) {
+        o.scaled.resize(static_cast<size_t>(width) * height);
+        svga_bicubic_8to32(o.pixels.data(), o.width, o.width, o.height, o.colors, o.scaled.data(), width, width, height);
+        SDL_UpdateTexture(o.texture, NULL, o.scaled.data(), width * 4);
+        o.dirty = false;
+    }
+
+    SDL_UpdateTexture(gSdlTexture, NULL, gSdlTextureSurface->pixels, gSdlTextureSurface->pitch);
+    SDL_RenderClear(gSdlRenderer);
+    SDL_RenderCopy(gSdlRenderer, gSdlTexture, NULL, NULL);
+    SDL_RenderCopy(gSdlRenderer, o.texture, NULL, &o.rect);
+    drawFpsOverlaySdl();
+    SDL_RenderPresent(gSdlRenderer);
+    return true;
+}
+
 void renderPresent()
 {
     gFramesPresented++;
@@ -869,6 +1078,10 @@ void renderPresent()
     coopnet_remote_screen_frame_hook();
 
     fpsFrame();
+
+    if (svga_present_movie_overlay()) {
+        return;
+    }
 
     const void* presentPixels = gSdlTextureSurface->pixels;
     int presentPitch = gSdlTextureSurface->pitch;

@@ -7,7 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
+#include <map>
+
 #include "game/actions.h"
+#include "game/arena.h"
 #include "game/anim.h"
 #include "game/art.h"
 #include "game/combatai.h"
@@ -1971,7 +1975,8 @@ static void combat_add_noncoms()
 
     for (index = list_com; index < list_com + list_noncom; index++) {
         Object* obj = combat_list[index];
-        if (combatai_want_to_join(obj)) {
+        // Coop: in the arena's team fight every player standing takes part.
+        if (combatai_want_to_join(obj) || (arena_pvp_team(obj) >= 0 && (obj->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0)) {
             obj->data.critter.combat.maneuver = CRITTER_MANEUVER_NONE;
 
             Object** objectPtr1 = &(combat_list[index]);
@@ -2092,6 +2097,8 @@ static void combat_sequence_init(Object* a1, Object* a2)
 // 0x420440
 static void combat_sequence()
 {
+    arena_pvp_combat_round();
+    coopnet_combat_round();
     combat_add_noncoms();
 
     int count = list_com;
@@ -2197,10 +2204,193 @@ void combat_turn_run()
     }
 }
 
+// Coop: CONTINUOUS TURN-BASED (the arena's mode, arena.h). The fight still goes in rounds -- the game's own
+// round of 5 seconds, with its knock-outs, game time and sequence -- but nobody waits for a turn: a round is the
+// player's turn and lasts kCtbRoundMs; meanwhile everyone's action points fill up (ctb_fill_ms) and every other
+// fighter acts on its own as soon as it has enough for an attack. The others' own turns do nothing.
+static const unsigned int kCtbRoundMs = 5000;
+static std::map<Object*, double> ctb_fraction;
+static std::map<Object*, unsigned int> ctb_next_act;
+static unsigned int ctb_last_tick = 0;
+static bool ctb_lights_green = false;
+
+static bool combat_ctb()
+{
+    return arena_ctb_active();
+}
+
+// How long one fighter's bar takes to fill: the same for everyone, as the original gives everyone one full turn a
+// round -- what a turn holds is the original's own Maximum Action Points (Agility, Action Boy...). Sequence keeps its
+// original part: who goes first (ctb_begin).
+static const unsigned int kCtbFillMs = 4000;
+
+static unsigned int ctb_fill_ms(Object* critter)
+{
+    (void)critter;
+    return kCtbFillMs;
+}
+
+// A new fight: the original's first-round order (combat_sequence_init: the one who started it, then by Sequence)
+// becomes how full each bar starts -- the first full, down to half for the last.
+static void ctb_begin()
+{
+    ctb_fraction.clear();
+    ctb_next_act.clear();
+    ctb_lights_green = false;
+    ctb_last_tick = get_time();
+    for (int index = 0; index < list_com; index++) {
+        Object* critter = combat_list[index];
+        int maxAp = stat_level(critter, STAT_MAXIMUM_ACTION_POINTS);
+        int share = list_com > 1 ? 100 - 50 * index / (list_com - 1) : 100;
+        critter->data.critter.combat.ap = maxAp * share / 100;
+        ctb_next_act[critter] = ctb_last_tick + 600;
+        debug_printf("\nCoop-ctb: %s: %d AP, a full bar in %u ms (Sequence %d)\n", critter_name(critter), maxAp,
+            ctb_fill_ms(critter), stat_level(critter, STAT_SEQUENCE));
+    }
+    debug_printf("\nCoop-ctb: fight starts, %d fighters\n", list_com);
+}
+
+// Everyone's action points fill up with the time gone by (never past the maximum).
+static void ctb_regen()
+{
+    unsigned int now = get_time();
+    unsigned int elapsed = now - ctb_last_tick;
+    ctb_last_tick = now;
+    if (elapsed > 500) {
+        elapsed = 500; // after a pause (a menu, the inventory): no burst of points
+    }
+    for (int index = 0; index < list_com; index++) {
+        Object* critter = combat_list[index];
+        if ((critter->data.critter.combat.results & DAM_DEAD) != 0) {
+            continue;
+        }
+        int maxAp = stat_level(critter, STAT_MAXIMUM_ACTION_POINTS);
+        if (ctb_next_act.find(critter) == ctb_next_act.end()) {
+            // Joined the fight after it began (a friend's character, a bystander): starts like the others did.
+            critter->data.critter.combat.ap = critter == obj_dude || coopnet_is_friend_character(critter) ? maxAp : maxAp / 2;
+            ctb_next_act[critter] = now + 600;
+            debug_printf("\nCoop-ctb: %s joins the fight with %d AP\n", critter_name(critter), critter->data.critter.combat.ap);
+            continue;
+        }
+        if (critter->data.critter.combat.ap >= maxAp) {
+            critter->data.critter.combat.ap = maxAp;
+            ctb_fraction[critter] = 0.0;
+            continue;
+        }
+        double& fraction = ctb_fraction[critter];
+        fraction += maxAp * static_cast<double>(elapsed) / ctb_fill_ms(critter);
+        int whole = static_cast<int>(fraction);
+        if (whole > 0) {
+            fraction -= whole;
+            critter->data.critter.combat.ap = std::min(maxAp, critter->data.critter.combat.ap + whole);
+            if (critter == obj_dude) {
+                intface_update_move_points(obj_dude->data.critter.combat.ap, combat_free_move);
+            }
+        }
+    }
+}
+
+// One other fighter that has the points for an attack acts now (its AI, with what it has); one per call.
+// inScreen: the player is in a screen of their own (the inventory) -- the interface is left as it is.
+static void ctb_others_act(bool inScreen = false)
+{
+    unsigned int now = get_time();
+    for (int index = 0; index < list_com; index++) {
+        Object* critter = combat_list[index];
+        if (critter == obj_dude || coopnet_is_friend_character(critter) || (critter->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) != 0) {
+            continue; // the players act themselves
+        }
+        if (now < ctb_next_act[critter]) {
+            continue;
+        }
+        Object* weapon = inven_right_hand(critter);
+        int need = weapon != NULL ? item_w_mp_cost(critter, HIT_MODE_RIGHT_WEAPON_PRIMARY, false) : 3;
+        need = std::max(1, std::min(need, stat_level(critter, STAT_MAXIMUM_ACTION_POINTS)));
+        if (critter->data.critter.combat.ap < need) {
+            continue;
+        }
+        if ((critter->data.critter.combat.results & DAM_LOSE_TURN) != 0) {
+            critter->data.critter.combat.results &= ~DAM_LOSE_TURN;
+            ctb_next_act[critter] = now + 1500;
+            continue;
+        }
+
+        int apBefore = critter->data.critter.combat.ap;
+        if (!inScreen) {
+            game_ui_disable(1);
+        }
+        combat_turn_obj = critter;
+        combat_ctd_init(&main_ctd, critter, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
+        if (critter_is_prone(critter)) {
+            combat_standup(critter);
+        }
+        combat_ai(critter, NULL);
+        combat_turn_run();
+        while (anim_busy(critter)) {
+            sharedFpsLimiter.mark();
+            process_bk();
+            renderPresent();
+            sharedFpsLimiter.throttle();
+        }
+        combat_turn_obj = obj_dude;
+        combat_ctd_init(&main_ctd, obj_dude, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
+        if (!inScreen && (obj_dude->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0) {
+            game_ui_enable();
+            gmouse_3d_refresh();
+        }
+        debug_printf("\nCoop-ctb: %s acted (%d -> %d AP)\n", critter_name(critter), apBefore, critter->data.critter.combat.ap);
+        // Nothing done (out of reach, nothing to do): it tries again a little later, not every frame.
+        ctb_next_act[critter] = get_time() + (critter->data.critter.combat.ap == apBefore ? 800 : 250);
+        ctb_last_tick = get_time();
+        return;
+    }
+}
+
+// Continuous turns while the player is in the inventory: time doesn't stop there -- the points keep filling and the
+// others keep acting. Returns false when the screen must close (the player is down, the fight is over).
+bool combat_ctb_screen_tick()
+{
+    if (!isInCombat() || !combat_ctb() || combat_party_player != NULL) {
+        return true;
+    }
+    ctb_regen();
+    coopnet_ctb_host_tick();
+    if (combat_turn_running == 0) {
+        ctb_others_act(true);
+    }
+    return (obj_dude->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0 && !combat_should_end();
+}
+
+// The player can't act (knocked out, lost the turn): the round still runs for the others.
+static void ctb_watch_round()
+{
+    unsigned int start = get_time();
+    while (elapsed_time(start) < kCtbRoundMs) {
+        sharedFpsLimiter.mark();
+        process_bk();
+        if (game_user_wants_to_quit != 0 || combat_end_due_to_load != 0 || combat_should_end()
+            || (obj_dude->data.critter.combat.results & DAM_DEAD) != 0) {
+            break;
+        }
+        ctb_regen();
+        coopnet_ctb_host_tick();
+        if (combat_turn_running == 0) {
+            ctb_others_act();
+        }
+        renderPresent();
+        sharedFpsLimiter.throttle();
+    }
+}
+
 // 0x4206B0
 static int combat_input()
 {
     int input;
+    const bool ctb = combat_ctb() && combat_party_player == NULL;
+    unsigned int ctbRoundStart = get_time();
+    if (ctb) {
+        ctb_last_tick = ctbRoundStart;
+    }
 
     while ((combat_state & COMBAT_STATE_0x02) != 0) {
         sharedFpsLimiter.mark();
@@ -2215,7 +2405,21 @@ static int combat_input()
             break;
         }
 
-        if (obj_dude->data.critter.combat.ap <= 0 && combat_free_move <= 0) {
+        if (ctb) {
+            // Continuous: the turn is the round; the points fill up, the others act between the player's moves.
+            if (combat_should_end()) {
+                break;
+            }
+            bool idle = combat_turn_running == 0 && !anim_busy(obj_dude);
+            if (idle && elapsed_time(ctbRoundStart) >= kCtbRoundMs) {
+                break;
+            }
+            ctb_regen();
+            coopnet_ctb_host_tick();
+            if (idle) {
+                ctb_others_act();
+            }
+        } else if (obj_dude->data.critter.combat.ap <= 0 && combat_free_move <= 0) {
             break;
         }
 
@@ -2230,7 +2434,11 @@ static int combat_input()
         input = get_input();
 
         if (input == KEY_SPACE) {
-            break;
+            if (!ctb) {
+                break;
+            }
+            // Continuous: there is no turn to end.
+            input = -1;
         }
 
         if (input == KEY_RETURN) {
@@ -2279,6 +2487,20 @@ static int combat_turn(Object* a1, bool a2)
     debug_printf("\nCoop-turn: %s (pid %d id %d)%s\n", critter_name(a1), a1->pid, a1->id, a1 == obj_dude ? " = the player" : "");
     combat_turn_obj = a1;
 
+    // Coop: continuous turn-based -- the others act during the player's round (ctb_others_act), not in turns of
+    // their own; a knocked-out player watches the round go by -- and so does a server's invisible observer (the
+    // friends play the fight meanwhile).
+    if (combat_ctb() && combat_party_player == NULL) {
+        if (a1 != obj_dude) {
+            return 0;
+        }
+        if (coopserver_protects(a1)) {
+            combat_ctd_init(&main_ctd, a1, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
+            ctb_watch_round();
+            return 0;
+        }
+    }
+
     // Coop: a server's own character (an invisible observer) has nothing to do in a fight: its turn is over at once.
     if (coopserver_protects(a1)) {
         return 0;
@@ -2286,10 +2508,20 @@ static int combat_turn(Object* a1, bool a2)
 
     combat_ctd_init(&main_ctd, a1, NULL, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
 
+    if (combat_ctb() && combat_party_player == NULL) {
+        if ((a1->data.critter.combat.results & DAM_DEAD) == 0
+            && (a1->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_LOSE_TURN)) != 0) {
+            ctb_watch_round();
+            a1->data.critter.combat.results &= ~DAM_LOSE_TURN;
+            return (obj_dude->data.critter.combat.results & DAM_DEAD) != 0 ? -1 : 0;
+        }
+    }
+
     if ((a1->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_DEAD | DAM_LOSE_TURN)) != 0) {
         a1->data.critter.combat.results &= ~DAM_LOSE_TURN;
     } else {
-        if (!a2) {
+        // (Continuous: the points carry on from the last round, filling up with the time.)
+        if (!a2 && !combat_ctb()) {
             action_points = stat_level(a1, STAT_MAXIMUM_ACTION_POINTS);
             if (gcsd != NULL) {
                 action_points += gcsd->actionPointsBonus;
@@ -2298,7 +2530,10 @@ static int combat_turn(Object* a1, bool a2)
         }
 
         if (a1 == obj_dude) {
-            kb_clear();
+            // (Continuous: keys pressed as the round turns over are not thrown away.)
+            if (!combat_ctb()) {
+                kb_clear();
+            }
             intface_update_ac(true);
             combat_free_move = 2 * perk_level(PERK_BONUS_MOVE);
             intface_update_move_points(obj_dude->data.critter.combat.ap, combat_free_move);
@@ -2344,7 +2579,11 @@ static int combat_turn(Object* a1, bool a2)
                     combat_state |= 0x02;
                 }
 
-                intface_end_buttons_enable();
+                // (Continuous: lit green once for the whole fight, not again with its sound every round.)
+                if (!combat_ctb() || !ctb_lights_green) {
+                    intface_end_buttons_enable();
+                    ctb_lights_green = true;
+                }
 
                 if (combat_highlight != 0) {
                     combat_outline_on();
@@ -2430,7 +2669,11 @@ static int combat_turn(Object* a1, bool a2)
 
         combat_turn_run();
 
-        if (a1 == obj_dude) {
+        // Coop: continuous turn-based -- the round's end is no turn's end: no red lights, turn sound or hourglass
+        // every 5 seconds (it looked as if the turn had gone to the enemy).
+        if (a1 == obj_dude && combat_ctb() && combat_party_player == NULL) {
+            combat_turn_obj = obj_dude;
+        } else if (a1 == obj_dude) {
             game_ui_disable(1);
             gmouse_set_cursor(MOUSE_CURSOR_WAIT_WATCH);
             intface_end_buttons_disable();
@@ -2465,6 +2708,12 @@ static int combat_turn(Object* a1, bool a2)
 // 0x420A54
 static bool combat_should_end()
 {
+    // Coop: the arena's team fight ends when one team has nobody standing (the players are all on "our" side
+    // otherwise, which would end it at once).
+    if (arena_pvp()) {
+        return arena_pvp_combat_over();
+    }
+
     if (list_com <= 1) {
         return true;
     }
@@ -2523,6 +2772,12 @@ void combat(STRUCT_664980* attack)
         return;
     }
 
+    // Coop: the arena's team fight -- fights happen in rounds only (a shot between rounds starts nothing).
+    if (arena_pvp() && !arena_pvp_round_open() && !isInCombat()) {
+        debug_printf("\nCoop-pvp: no fight between rounds\n");
+        return;
+    }
+
     // TEMP DEBUG (companion-only-fight investigation, remove once resolved):
     // logs every call to combat(), the single entry point all fight-start
     // triggers funnel through (player attack key, attack button,
@@ -2569,6 +2824,9 @@ void combat(STRUCT_664980* attack)
 
             gcsd = attack;
             v6 = 0;
+            if (combat_ctb()) {
+                ctb_begin();
+            }
         }
 
         do {
@@ -2979,6 +3237,7 @@ static int compute_attack(Attack* attack)
     distance = obj_dist(attack->attacker, attack->defender);
 
     if (weapon_range < distance) {
+        debug_printf("\nCoop-hit: %s out of range (mode %d, range %d, distance %d)\n", critter_name(attack->attacker), attack->hitMode, weapon_range, distance);
         return -1;
     }
 

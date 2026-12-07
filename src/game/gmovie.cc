@@ -143,26 +143,26 @@ int gmovie_play(int game_movie, int game_movie_flags)
         palette_fade_to(black_palette);
     }
 
+    // Coop: on a screen bigger than the movie the cutscene's window is the whole screen: the movie is enlarged
+    // to fill it (int/movie.cc movie_MVE_ShowFrame), black around it (colour 0: black in the movies' own
+    // palettes; the map stayed there before, in the movie's colours).
     int gameMovieWindowX = (screenGetWidth() - GAME_MOVIE_WINDOW_WIDTH) / 2;
     int gameMovieWindowY = (screenGetHeight() - GAME_MOVIE_WINDOW_HEIGHT) / 2;
-    // Coop: on a screen bigger than the movie, black all around it (the map stayed there, in the movie's colours).
-    int backdrop = -1;
+    int gameMovieWindowWidth = GAME_MOVIE_WINDOW_WIDTH;
+    int gameMovieWindowHeight = GAME_MOVIE_WINDOW_HEIGHT;
     if (screenGetWidth() > GAME_MOVIE_WINDOW_WIDTH || screenGetHeight() > GAME_MOVIE_WINDOW_HEIGHT) {
-        backdrop = win_add(0, 0, screenGetWidth(), screenGetHeight(), 0, WINDOW_MODAL); // colour 0: black in the movies' own palettes
-        if (backdrop != -1) {
-            win_draw(backdrop);
-        }
+        gameMovieWindowX = 0;
+        gameMovieWindowY = 0;
+        gameMovieWindowWidth = screenGetWidth();
+        gameMovieWindowHeight = screenGetHeight();
     }
     int win = win_add(gameMovieWindowX,
         gameMovieWindowY,
-        GAME_MOVIE_WINDOW_WIDTH,
-        GAME_MOVIE_WINDOW_HEIGHT,
+        gameMovieWindowWidth,
+        gameMovieWindowHeight,
         0,
         WINDOW_MODAL);
     if (win == -1) {
-        if (backdrop != -1) {
-            win_delete(backdrop);
-        }
         return -1;
     }
 
@@ -285,9 +285,6 @@ int gmovie_play(int game_movie, int game_movie_flags)
     }
 
     win_delete(win);
-    if (backdrop != -1) {
-        win_delete(backdrop);
-    }
 
     // CE: Destroying a window redraws only content it was covering (centered
     // 640x480). This leads to everything outside this rect to remain black.

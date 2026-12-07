@@ -286,6 +286,8 @@ int critter_adjust_hits(Object* critter, int hp)
             // Coop: a downed player (see coopnet_downed_hold) keeps 1 hit point.
             if (coopnet_downed_hold(critter)) {
                 critter->data.critter.hp = 1;
+                // The body lies down on every PC (at once, or once the blow's own animations are over).
+                coopnet_downed_fall(critter);
                 return 0;
             }
             critter_kill(critter, -1, true);

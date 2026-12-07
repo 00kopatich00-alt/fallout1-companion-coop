@@ -26,6 +26,7 @@
 
 #include "game/actions.h"
 #include "game/anim.h"
+#include "game/arena.h"
 #include "game/game.h"
 #include "game/survival.h"
 #include "game/gdialog.h"
@@ -933,6 +934,47 @@ static bool execute_extra_command2(const std::string& cmd, const std::vector<std
         // looks_anywhere: hero looks outside Fixt too (for the co-op test folders).
         game_mode_looks_anywhere = true;
         check_passed("looks_anywhere");
+    } else if (cmd == "looks_report") {
+        // looks_report: the body art every player character is drawn with on this PC (Coop-looksreport lines).
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER) {
+                continue;
+            }
+            bool player = o == obj_dude || o == coopnet_get_view_companion() || coopnet_is_friend_character(o);
+            if (!player) {
+                continue;
+            }
+            char* name = art_get_name(o->fid);
+            result_line("NOTE looks_report: %s%s -> %s", critter_name(o), o == obj_dude ? " (obj_dude)" : "",
+                name != NULL ? name : "?");
+            debug_printf("\nCoop-looksreport: %s -> %s\n", critter_name(o), name != NULL ? name : "?");
+        }
+        check_passed("looks_report");
+    } else if (cmd == "name_color" && w.size() >= 2) {
+        // name_color <0..6>: this player's name colour, as the F9 menu's N sets it.
+        coopnet_set_my_name_color(atoi(w[1].c_str()));
+        check_passed("name_color");
+    } else if (cmd == "names_report") {
+        // names_report: the colour (colorTable index) of every player's name label on this PC (Coop-namesreport lines).
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            if (FID_TYPE(o->fid) != OBJ_TYPE_CRITTER) {
+                continue;
+            }
+            int color = coopnet_name_label_color(o);
+            if (color < 0) {
+                continue;
+            }
+            const char* who = o == obj_dude && coopnet_get_role() == CoopRole::Client ? coopnet_host_name() : critter_name(o);
+            const char* friendName = coopnet_friend_name(o);
+            if (friendName != NULL) {
+                who = friendName;
+            }
+            result_line("NOTE names_report: %s%s -> %d", who, o == obj_dude ? " (obj_dude)" : "", color);
+            debug_printf("\nCoop-namesreport: %s -> %d\n", who, color);
+            debug_printf("\nCoop-namesdebug: role %d obj %p pid %x dude %p view %p friend %s\n", (int)coopnet_get_role(), (void*)o, o->pid,
+                (void*)obj_dude, (void*)coopnet_get_view_companion(), friendName != NULL ? friendName : "-");
+        }
+        check_passed("names_report");
     } else if (cmd == "look_of" && w.size() >= 3) {
         // look_of <me|friend|host> <yes|no>: whether that character is drawn in a hero look (its art name LK...).
         Object* who = NULL;
@@ -1406,6 +1448,52 @@ static bool execute_extra_command(const std::string& cmd, const std::vector<std:
                 stat_level(who, STAT_AGILITY));
         }
         check_passed("survival " + w[1] + " " + w[2]);
+    } else if (cmd == "first_aid_on" && w.size() >= 2) {
+        // first_aid_on <dude|companion>: the host's character uses First Aid on it (in a fight: CO-OP REVIVE).
+        Object* who = autotest_target(w[1]);
+        int rc = who != NULL ? action_use_skill_on(obj_dude, who, SKILL_FIRST_AID) : -1;
+        if (rc == -1) {
+            result_line("NOTE first_aid_on: refused");
+        } else {
+            check_passed("first_aid_on " + w[1]);
+        }
+    } else if (cmd == "combat_round") {
+        // combat_round: what the end of a combat round does to the downed (CO-OP REVIVE's bleeding out).
+        coopnet_combat_round();
+        check_passed("combat_round");
+    } else if (cmd == "koth_to_hill") {
+        // Host, king of the hill: the player's character steps onto the hill.
+        if (arena_koth_test_to_hill(obj_dude)) {
+            check_passed("koth_to_hill");
+        } else {
+            result_line("FAIL koth_to_hill");
+        }
+    } else if (cmd == "attack_player") {
+        // Host, arena team fight: the player's character attacks the nearest player of the other team.
+        Object* target = NULL;
+        int bestDistance = 1 << 30;
+        int myTeam = arena_pvp_team(obj_dude);
+        for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+            int team = arena_pvp_team(o);
+            if (team < 0 || team == myTeam || critter_is_dead(o)) {
+                continue;
+            }
+            int d = tile_dist(o->tile, obj_dude->tile);
+            if (d < bestDistance) {
+                bestDistance = d;
+                target = o;
+            }
+        }
+        if (target == NULL) {
+            result_line("NOTE attack_player: nobody of the other team");
+        } else {
+            combat_attack_this(target);
+            check_passed("attack_player " + std::string(critter_name(target)));
+        }
+    } else if (cmd == "attack_host") {
+        // Friend: attack the host's character (the arena's team fight).
+        coopnet_on_client_attack(obj_dude);
+        check_passed("attack_host");
     } else if (cmd == "extras" && w.size() >= 2) {
         // extras on: the Fixt-only options (Improvements) can be switched on in this Original-data test.
         game_test_extras = w[1] == "on";
@@ -1490,8 +1578,14 @@ void execute_line(const std::string& rawLine, uint32_t now)
         }
         g_steps.push_back({ hold, STEP_MOUSE_MOVE, x2, y2 });
         g_steps.push_back({ w.size() >= 6 ? hold : 200u, STEP_MOUSE_BUTTONS, 0, 0 });
-    } else if (cmd == "shot" && w.size() >= 2) {
-        if (save_screenshot(w[1])) {
+    } else if ((cmd == "shot" || cmd == "shot_color" || cmd == "shot_movie") && w.size() >= 2) {
+        // (shot_color <name>: the full-colour picture of the game's screen; shot_movie <name>: the cutscene
+        // frame at the monitor's resolution.)
+        std::string colorPath = g_outDir + "/" + w[1] + ".bmp";
+        bool saved = cmd == "shot_color"
+            ? gSdlTextureSurface != NULL && SDL_SaveBMP(gSdlTextureSurface, colorPath.c_str()) == 0
+            : (cmd == "shot_movie" ? svga_save_movie_overlay(colorPath.c_str()) : save_screenshot(w[1]));
+        if (saved) {
             result_line("SHOT %s.bmp", w[1].c_str());
         } else {
             check_failed("screenshot " + w[1] + " could not be saved");

@@ -1,6 +1,8 @@
 #include "game/display.h"
 #include "game/gdialog.h"
 #include "game/map.h"
+#include "game/arena.h"
+#include "game/combat.h"
 #include "game/coopcontent.h"
 #include "game/gamemode.h"
 #include "game/npcs.h"
@@ -480,7 +482,9 @@ bool map_disable_bk_processes()
 // the game's conversation scripts expect.
 bool map_disable_bk_processes_for_screen()
 {
-    if (coopnet_get_role() == CoopRole::None) {
+    // A continuous-turns fight goes on under the screen (the inventory): its blows must still animate to finish.
+    const bool fightGoesOn = isInCombat() && arena_ctb_active();
+    if (coopnet_get_role() == CoopRole::None && !fightGoesOn) {
         return map_disable_bk_processes();
     }
     if (!map_bk_enabled) {

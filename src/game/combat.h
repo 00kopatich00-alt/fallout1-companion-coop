@@ -25,6 +25,7 @@ extern int combat_free_move;
 int combat_init();
 // Coop: true while the player plays a companion's turn (Improvements: party control).
 bool combat_party_controlling();
+bool combat_ctb_screen_tick();
 void combat_reset();
 void combat_exit();
 int find_cid(int start, int cid, Object** critterList, int critterListLength);

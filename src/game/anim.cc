@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
+
+#include "game/arena.h"
 #include "game/art.h"
 #include "game/combat.h"
 #include "game/combat_defs.h"
@@ -3557,15 +3560,19 @@ unsigned int compute_tpf(Object* object, int fid)
     // setting. That made the client's whole fight look slow, and its replayed
     // movement fall behind the host's. A synced fight counts as combat here.
     if (isInCombat() || coopnet_is_client_in_synced_combat()) {
+        int combatSpeed = combat_speed_setting();
         if (FID_ANIM_TYPE(fid) == ANIM_WALK) {
             int playerSpeedup = 0;
             config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_PLAYER_SPEEDUP_KEY, &playerSpeedup);
 
-            if (object != obj_dude || playerSpeedup == 1) {
-                int combatSpeed = 0;
-                config_get_value(&game_config, GAME_CONFIG_PREFERENCES_KEY, GAME_CONFIG_COMBAT_SPEED_KEY, &combatSpeed);
-                fps += combatSpeed;
+            if (object != obj_dude || playerSpeedup == 1 || combatSpeed > 50) {
+                fps += std::min(combatSpeed, 50);
             }
+        }
+        // Coop: TURBO (the slider past the game's FASTEST): every combat animation -- walks, attacks, reloads, hits,
+        // falls -- faster too, up to three times at the far right.
+        if (combatSpeed > 50) {
+            fps = fps * (100 + (combatSpeed - 50) * 4) / 100;
         }
     }
 

@@ -21,6 +21,7 @@
 #include "platform_compat.h"
 #include "plib/gnw/crash_handler.h"
 #include "game/art.h"
+#include "game/arena.h"
 #include "game/coopnet.h"
 #include "game/coopworld.h"
 #include "game/coopserver.h"
@@ -624,6 +625,56 @@ int gnw_main(int argc, char** argv)
                 main_menu_create();
 
                 break;
+            case MAIN_MENU_ARENA_TURBO:
+            case MAIN_MENU_ARENA_CTB:
+            case MAIN_MENU_ARENA_PVP_TURBO:
+            case MAIN_MENU_ARENA_PVP_CTB:
+            case MAIN_MENU_ARENA_KOTH_TURBO:
+            case MAIN_MENU_ARENA_KOTH_CTB: {
+                // Coop: EXTRAS > ARENA (arena.h): pick or make a character, then straight into the desert with a
+                // pistol, a bot coming -- no start screen, no movies. The TEAM FIGHT hosts a co-op game there
+                // (first how friends connect, as for CO-OP > HOST); friends join it as usual.
+                const bool koth = mainMenuRc == MAIN_MENU_ARENA_KOTH_TURBO || mainMenuRc == MAIN_MENU_ARENA_KOTH_CTB;
+                const bool pvp = koth || mainMenuRc == MAIN_MENU_ARENA_PVP_TURBO || mainMenuRc == MAIN_MENU_ARENA_PVP_CTB;
+                const bool ctb = mainMenuRc == MAIN_MENU_ARENA_CTB || mainMenuRc == MAIN_MENU_ARENA_PVP_CTB || mainMenuRc == MAIN_MENU_ARENA_KOTH_CTB;
+                if (pvp) {
+                    mouse_show();
+                    int connection = main_menu_coop_connection();
+                    mouse_hide();
+                    if (connection == -1) {
+                        break;
+                    }
+                    coopnet_set_pending_host(connection);
+                }
+                main_menu_hide(true);
+                main_menu_destroy();
+                if (select_character() == 2) {
+                    game_cheated = false;
+                    cheats_reset();
+                    improve_reset();
+                    arena_begin(ctb ? ARENA_CTB : ARENA_TURBO, pvp, koth);
+                    roll_set_seed(-1);
+                    main_load_new(arena_map_name);
+                    tile_refresh_display();
+                    arena_map_ready();
+                    if (pvp) {
+                        coopnet_host_after_load();
+                    }
+                    main_game_loop();
+                    arena_end();
+                    palette_fade_to(white_palette);
+                    coopnet_end_session();
+                    main_unload_new();
+                    main_reset_system();
+                    if (main_show_death_scene != 0) {
+                        main_death_scene();
+                        main_show_death_scene = 0;
+                    }
+                }
+                coopnet_set_pending_host(0);
+                main_menu_create();
+                break;
+            }
             case MAIN_MENU_EDITOR: {
                 // The map editor: first what to edit (a new empty map, one of yours, a game map), then a
                 // stand-in player on it with editing on; its maps live in DATA\EDITOR, apart from the game's
@@ -965,6 +1016,7 @@ static void main_game_loop()
 
         int keyCode = get_input();
         game_handle_input(keyCode, false);
+        arena_tick();
 
         coopnet_poll();
         ls_autosave_tick();

@@ -50,6 +50,16 @@ unsigned int svga_frame_serial();
 // The screen's picture was changed straight on the surface (a movie frame): the graphics filter makes it again.
 void svga_mark_changed();
 void svga_set_present_filter(SvgaPresentFilter* filter);
+
+// Coop: smooth enlarging (bicubic, Catmull-Rom) of an 8-bit picture with its colours, into 0x00RRGGBB pixels.
+void svga_bicubic_8to32(const unsigned char* src, int srcPitch, int srcWidth, int srcHeight, const SDL_Color* colors,
+    uint32_t* dst, int dstPitchPixels, int dstWidth, int dstHeight);
+// Coop: a cutscene frame shown over the screen at the monitor's own resolution (game rect in screen pixels).
+// Each new frame comes here; clear when the movie ends.
+void svga_set_movie_overlay(const unsigned char* pixels, int pitch, int width, int height, const SDL_Color* colors, const SDL_Rect& rect);
+void svga_clear_movie_overlay();
+// Autotest: the cutscene frame as the monitor gets it (false: no cutscene on screen).
+bool svga_save_movie_overlay(const char* path);
 bool svga_fps_overlay_enabled();
 
 // Frames shown since the last call, as a rate over `elapsedMs` (for the debug log).

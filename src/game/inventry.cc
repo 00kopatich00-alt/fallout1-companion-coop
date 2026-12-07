@@ -510,6 +510,18 @@ void handle_inventory()
             break;
         }
 
+        // Coop: continuous turns -- the fight goes on while the inventory is open.
+        if (inven_dude == obj_dude) {
+            int hpBefore = critter_get_hits(obj_dude);
+            if (!combat_ctb_screen_tick()) {
+                break;
+            }
+            if (critter_get_hits(obj_dude) != hpBefore) {
+                display_stats();
+                win_draw(i_wid);
+            }
+        }
+
         display_body(-1, INVENTORY_WINDOW_TYPE_NORMAL);
 
         if (game_state() == GAME_STATE_5) {

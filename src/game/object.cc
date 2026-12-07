@@ -921,6 +921,11 @@ void obj_render_pre_roof(Rect* rect, int elevation)
 static int obj_friend_name_layout(Object** friends, const char** names, Rect* rects, int max)
 {
     int count = coopnet_friend_characters(friends, max);
+    // The host's character: named on the friends' PCs; in the team fight on the host's too (every name in its
+    // team's colour).
+    if (obj_dude != NULL && count < max && (coopnet_get_role() == CoopRole::Client || coopnet_team_labels())) {
+        friends[count++] = obj_dude;
+    }
     int oldFont = text_curr();
     text_font(101);
     int height = text_height() + 2;
@@ -928,7 +933,9 @@ static int obj_friend_name_layout(Object** friends, const char** names, Rect* re
         height = 20;
     }
     for (int index = 0; index < count; index++) {
-        const char* name = coopnet_friend_name(friends[index]);
+        const char* name = friends[index] == obj_dude
+            ? (coopnet_get_role() == CoopRole::Client ? coopnet_host_name() : critter_name(obj_dude))
+            : coopnet_friend_name(friends[index]);
         names[index] = name != NULL ? name : "";
         int width = text_width(names[index]) + 2;
         if (width > 256) {
@@ -1024,7 +1031,8 @@ static void obj_render_friend_names(Rect* rect, int elevation)
         int width = labelRect.lrx - labelRect.ulx + 1;
         int height = labelRect.lry - labelRect.uly + 1;
         memset(label, 0, sizeof(label));
-        text_to_buf(label + width + 1, names[index], width - 2, width, colorTable[992]);
+        int color = coopnet_name_label_color(critter);
+        text_to_buf(label + width + 1, names[index], width - 2, width, colorTable[color >= 0 ? color : 992]);
         buf_outline(label, width, height, width, colorTable[0]);
 
         int x = labelRect.ulx;

@@ -10,7 +10,7 @@ namespace fallout {
 // and the player's own maps are never touched.
 
 // The mod's version (a release is tagged v<this>; a higher tag is an update).
-#define COOP_MOD_VERSION "1.1"
+#define COOP_MOD_VERSION "1.2"
 
 typedef struct UpdaterRelease {
     std::string tag; // e.g. "v1.1"

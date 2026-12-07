@@ -23,6 +23,7 @@
 #include "game/stat.h"
 #include "game/trait.h"
 #include "game/achieve.h"
+#include "game/coopnet.h"
 #include "platform_compat.h"
 #include "plib/color/color.h"
 #include "plib/gnw/debug.h"
@@ -512,6 +513,13 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
 
     switch (skill) {
     case SKILL_FIRST_AID:
+        if (isInCombat()) {
+            // Coop, CO-OP REVIVE: tending a downed teammate mid-fight takes 4 action points.
+            obj->data.critter.combat.ap -= std::min(obj->data.critter.combat.ap, 4);
+            if (obj == obj_dude) {
+                intface_update_move_points(obj_dude->data.critter.combat.ap, combat_free_move);
+            }
+        }
         if (skill_use_slot_available(SKILL_FIRST_AID) == -1) {
             // 590: You've taxed your ability with that skill. Wait a while.
             // 591: You're too tired.
@@ -537,7 +545,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
         }
 
         if (currentHp < maximumHp) {
-            palette_fade_to(black_palette);
+            if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                palette_fade_to(black_palette);
+            }
 
             int roll;
             if (critter_body_type(a2) == BODY_TYPE_ROBOTIC) {
@@ -549,6 +559,7 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
             if (roll == ROLL_SUCCESS || roll == ROLL_CRITICAL_SUCCESS) {
                 hpToHeal = roll_random(minimumHpToHeal + 1, maximumHpToHeal + 5);
                 critter_adjust_hits(a2, hpToHeal);
+                coopnet_skill_healed(a2);
 
                 if (obj == obj_dude) {
                     // You heal %d hit points.
@@ -584,7 +595,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
             }
 
             scr_exec_map_update_scripts();
-            palette_fade_to(cmap);
+            if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                palette_fade_to(cmap);
+            }
         } else {
             if (obj == obj_dude) {
                 // 501: You look healty already
@@ -606,11 +619,20 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
         }
 
         if (obj == obj_dude) {
-            inc_game_time_in_seconds(1800);
+            if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                inc_game_time_in_seconds(1800);
+            }
         }
 
         break;
     case SKILL_DOCTOR:
+        if (isInCombat()) {
+            // Coop, CO-OP REVIVE: tending a downed teammate mid-fight takes 4 action points.
+            obj->data.critter.combat.ap -= std::min(obj->data.critter.combat.ap, 4);
+            if (obj == obj_dude) {
+                intface_update_move_points(obj_dude->data.critter.combat.ap, combat_free_move);
+            }
+        }
         if (skill_use_slot_available(SKILL_DOCTOR) == -1) {
             // 590: You've taxed your ability with that skill. Wait a while.
             // 591: You're too tired.
@@ -635,7 +657,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
         }
 
         if (currentHp < maximumHp || critter_is_crippled(a2)) {
-            palette_fade_to(black_palette);
+            if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                palette_fade_to(black_palette);
+            }
 
             if (critter_body_type(a2) != BODY_TYPE_ROBOTIC && critter_is_crippled(a2)) {
                 // Damage flags which can be healed using "Doctor" skill.
@@ -708,6 +732,7 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
             if (roll == ROLL_SUCCESS || roll == ROLL_CRITICAL_SUCCESS) {
                 hpToHeal = roll_random(minimumHpToHeal + 4, maximumHpToHeal + 10);
                 critter_adjust_hits(a2, hpToHeal);
+                coopnet_skill_healed(a2);
 
                 if (obj == obj_dude) {
                     // You heal %d hit points.
@@ -734,7 +759,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
                 v1 = 1;
                 show_skill_use_messages(obj, skill, a2, v1, criticalChanceModifier);
                 scr_exec_map_update_scripts();
-                palette_fade_to(cmap);
+                if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                    palette_fade_to(cmap);
+                }
 
                 giveExp = false;
             } else {
@@ -748,7 +775,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
                 display_print(text);
 
                 scr_exec_map_update_scripts();
-                palette_fade_to(cmap);
+                if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                    palette_fade_to(cmap);
+                }
             }
         } else {
             if (obj == obj_dude) {
@@ -772,7 +801,9 @@ int skill_use(Object* obj, Object* a2, int skill, int criticalChanceModifier)
         }
 
         if (obj == obj_dude) {
-            inc_game_time_in_seconds(3600 * damageHealingAttempts);
+            if (!isInCombat()) { // coop: a revive mid-fight (CO-OP REVIVE)
+                inc_game_time_in_seconds(3600 * damageHealingAttempts);
+            }
         }
 
         break;

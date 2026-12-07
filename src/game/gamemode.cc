@@ -23,6 +23,7 @@ static const int kDefaultWater = 150;
 bool game_mode_test_start_screen = false;
 static bool mode_hardcore = false;
 static bool mode_survival = false;
+static bool mode_ctb = false;
 static int mode_water = kDefaultWater;
 static bool mode_my_maps = false;
 static int mode_kept = 0;
@@ -113,6 +114,7 @@ const char* game_mode_hero_look_name(int gender, int look)
 static bool pending_set = false;
 static bool pending_hardcore = false;
 static bool pending_survival = false;
+static bool pending_ctb = false;
 static int pending_water = kDefaultWater;
 static bool pending_my_maps = false;
 
@@ -130,6 +132,16 @@ bool game_mode_hardcore()
 bool game_mode_survival()
 {
     return mode_survival && game_mode_allowed();
+}
+
+bool game_mode_ctb()
+{
+    return mode_ctb && game_mode_allowed();
+}
+
+void game_mode_set_pending_ctb(bool ctb)
+{
+    pending_ctb = ctb;
 }
 
 bool game_mode_my_maps()
@@ -185,9 +197,10 @@ void game_mode_apply_pending()
     pending_set = false;
     mode_hardcore = pending_hardcore;
     mode_survival = pending_survival;
+    mode_ctb = pending_ctb;
     mode_water = pending_water;
     mode_my_maps = pending_my_maps;
-    debug_printf("\nCoop-modes: hardcore %d, survival %d, water %d days, my maps %d\n", mode_hardcore ? 1 : 0, mode_survival ? 1 : 0, mode_water, mode_my_maps ? 1 : 0);
+    debug_printf("\nCoop-modes: hardcore %d, survival %d, water %d days, my maps %d, continuous turns %d\n", mode_hardcore ? 1 : 0, mode_survival ? 1 : 0, mode_water, mode_my_maps ? 1 : 0, mode_ctb ? 1 : 0);
 }
 
 void game_mode_new_game_started()
@@ -205,6 +218,8 @@ void game_mode_set(const char* name, int value)
         mode_hardcore = value != 0;
     } else if (strcmp(name, "survival") == 0) {
         mode_survival = value != 0;
+    } else if (strcmp(name, "ctb") == 0) {
+        mode_ctb = value != 0;
     } else if (strcmp(name, "water") == 0) {
         mode_water = value;
     } else if (strcmp(name, "my_maps") == 0) {
@@ -273,6 +288,7 @@ void game_mode_reset()
     game_mode_hero_from_config();
     mode_hardcore = false;
     mode_survival = false;
+    mode_ctb = false;
     mode_water = kDefaultWater;
     mode_my_maps = false;
 }
@@ -280,6 +296,7 @@ void game_mode_reset()
 void game_mode_save(FILE* file)
 {
     fprintf(file, "mode_hardcore %d\nmode_survival %d\nmode_water %d\nmode_my_maps %d\n", mode_hardcore ? 1 : 0, mode_survival ? 1 : 0, mode_water, mode_my_maps ? 1 : 0);
+    fprintf(file, "mode_ctb %d\n", mode_ctb ? 1 : 0);
     fprintf(file, "mode_kept %d\n", mode_kept);
     fprintf(file, "hero_looks %d %d\n", game_mode_hero_look(0), game_mode_hero_look(1));
 }
@@ -307,6 +324,10 @@ bool game_mode_load_word(const char* word, FILE* file)
             mode_hero[1] = female >= 0 && female < game_mode_hero_look_count(1) ? female : 0;
             mode_hero_known = true;
         }
+        return true;
+    }
+    if (strcmp(word, "mode_ctb") == 0) {
+        if (fscanf(file, "%d", &value) == 1) mode_ctb = value != 0;
         return true;
     }
     if (strcmp(word, "mode_kept") == 0) {

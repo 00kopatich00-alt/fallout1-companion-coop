@@ -15,6 +15,9 @@ bool game_mode_hardcore();
 // Autotest: show the start screen even in a test.
 extern bool game_mode_test_start_screen;
 bool game_mode_survival();
+// CONTINUOUS TURNS: in combat AP refill over time instead of taking turns (combat.cc ctb_*).
+bool game_mode_ctb();
+void game_mode_set_pending_ctb(bool ctb);
 int game_mode_water_days();
 // The player picks the deadline right after the start (the mode is on and has not been answered yet).
 bool game_mode_water_pick_pending();

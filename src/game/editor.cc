@@ -217,6 +217,10 @@ static void LookControlDraw();
 static void LookCardDraw();
 static void LookControlPressed(int eventCode);
 static void LookCardTick();
+// The look control's three parts (left arrow, label, right arrow) in edit_win, and whether a press counts yet.
+static Rect look_click_rect[3];
+static bool look_click_armed = false;
+static int LookControlMouse();
 static bool look_card = false; // the info card shows the hero's look (Coop, Fixt creation)
 static const int kLookControlY = 421; // top of the look control (the card ends at y 437)
 static const char* LookControlLabel();
@@ -672,6 +676,11 @@ int editor_design(bool isCreationMode)
 
         frame_time = get_time();
         int keyCode = get_input();
+        // Coop: the look control's arrows answer the mouse directly (their buttons' own events never came).
+        int lookClick = LookControlMouse();
+        if (lookClick != 0) {
+            keyCode = lookClick;
+        }
 
         bool done = false;
         if (keyCode == 500) {
@@ -1128,7 +1137,9 @@ static int CharEditStart()
         int arrowY = kLookControlY;
         int leftW = GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].width;
         int leftH = GInfo[EDITOR_GRAPHIC_LEFT_ARROW_UP].height;
-        int btn = win_register_button(edit_win, 348, arrowY, leftW, leftH, -1, -1, -1, 611,
+        look_click_rect[0] = { 348, arrowY, 348 + leftW - 1, arrowY + leftH - 1 };
+        look_click_armed = false;
+        int btn = win_register_button(edit_win, 348, arrowY, leftW, leftH, -1, -1, -1, -1,
             grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_LEFT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
         if (btn != -1) {
             win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
@@ -1136,12 +1147,15 @@ static int CharEditStart()
         text_font(101);
         int labelX = LookControlLabelX();
         int labelW = text_width(LookControlLabel());
-        btn = win_register_button(edit_win, labelX, arrowY, labelW, leftH, -1, -1, -1, 613, NULL, NULL, NULL, 0);
+        look_click_rect[1] = { labelX, arrowY, labelX + labelW - 1, arrowY + leftH - 1 };
+        btn = win_register_button(edit_win, labelX, arrowY, labelW, leftH, -1, -1, -1, -1, NULL, NULL, NULL, 0);
         if (btn != -1) {
             win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
         }
+        look_click_rect[2] = { labelX + labelW + 6, arrowY, labelX + labelW + 6 + GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width - 1,
+            arrowY + GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height - 1 };
         btn = win_register_button(edit_win, labelX + labelW + 6, arrowY, GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].width,
-            GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height, -1, -1, -1, 612,
+            GInfo[EDITOR_GRAPHIC_RIGHT_ARROW_UP].height, -1, -1, -1, -1,
             grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_UP], grphbmp[EDITOR_GRAPHIC_RIGHT_ARROW_DOWN], NULL, BUTTON_FLAG_TRANSPARENT);
         if (btn != -1) {
             win_register_button_sound_func(btn, gsound_med_butt_press, NULL);
@@ -3269,6 +3283,41 @@ static unsigned int look_turned_at = 0;
 static bool LookControlShown()
 {
     return glblmode && game_fixt_version;
+}
+
+// A new press of the left button on the look control: 611 (back), 613 (the card), 612 (forward); else 0.
+static int LookControlMouse()
+{
+    if (!LookControlShown()) {
+        return 0;
+    }
+    int buttons = mouse_get_buttons();
+    if ((buttons & (MOUSE_EVENT_LEFT_BUTTON_DOWN | MOUSE_EVENT_LEFT_BUTTON_REPEAT)) == 0) {
+        look_click_armed = true;
+        return 0;
+    }
+    if (!look_click_armed) {
+        return 0; // still the same press
+    }
+    look_click_armed = false;
+    Rect win;
+    if (win_get_rect(edit_win, &win) == -1) {
+        return 0;
+    }
+    int x;
+    int y;
+    mouse_get_position(&x, &y);
+    x -= win.ulx;
+    y -= win.uly;
+    static const int codes[3] = { 611, 613, 612 };
+    for (int part = 0; part < 3; part++) {
+        const Rect& rect = look_click_rect[part];
+        if (x >= rect.ulx && x <= rect.lrx && y >= rect.uly && y <= rect.lry) {
+            debug_printf("\nCoop-looks: the look control clicked (%d)\n", codes[part]);
+            return codes[part];
+        }
+    }
+    return 0;
 }
 
 static const char* LookControlLabel()
