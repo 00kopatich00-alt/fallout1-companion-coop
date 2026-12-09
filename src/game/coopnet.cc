@@ -53,6 +53,7 @@ typedef int CoopSocket;
 #include "game/actions.h"
 #include "game/anim.h"
 #include "game/arena.h"
+#include "game/coopfun.h"
 #include "game/art.h"
 #include "game/cache.h"
 #include "game/combat.h"
@@ -333,7 +334,7 @@ struct CoopSettings {
 // Bumped whenever behavior changes in a way an older exe on the other side
 // would misread -- a mismatch is now refused with a clear message (see the
 // HELLO handling) instead of producing confusing half-working sessions.
-const uint32_t kCoopProtocolVersion = 31; // 31: name colours, the team colours; 30: the arena's team choice, lines in each player's language; 29: continuous turns in co-op, the vote panel; 28: a friend in the other Fallout (Fixt / original) is switched to the host's; 27: players trading with each other; 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
+const uint32_t kCoopProtocolVersion = 32; // 32: offers (bets on a boxing match, dice with a friend), caravan pay for all; 31: name colours, the team colours; 30: the arena's team choice, lines in each player's language; 29: continuous turns in co-op, the vote panel; 28: a friend in the other Fallout (Fixt / original) is switched to the host's; 27: players trading with each other; 26: players talking to each other; 25: "tell me about" in the background; 24: bartering in the background; 23: a friend's own Sneak; 22: looting in the background; 21: voting on leaving the map; 20: each player's own hero look; 19: 19: shared achievements; 18: the host's own content (maps) for the friends; 17: the friend's gender in CHARACTER; 16: up to seven friends (mirrors)
 
 // The first two fields are the original HELLO and stay in front, so even an older client's
 // shorter HELLO can still be read far enough to refuse it with a clear message.
@@ -3941,7 +3942,11 @@ struct CoopVoteAsk {
     int32_t seconds; // 0: the vote is over
     char text[120];
     char textRu[160]; // the same in Russian (empty: only text)
-    int32_t kind; // 0: the vote on leaving the map; 1: the arena's team choice (answers 2 + team)
+    int32_t kind; // 0: the vote on leaving the map; 1: the arena's team choice (answers 2 + team); 2: an offer (answers 10 + button)
+    char titleEn[32]; // an offer's own title and button words, in both languages
+    char titleRu[32];
+    char labelEn[2][24];
+    char labelRu[2][24];
 };
 
 struct CoopSay2 {
@@ -3971,7 +3976,9 @@ static CacheEntry* g_coopVotePanelBoxHandle = NULL;
 static CacheEntry* g_coopVotePanelUpHandle = NULL;
 static CacheEntry* g_coopVotePanelDownHandle = NULL;
 static Rect g_coopVotePanelButtonRect[2] = { { -1, -1, -2, -2 }, { -1, -1, -2, -2 } };
-static int g_coopVotePanelKind = 0; // 0: a vote (YES / NO), 1: the team choice (TEAM A / TEAM B)
+static int g_coopVotePanelKind = 0; // 0: a vote (YES / NO), 1: the team choice (TEAM A / TEAM B), 2: an offer (its own words)
+static char g_coopVotePanelTitle[32];
+static char g_coopVotePanelLabel[2][24];
 static bool g_coopVotePanelArmed = false; // the mouse button was seen up since the panel came up
 bool coopnet_vote_key(int keyCode);
 
@@ -4026,12 +4033,25 @@ static void coopnet_vote_panel_draw(int secondsLeft)
     int oldFont = text_curr();
     text_font(103);
     const bool team = g_coopVotePanelKind == 1;
-    const char* title = coopnet_tr(team ? "CHOOSE A TEAM" : "VOTE");
+    const bool offer = g_coopVotePanelKind == 2;
+    const char* title = offer ? g_coopVotePanelTitle : coopnet_tr(team ? "CHOOSE A TEAM" : "VOTE");
     const int titleY = 27;
     text_to_buf(buf + width * titleY + (width - text_width(title)) / 2, title, width, width, colorTable[18979]);
     const int bodyY = titleY + text_height() + 4;
-    const char* yesLabel = coopnet_tr(team ? "TEAM A" : "YES");
-    const char* noLabel = coopnet_tr(team ? "TEAM B" : "NO");
+    char offerLabel[2][24];
+    if (offer) {
+        text_font(101);
+        // An offer's words (a player's name, say) cut to fit the plate beside the red button.
+        for (int index = 0; index < 2; index++) {
+            snprintf(offerLabel[index], sizeof(offerLabel[index]), "%s", g_coopVotePanelLabel[index]);
+            const int room = (box != NULL ? boxWidth : 90) - 38;
+            while (offerLabel[index][0] != '\0' && text_width(offerLabel[index]) > room) {
+                offerLabel[index][strlen(offerLabel[index]) - 1] = '\0';
+            }
+        }
+    }
+    const char* yesLabel = offer ? offerLabel[0] : coopnet_tr(team ? "TEAM A" : "YES");
+    const char* noLabel = offer ? offerLabel[1] : coopnet_tr(team ? "TEAM B" : "NO");
     if (team) {
         text_font(101); // the longer labels
     }
@@ -4050,10 +4070,14 @@ static void coopnet_vote_panel_draw(int secondsLeft)
     g_coopVotePanelShownSeconds = secondsLeft;
 }
 
-static void coopnet_vote_panel_open(const char* text, int seconds, int kind = 0)
+static void coopnet_vote_panel_open(const char* text, int seconds, int kind = 0, const char* title = NULL,
+    const char* labelA = NULL, const char* labelB = NULL)
 {
     coopnet_vote_panel_close();
     g_coopVotePanelKind = kind;
+    snprintf(g_coopVotePanelTitle, sizeof(g_coopVotePanelTitle), "%s", title != NULL ? title : "");
+    snprintf(g_coopVotePanelLabel[0], sizeof(g_coopVotePanelLabel[0]), "%s", labelA != NULL ? labelA : "");
+    snprintf(g_coopVotePanelLabel[1], sizeof(g_coopVotePanelLabel[1]), "%s", labelB != NULL ? labelB : "");
     snprintf(g_coopVotePanelText, sizeof(g_coopVotePanelText), "%s", text);
     g_coopVotePanelEnd = get_time() + static_cast<unsigned int>(seconds) * 1000u;
     g_coopVotePanelArmed = false;
@@ -4315,6 +4339,19 @@ bool coopnet_vote_key(int keyCode)
     bool no = keyCode == 'n' || keyCode == 'N';
     if (!yes && !no) {
         return false;
+    }
+    if (g_coopVotePanelKind == 2 && g_coopVotePanelWin != -1) {
+        // An offer (a bet, a game of dice): Y the first button, N the second.
+        const int button = yes ? 0 : 1;
+        coopnet_vote_panel_close();
+        debug_printf("\nCoop-offer: this player presses button %d\n", button);
+        if (g_coopRole == CoopRole::Host) {
+            coopfun_answer(obj_dude, button);
+        } else if (g_coopRole == CoopRole::Client) {
+            int32_t value = 10 + button;
+            coopnet_send_message(g_coopPeerSocket, COOP_MSG_VOTE_ANSWER, &value, sizeof(value));
+        }
+        return true;
     }
     if (g_coopVotePanelKind == 1 && g_coopVotePanelWin != -1) {
         // The arena's team choice: Y team A, N team B.
@@ -6996,8 +7033,8 @@ void coopnet_skill_healed(Object* critter)
 
 void coopnet_combat_round()
 {
-    if (g_coopRole != CoopRole::Host || arena_pvp()) {
-        return;
+    if (g_coopRole != CoopRole::Host || arena_pvp() || coopfun_box_on()) {
+        return; // (a boxer knocked out in the ring doesn't bleed)
     }
     for (int index = 0; index < 1 + kCoopMaxPeers; index++) {
         Object* critter = g_coopDowned[index];
@@ -7041,6 +7078,54 @@ void coopnet_say_all2(const char* english, const char* russian)
     }
 }
 
+// Caravan pay goes to dude_obj only, so in co-op the host got the guard wages and the friends who
+// walked the whole trip beside the wagons got nothing. Every guard is hired and paid, so each friend
+// gets the same sum the host was paid. Called from the script caps opcode after a payment to obj_dude.
+void coopnet_script_paid_dude(const char* scriptName, int amount)
+{
+    if (g_coopRole != CoopRole::Host || amount <= 0 || scriptName == NULL) {
+        return;
+    }
+    static const char* const kCaravanPayers[] = { "carvlead", "ccvan", "fgtvan", "wmvan" };
+    char base[64];
+    const char* start = scriptName;
+    for (const char* p = scriptName; *p != '\0'; p++) {
+        if (*p == '\\' || *p == '/') {
+            start = p + 1;
+        }
+    }
+    size_t n = 0;
+    for (; start[n] != '\0' && start[n] != '.' && n + 1 < sizeof(base); n++) {
+        base[n] = static_cast<char>(tolower(static_cast<unsigned char>(start[n])));
+    }
+    base[n] = '\0';
+    bool caravan = false;
+    for (const char* payer : kCaravanPayers) {
+        if (strcmp(base, payer) == 0) {
+            caravan = true;
+        }
+    }
+    if (!caravan) {
+        return;
+    }
+    Object* friends[COOP_MAX_FRIENDS * 2];
+    int count = coopnet_friend_characters(friends, COOP_MAX_FRIENDS * 2);
+    int paid = 0;
+    for (int i = 0; i < count; i++) {
+        if (friends[i] != obj_dude && item_caps_adjust(friends[i], amount) == 0) {
+            paid++;
+        }
+    }
+    debug_printf("\nCoop-caravan: %s paid %d caps to the host and %d friends\n", base, amount, paid);
+    if (paid > 0) {
+        char english[120];
+        char russian[120];
+        snprintf(english, sizeof(english), "The caravan paid every guard: %d caps each.", amount);
+        snprintf(russian, sizeof(russian), "\xCA\xE0\xF0\xE0\xE2\xE0\xED \xE7\xE0\xEF\xEB\xE0\xF2\xE8\xEB \xEA\xE0\xE6\xE4\xEE\xEC\xF3 \xEE\xF5\xF0\xE0\xED\xED\xE8\xEA\xF3: \xEF\xEE %d \xEA\xF0\xFB\xF8\xE5\xEA.", amount);
+        coopnet_say_all2(english, russian);
+    }
+}
+
 void coopnet_team_offer_close_all()
 {
     if (g_coopRole != CoopRole::Host) {
@@ -7054,6 +7139,58 @@ void coopnet_team_offer_close_all()
     ask.kind = 1; // seconds 0, no text: the friend's panel closes
     for (int slot = 0; slot < kCoopMaxPeers; slot++) {
         if (g_coopCompanion_[slot] != NULL && g_coopConnState_[slot] == CoopConnState::Connected) {
+            coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_VOTE_ASK, &ask, sizeof(ask));
+        }
+    }
+}
+
+void coopnet_offer(Object* body, const CoopOfferText& text, int seconds)
+{
+    if (body == NULL || g_coopRole != CoopRole::Host) {
+        return;
+    }
+    const bool ru = coopnet_russian();
+    if (body == obj_dude) {
+        coopnet_vote_print(ru ? text.ru : text.en);
+        coopnet_vote_panel_open(ru ? text.ru : text.en, seconds, 2, ru ? text.titleRu : text.titleEn,
+            ru ? text.aRu : text.aEn, ru ? text.bRu : text.bEn);
+        return;
+    }
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopCompanion_[slot] == body && g_coopConnState_[slot] == CoopConnState::Connected) {
+            CoopVoteAsk ask;
+            memset(&ask, 0, sizeof(ask));
+            ask.seconds = seconds;
+            ask.kind = 2;
+            snprintf(ask.text, sizeof(ask.text), "%s", text.en);
+            snprintf(ask.textRu, sizeof(ask.textRu), "%s", text.ru);
+            snprintf(ask.titleEn, sizeof(ask.titleEn), "%s", text.titleEn);
+            snprintf(ask.titleRu, sizeof(ask.titleRu), "%s", text.titleRu);
+            snprintf(ask.labelEn[0], sizeof(ask.labelEn[0]), "%s", text.aEn);
+            snprintf(ask.labelEn[1], sizeof(ask.labelEn[1]), "%s", text.bEn);
+            snprintf(ask.labelRu[0], sizeof(ask.labelRu[0]), "%s", text.aRu);
+            snprintf(ask.labelRu[1], sizeof(ask.labelRu[1]), "%s", text.bRu);
+            coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_VOTE_ASK, &ask, sizeof(ask));
+        }
+    }
+}
+
+void coopnet_offer_close(Object* body)
+{
+    if (body == NULL || g_coopRole != CoopRole::Host) {
+        return;
+    }
+    if (body == obj_dude) {
+        if (g_coopVotePanelKind == 2) {
+            coopnet_vote_panel_close();
+        }
+        return;
+    }
+    for (int slot = 0; slot < kCoopMaxPeers; slot++) {
+        if (g_coopCompanion_[slot] == body && g_coopConnState_[slot] == CoopConnState::Connected) {
+            CoopVoteAsk ask;
+            memset(&ask, 0, sizeof(ask));
+            ask.kind = 2; // seconds 0: the friend's offer panel closes
             coopnet_send_message(g_coopPeerSocket_[slot], COOP_MSG_VOTE_ASK, &ask, sizeof(ask));
         }
     }
@@ -7090,7 +7227,9 @@ bool coopnet_downed_hold(Object* critter)
         return true;
     }
     // An option (Improvements: CO-OP REVIVE, off unless switched on): otherwise the shared game over as always.
-    const bool teamFight = arena_pvp();
+    // (A boxing match's fighter is knocked out, never killed.)
+    const bool boxing = coopfun_box_fighter(critter);
+    const bool teamFight = arena_pvp() || boxing;
     if (!teamFight && !game_improvement("coop_revive", false)) {
         return false;
     }
@@ -7123,6 +7262,10 @@ bool coopnet_downed_hold(Object* critter)
     critter->data.critter.combat.results |= DAM_KNOCKED_OUT;
 
     char text[160];
+    if (boxing) {
+        debug_printf("\nCoop-downed: %s is knocked out in the ring (hp %d)\n", critter_name(critter), critter->data.critter.hp);
+        return true; // the match's own line says who won
+    }
     if (teamFight) {
         const char* key = arena_koth() ? "%s is down -- back in two rounds." : "%s is out of this round.";
         char textRu[160];
@@ -7187,7 +7330,7 @@ static void coopnet_host_check_downed()
         }
         const size_t downedIndex = static_cast<size_t>(&downed - g_coopDowned);
         // CO-OP REVIVE: only First Aid / Doctor wakes them (a stimpak's hit points don't); the team fight: healing.
-        const bool treated = arena_pvp() || g_coopDownedTreated[downedIndex];
+        const bool treated = arena_pvp() || coopfun_box_on() || g_coopDownedTreated[downedIndex];
         const bool healed = treated && critter->data.critter.hp > 1 && get_time() - g_coopDownedAt[downedIndex] >= 2000;
         if (healed || !isInCombat()) {
             downed = NULL;
@@ -8809,7 +8952,9 @@ static void coopnet_poll_host_slot()
             if (type == COOP_MSG_VOTE_ANSWER && payloadLen == sizeof(int32_t)) {
                 int32_t value;
                 memcpy(&value, payload, sizeof(value));
-                if (value >= 2) {
+                if (value >= 10) {
+                    coopfun_answer(coopnet_get_companion_slot(g_coopPeerIdx), value - 10);
+                } else if (value >= 2) {
                     arena_pvp_choose_team(coopnet_get_companion_slot(g_coopPeerIdx), value - 2);
                 } else {
                     coopnet_vote_answer(1 + g_coopPeerIdx, value != 0);
@@ -11257,11 +11402,23 @@ static void coopnet_poll_client()
                 ask.text[sizeof(ask.text) - 1] = '\0';
                 ask.textRu[sizeof(ask.textRu) - 1] = '\0';
                 const char* askText = coopnet_russian() && ask.textRu[0] != '\0' ? ask.textRu : ask.text;
-                if (ask.kind == 1 && ask.seconds <= 0) {
-                    // A round started: the team-choice panel goes (a vote panel stays).
-                    if (g_coopVotePanelKind == 1) {
+                if ((ask.kind == 1 || ask.kind == 2) && ask.seconds <= 0) {
+                    // A round started: the team-choice panel goes (a vote panel stays); an offer is over.
+                    if (g_coopVotePanelKind == ask.kind) {
                         coopnet_vote_panel_close();
                     }
+                } else if (ask.kind == 2) {
+                    ask.titleEn[sizeof(ask.titleEn) - 1] = '\0';
+                    ask.titleRu[sizeof(ask.titleRu) - 1] = '\0';
+                    for (int index = 0; index < 2; index++) {
+                        ask.labelEn[index][sizeof(ask.labelEn[index]) - 1] = '\0';
+                        ask.labelRu[index][sizeof(ask.labelRu[index]) - 1] = '\0';
+                    }
+                    const bool ru = coopnet_russian();
+                    coopnet_vote_print(askText);
+                    coopnet_vote_panel_open(askText, ask.seconds, 2, ru ? ask.titleRu : ask.titleEn,
+                        ru ? ask.labelRu[0] : ask.labelEn[0], ru ? ask.labelRu[1] : ask.labelEn[1]);
+                    debug_printf("\nCoop-offer: the host offers: %s\n", ask.text);
                 } else {
                     g_coopClientVoteOpen = ask.seconds > 0 && ask.kind == 0;
                     coopnet_vote_print(askText);
@@ -12179,6 +12336,12 @@ void coopnet_combat_input(Object* companion)
             break;
         }
         if (g_coopHostCombatEndTurnRequested && (!companionBusy || busyTooLong)) {
+            break;
+        }
+        // Knocked out or down in its own turn (a boxing match's knockout, a downed player): the turn is over, as
+        // the host's own turn ends then (combat_input).
+        if ((companion->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_DEAD | DAM_LOSE_TURN)) != 0
+            && (!companionBusy || busyTooLong)) {
             break;
         }
         if (!(g_coopConnState == CoopConnState::Connected)) {

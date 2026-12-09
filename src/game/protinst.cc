@@ -17,6 +17,7 @@
 #include "game/item.h"
 #include "game/map.h"
 #include "game/mapcfg.h"
+#include "game/coopfun.h"
 #include "game/message.h"
 #include "game/object.h"
 #include "game/palette.h"
@@ -1188,6 +1189,10 @@ int obj_use(Object* a1, Object* a2)
 {
     // Coop: a rope hole of a map of your own: down, if the rope is tied there (mapcfg.h).
     if (mapcfg_use(a1, a2)) {
+        return 0;
+    }
+    // Coop: a casino table in Gizmo's casino with a friend near -- a game of dice / roulette with them (coopfun.h).
+    if (coopfun_use(a1, a2)) {
         return 0;
     }
 

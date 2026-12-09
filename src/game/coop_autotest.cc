@@ -713,6 +713,58 @@ static Object* autotest_target(const std::string& name)
 // The newer test commands (the else-if chain below got too long for the compiler).
 static bool execute_extra_command2(const std::string& cmd, const std::vector<std::string>& w)
 {
+    if (cmd == "put" && w.size() >= 3) {
+        // put <dude|companion|companionN> <tile>: that player stands there (this elevation), at once.
+        Object* who = autotest_target(w[1]);
+        int tile = atoi(w[2].c_str());
+        if (who == NULL) {
+            check_failed("put: no " + w[1]);
+        } else {
+            Rect rect;
+            register_clear(who);
+            obj_move_to_tile(who, tile, obj_dude->elevation, &rect);
+            if (who == obj_dude) {
+                tile_set_center(obj_dude->tile, TILE_SET_CENTER_REFRESH_WINDOW | TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS);
+            }
+            tile_refresh_display();
+            check_passed("put " + w[1] + " " + w[2]);
+        }
+        return true;
+    }
+    if (cmd == "script_pay" && w.size() >= 3) {
+        // script_pay <script name> <caps>: as if that script paid the player (item_caps_adjust on dude_obj).
+        int amount = atoi(w[2].c_str());
+        item_caps_adjust(obj_dude, amount);
+        std::string path = "scripts\\" + w[1] + ".int";
+        coopnet_script_paid_dude(path.c_str(), amount);
+        check_passed("script_pay " + w[1]);
+        return true;
+    }
+    if (cmd == "caps" && w.size() >= 2) {
+        // caps <dude|companion>: how many caps that player carries (a NOTE line "caps <who> <n>").
+        Object* who = autotest_target(w[1]);
+        result_line("NOTE caps %s %d", w[1].c_str(), who != NULL ? item_caps_total(who) : -1);
+        check_passed("caps " + w[1]);
+        return true;
+    }
+    if (cmd == "use_table" && w.size() >= 3) {
+        // use_table <dude|companion> <tile>: that player uses the scenery on that tile (a casino table).
+        Object* who = autotest_target(w[1]);
+        Object* table = NULL;
+        int tile = atoi(w[2].c_str());
+        for (Object* o = obj_find_first_at(obj_dude->elevation); o != NULL; o = obj_find_next_at()) {
+            if (o->tile == tile && FID_TYPE(o->fid) == OBJ_TYPE_SCENERY) {
+                table = o;
+            }
+        }
+        if (who == NULL || table == NULL) {
+            check_failed("use_table: nobody or nothing there");
+        } else {
+            obj_use(who, table);
+            check_passed("use_table " + w[1] + " " + w[2]);
+        }
+        return true;
+    }
     if (cmd == "friend_talk") {
         // A click on the other player's character (a friend clicks the host's, the host clicks the first friend's).
         Object* target = coopnet_get_role() == CoopRole::Client ? obj_dude : coopnet_get_companion_slot(0);
@@ -2801,8 +2853,26 @@ void execute_line(const std::string& rawLine, uint32_t now)
         } else {
             check_failed("game_lines: nobody with a script here");
         }
-    } else if (cmd == "list_critters") {
+    } else if (cmd == "list_critters" || cmd == "list_scripted") {
         // list_critters: every critter of this elevation: pid, tile, hp, dead or not, script, NPC tie.
+        if (cmd == "list_scripted") {
+            // list_scripted: every object of this elevation that is not a critter and has a script: pid, tile, script index.
+            int total = 0;
+            for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
+                if (FID_TYPE(o->fid) == OBJ_TYPE_CRITTER || o->tile == -1 || o->sid == -1) {
+                    continue;
+                }
+                Script* scr = NULL;
+                if (scr_ptr(o->sid, &scr) == -1 || scr == NULL) {
+                    continue;
+                }
+                total++;
+                result_line("NOTE scripted pid %d type %d tile %d script %d", o->pid, FID_TYPE(o->fid), o->tile, scr->scr_script_idx);
+            }
+            result_line("NOTE scripted objects: %d", total);
+            check_passed("list_scripted");
+            return;
+        }
         int total = 0;
         int dead = 0;
         for (Object* o = obj_find_first_at(map_elevation); o != NULL; o = obj_find_next_at()) {
@@ -2813,8 +2883,10 @@ void execute_line(const std::string& rawLine, uint32_t now)
             bool isDead = critter_is_dead(o);
             dead += isDead ? 1 : 0;
             const char* tie = npcs_file_of(o);
-            result_line("NOTE critter pid %d id %d tile %d hp %d dead %d results 0x%x sid %d tie %s", o->pid, o->id, o->tile,
-                o->data.critter.hp, isDead ? 1 : 0, o->data.critter.combat.results, o->sid, tie != NULL ? tie : "-");
+            Script* scr = NULL;
+            int scriptIndex = (o->sid != -1 && scr_ptr(o->sid, &scr) != -1 && scr != NULL) ? scr->scr_script_idx : -1;
+            result_line("NOTE critter pid %d id %d tile %d hp %d dead %d results 0x%x sid %d script %d tie %s", o->pid, o->id, o->tile,
+                o->data.critter.hp, isDead ? 1 : 0, o->data.critter.combat.results, o->sid, scriptIndex, tie != NULL ? tie : "-");
         }
         result_line("NOTE critters: %d, dead %d", total, dead);
         check_passed("list_critters");

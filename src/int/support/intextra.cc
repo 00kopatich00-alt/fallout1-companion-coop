@@ -3655,6 +3655,9 @@ static void op_item_caps_adjust(Program* program)
 
     if (object != NULL) {
         rc = item_caps_adjust(object, amount);
+        if (rc == 0 && object == obj_dude) {
+            coopnet_script_paid_dude(program->name, amount);
+        }
     } else {
         dbg_error(program, "item_caps_adjust", SCRIPT_ERROR_OBJECT_IS_NULL);
     }

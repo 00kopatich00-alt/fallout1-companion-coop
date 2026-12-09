@@ -591,6 +591,22 @@ void coopnet_skill_healed(Object* critter);
 bool coopnet_revive_target(Object* critter);
 // Host: the same line in both languages -- every player reads it in the language of their own game.
 void coopnet_say_all2(const char* english, const char* russian);
+// Host: an offer panel for one player (a bet, a game of dice): the question, its title and the two buttons' words,
+// each in both languages. The player's press comes back as coopfun_answer(player, 0 first button / 1 second).
+struct CoopOfferText {
+    const char* titleEn;
+    const char* titleRu;
+    const char* en;
+    const char* ru;
+    const char* aEn;
+    const char* aRu;
+    const char* bEn;
+    const char* bRu;
+};
+void coopnet_offer(Object* body, const CoopOfferText& text, int seconds);
+void coopnet_offer_close(Object* body);
+// Host: a script paid obj_dude; caravan wages are paid to every friend too.
+void coopnet_script_paid_dude(const char* scriptName, int amount);
 // Names over the players' heads: the colour (colorTable index; -1 not a player), whether the team fight colours
 // them, this player's own pick, a colour's name; the host sends the table again at once.
 int coopnet_name_label_color(Object* obj);

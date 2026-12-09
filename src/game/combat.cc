@@ -12,6 +12,7 @@
 
 #include "game/actions.h"
 #include "game/arena.h"
+#include "game/coopfun.h"
 #include "game/anim.h"
 #include "game/art.h"
 #include "game/combatai.h"
@@ -1976,7 +1977,11 @@ static void combat_add_noncoms()
     for (index = list_com; index < list_com + list_noncom; index++) {
         Object* obj = combat_list[index];
         // Coop: in the arena's team fight every player standing takes part.
-        if (combatai_want_to_join(obj) || (arena_pvp_team(obj) >= 0 && (obj->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0)) {
+        // A boxing match: only its two fighters (the onlookers, the townsfolk stay out of it).
+        bool joins = coopfun_box_on()
+            ? coopfun_box_fighter(obj) && (obj->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0
+            : combatai_want_to_join(obj) || (arena_pvp_team(obj) >= 0 && (obj->data.critter.combat.results & (DAM_DEAD | DAM_KNOCKED_OUT)) == 0);
+        if (joins) {
             obj->data.critter.combat.maneuver = CRITTER_MANEUVER_NONE;
 
             Object** objectPtr1 = &(combat_list[index]);
@@ -2712,6 +2717,10 @@ static bool combat_should_end()
     // otherwise, which would end it at once).
     if (arena_pvp()) {
         return arena_pvp_combat_over();
+    }
+    // Coop: a boxing match in Junktown's ring lasts until one fighter is down, armed or out of the ring.
+    if (coopfun_box_on()) {
+        return coopfun_box_combat_over();
     }
 
     if (list_com <= 1) {

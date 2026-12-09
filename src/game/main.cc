@@ -22,6 +22,7 @@
 #include "plib/gnw/crash_handler.h"
 #include "game/art.h"
 #include "game/arena.h"
+#include "game/coopfun.h"
 #include "game/coopnet.h"
 #include "game/coopworld.h"
 #include "game/coopserver.h"
@@ -1052,6 +1053,7 @@ static void main_game_loop()
         int keyCode = get_input();
         game_handle_input(keyCode, false);
         arena_tick();
+        coopfun_tick();
 
         coopnet_poll();
         ls_autosave_tick();
